@@ -275,6 +275,9 @@ export default async function LeadDetailPage({
                   origen: valorSelectOrigen(lead.origin, origenId),
                 }}
                 origenesPropios={origenesSelector}
+                puedeCambiarOrigen={
+                  canReassign || (lead.created_by === session.user_id && !isConverted)
+                }
               />
             )}
           </div>

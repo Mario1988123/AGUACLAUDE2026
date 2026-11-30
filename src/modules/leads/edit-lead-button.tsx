@@ -33,9 +33,11 @@ interface Props {
   };
   /** Orígenes propios activos (+ el del lead aunque esté desactivado). */
   origenesPropios?: OrigenPropio[];
+  /** Admin, o el comercial que creó el lead mientras siga siendo lead. */
+  puedeCambiarOrigen?: boolean;
 }
 
-export function EditLeadButton({ leadId, initial, origenesPropios = [] }: Props) {
+export function EditLeadButton({ leadId, initial, origenesPropios = [], puedeCambiarOrigen = false }: Props) {
   const [open, setOpen] = useState(false);
   const [pending, startTransition] = useTransition();
   const router = useRouter();
@@ -54,11 +56,10 @@ export function EditLeadButton({ leadId, initial, origenesPropios = [] }: Props)
         notify.warning("Elige un origen válido");
         return;
       }
-      const r = await updateLeadSafeAction(leadId, {
-        ...resto,
-        origin: o.origin,
-        origen_id: o.origen_id,
-      });
+      const r = await updateLeadSafeAction(
+        leadId,
+        puedeCambiarOrigen ? { ...resto, origin: o.origin, origen_id: o.origen_id } : resto,
+      );
       if (!r.ok) {
         notify.error("No se pudo actualizar", r.error);
         return;
@@ -200,7 +201,13 @@ export function EditLeadButton({ leadId, initial, origenesPropios = [] }: Props)
                   valor={form.origen}
                   onCambiar={(v) => setForm({ ...form, origen: v })}
                   origenesPropios={origenesPropios}
+                  deshabilitado={!puedeCambiarOrigen}
                 />
+                {!puedeCambiarOrigen && (
+                  <p className="text-xs text-muted-foreground">
+                    Solo el administrador, o quien creó el lead, puede cambiar el origen.
+                  </p>
+                )}
               </div>
 
               <div className="space-y-1.5">

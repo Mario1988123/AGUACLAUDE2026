@@ -2041,6 +2041,50 @@ export async function reassignContractAction(
     );
   }
 
+  // Puntos de la venta (Mario 2026-11-30: «sí, se mueven»). Si el contrato ya
+  // dio puntos de venta (instalación completada), se revierten y se vuelven a
+  // otorgar con el vendedor nuevo; con Oficina, solo vuelve la parte del TMK.
+  // Solo los da sales-bundle con subject_type 'contract'.
+  if (prevUserId !== userId || oficina) {
+    try {
+      const { data: asientos, error: aErr } = await admin
+        .from("points_ledger")
+        .select("points, reason, awarded_at")
+        .eq("company_id", session.company_id)
+        .eq("subject_type", "contract")
+        .eq("subject_id", contractId);
+      if (aErr) throw aErr;
+      const { yaOtorgadoAlguno } = await import("@/modules/points/idempotencia");
+      const vigentes = yaOtorgadoAlguno(
+        (asientos ?? []) as Array<{ points: number; reason: string; awarded_at: string }>,
+        ["sale", "sale_with_discount", "sale_tmk_split"],
+      );
+      if (vigentes) {
+        const { reversePointsForSubject } = await import("@/modules/points/award");
+        await reversePointsForSubject(session.company_id, "contract", contractId, "sale_reassigned");
+        const { data: inst } = await admin
+          .from("installations")
+          .select("id")
+          .eq("company_id", session.company_id)
+          .eq("contract_id", contractId)
+          .eq("kind", "normal")
+          .eq("status", "completed")
+          .order("completed_at", { ascending: true })
+          .limit(1)
+          .maybeSingle();
+        if (inst?.id) {
+          const { awardSalesBundleOnInstall } = await import("@/modules/points/sales-bundle");
+          await awardSalesBundleOnInstall(inst.id as string);
+        }
+      }
+    } catch (e) {
+      console.error("[reassignContract] mover puntos:", e);
+      throw new Error(
+        "El vendedor ha cambiado, pero no se pudieron mover los puntos de la venta. Avisa al administrador.",
+      );
+    }
+  }
+
   await admin.from("events").insert({
     company_id: session.company_id,
     subject_type: "contract",

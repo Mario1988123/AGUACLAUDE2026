@@ -813,6 +813,37 @@ export async function updateLeadAction(
   for (const [k, v] of Object.entries(permitido)) {
     payload[k] = v === "" ? null : v;
   }
+  // Quién cambia el origen (Mario 2026-11-30): el admin, o el comercial que
+  // creó el lead mientras siga siendo lead (no convertido en cliente). Solo se
+  // comprueba si el origen CAMBIA: el formulario lo manda siempre.
+  if (input.origen_id !== undefined || input.origin !== undefined) {
+    const { data: actual, error: actErr } = await admin
+      .from("leads")
+      .select("origin, origen_id, created_by, status")
+      .eq("id", leadId)
+      .eq("company_id", session.company_id)
+      .maybeSingle();
+    if (actErr && !/origen_id/i.test(actErr.message ?? "")) throw actErr;
+    const a = (actual ?? null) as {
+      origin: string | null;
+      origen_id?: string | null;
+      created_by: string | null;
+      status: string | null;
+    } | null;
+    if (a) {
+      const nuevoPropio = input.origen_id || null;
+      const nuevoOrigin = nuevoPropio ? "other" : (input.origin ?? a.origin);
+      const cambia =
+        (a.origen_id ?? null) !== nuevoPropio || (a.origin ?? null) !== nuevoOrigin;
+      const esAdmin = session.is_superadmin || session.roles.includes("company_admin");
+      const esSuyoYSigueLead = a.created_by === session.user_id && a.status !== "converted";
+      if (cambia && !esAdmin && !esSuyoYSigueLead) {
+        throw new Error(
+          "Solo el administrador, o el comercial que creó el lead mientras siga siendo lead, puede cambiar el origen.",
+        );
+      }
+    }
+  }
   // Origen (fuera de la lista blanca genérica: se valida aparte).
   // origin_tmk_user_id NO se toca: el teleoperador y sus puntos se fijan al crear.
   if (input.origen_id) {

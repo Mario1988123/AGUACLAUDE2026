@@ -60,6 +60,7 @@ export interface LeadDetail extends Omit<LeadListItem, "display_name" | "days_si
   last_name: string | null;
   phone_company: string | null;
   tax_id: string | null;
+  created_by?: string | null;
   notes: string | null;
   origin_tmk_user_id: string | null;
   converted_to_customer_id: string | null;

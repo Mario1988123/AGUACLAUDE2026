@@ -12,18 +12,21 @@ export function SelectorOrigenLead({
   onCambiar,
   origenesPropios,
   id,
+  deshabilitado = false,
 }: {
   valor: string;
   onCambiar: (v: string) => void;
   origenesPropios: OrigenPropio[];
   id?: string;
+  deshabilitado?: boolean;
 }) {
   return (
     <select
       id={id}
       value={valor}
       onChange={(e) => onCambiar(e.target.value)}
-      className="h-12 w-full rounded-xl border border-input bg-background px-3 text-base"
+      disabled={deshabilitado}
+      className="h-12 w-full rounded-xl border border-input bg-background px-3 text-base disabled:opacity-60"
     >
       <optgroup label="Generales">
         {LEAD_ORIGIN.map((o) => (
