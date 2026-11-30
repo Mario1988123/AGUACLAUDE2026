@@ -39,6 +39,7 @@ const SECTIONS = [
   { href: "/configuracion/almacenes", label: "Almacenes", icon: "Warehouse", desc: "Almacenes, furgonetas y stock" },
   { href: "/configuracion/google-maps", label: "Google Maps Tools", icon: "Map", desc: "Mapas, rutas IA, Street View, anti-fraude · consumo y caps" },
   { href: "/configuracion/modulos", label: "Módulos activos", icon: "Layers", desc: "Activar/desactivar módulos por empresa" },
+  { href: "/configuracion/vision-apps", label: "Visión apps", icon: "TabletSmartphone", desc: "AS (asistente paso a paso en tablet y móvil) o Por defecto" },
   { href: "/configuracion/menu-movil", label: "Menú móvil", icon: "SlidersHorizontal", desc: "Elige qué iconos aparecen en la barra inferior del móvil (preferencia personal)" },
 ];
 
