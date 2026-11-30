@@ -662,7 +662,9 @@ export async function createProductAction(formData: FormData) {
   }
 
   revalidatePath("/productos");
-  redirect(`/productos/${productId}` as never);
+  // ?nuevo=1 → la ficha abre la ventana «¿Añadir stock?» (no para servicios).
+  const sufijo = parsed.kind === "service" ? "" : "?nuevo=1";
+  redirect(`/productos/${productId}${sufijo}` as never);
 }
 
 /**

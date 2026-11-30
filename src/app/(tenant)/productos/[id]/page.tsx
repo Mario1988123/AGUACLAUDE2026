@@ -16,6 +16,8 @@ import { getProductCatalogStatus } from "@/modules/products/catalog-update-actio
 import { CatalogUpdateBanner } from "@/modules/products/catalog-update-banner";
 import { getCriticalAttributesState } from "@/modules/products/critical-attrs-actions";
 import { CriticalAttributesBanner } from "@/modules/products/critical-attrs-banner";
+import { AltaStockDialog } from "@/modules/products/alta-stock-dialog";
+import { listWarehouses } from "@/modules/warehouses/actions";
 import { InterruptorPruebaGratuita } from "@/modules/products/interruptor-prueba-gratuita-servidor";
 import { KIND_LABEL } from "@/modules/products/schemas";
 import { formatearNumero } from "@/modules/superadmin/catalogo/catalogo-etiquetas";
@@ -53,7 +55,7 @@ export default async function ProductoFichaPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams?: Promise<{ abrir?: string; edit?: string }>;
+  searchParams?: Promise<{ abrir?: string; edit?: string; nuevo?: string }>;
 }) {
   const { id } = await params;
   const sp = await searchParams;
@@ -69,7 +71,14 @@ export default async function ProductoFichaPage({
   const canSeeCost = canSeeProductCost(session);
   const hrefEditar = `/productos/${p.id}/editar`;
 
-  const [stock, catalogStatus, criticalState, historial] = await Promise.all([
+  // Recién creado (?nuevo=1): ventana «¿Añadir stock?» para quien puede mover stock.
+  const puedeMeterStock =
+    session.is_superadmin ||
+    session.roles.includes("company_admin") ||
+    session.roles.includes("technical_director");
+  const preguntarStock = sp?.nuevo === "1" && p.kind !== "service" && puedeMeterStock;
+
+  const [stock, catalogStatus, criticalState, historial, almacenes] = await Promise.all([
     getProductStockSummary(p.id).catch(() => ({ total: 0, by_warehouse: [] })),
     canEdit
       ? getProductCatalogStatus(p.id).catch(() => null)
@@ -78,6 +87,18 @@ export default async function ProductoFichaPage({
       ? getCriticalAttributesState(p.id).catch(() => ({ isDismissed: true, missing: [] }))
       : Promise.resolve({ isDismissed: true, missing: [] }),
     canSeeCost ? listPriceHistory(p.id).catch(() => []) : Promise.resolve([]),
+    preguntarStock
+      ? listWarehouses()
+          .then((ws) =>
+            ws
+              .filter((w) => w.is_active && w.kind !== "external_supplier")
+              .map((w) => ({
+                id: w.id,
+                nombre: w.kind === "vehicle" && w.vehicle_plate ? `${w.name} (${w.vehicle_plate})` : w.name,
+              })),
+          )
+          .catch(() => [])
+      : Promise.resolve([]),
   ]);
 
   // Físicas que viven en columnas del producto (cotas a/b/c y peso), como en el maestro.
@@ -231,6 +252,9 @@ export default async function ProductoFichaPage({
 
   return (
     <div className="min-w-0">
+      {preguntarStock && (
+        <AltaStockDialog productId={p.id} nombreProducto={p.nombre} almacenes={almacenes} />
+      )}
       {canEdit && (
         <div className="mb-4 space-y-3">
           {catalogStatus && <CatalogUpdateBanner productId={p.id} status={catalogStatus} />}
