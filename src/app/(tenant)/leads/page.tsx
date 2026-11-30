@@ -10,6 +10,8 @@ import {
   ORIGIN_LABEL,
   LEAD_POTENTIAL,
 } from "@/modules/leads/schemas";
+import { listarOrigenesPropios } from "@/modules/leads/origenes-actions";
+import { leerValorOrigen, valorOrigenPropio } from "@/modules/leads/origen-valor";
 import { requireSession } from "@/shared/lib/auth/session";
 import { SelectableLeadsTable } from "@/modules/leads/selectable-list";
 import { listTeamMembers } from "@/modules/agenda/actions";
@@ -37,9 +39,9 @@ export default async function LeadsPage({
   }>;
 }) {
   const sp = await searchParams;
-  const originFilter = LEAD_ORIGIN.includes(sp.origin as never)
-    ? (sp.origin as never)
-    : undefined;
+  // Origen: uno del sistema («web»…) o uno propio de la empresa («propio:<uuid>»).
+  const origenFiltro = sp.origin ? leerValorOrigen(sp.origin) : null;
+  const originFilter = origenFiltro ? sp.origin : undefined;
   const potentialFilter = LEAD_POTENTIAL.includes(sp.potential as never)
     ? (sp.potential as never)
     : undefined;
@@ -71,6 +73,8 @@ export default async function LeadsPage({
     // Bolsa = leads abiertos sin comercial. La reparte el admin (Mario 12-11).
     isAdmin ? contarLeadsEnBolsa().catch(() => 0) : Promise.resolve(0),
   ]);
+  const origenesPropios = await listarOrigenesPropios({ incluirInactivos: true });
+  const nombresOrigenes = Object.fromEntries(origenesPropios.map((o) => [o.id, o.nombre]));
   const verBolsa = assignedFilter === "unassigned";
 
   // Filtro temperatura client-side (los datos ya están cargados)
@@ -90,7 +94,14 @@ export default async function LeadsPage({
   }
   const leadsFiltered = leadsAll.filter((l) => {
     if (tempFilter && classify(l) !== tempFilter) return false;
-    if (originFilter && l.origin !== originFilter) return false;
+    if (origenFiltro) {
+      if (origenFiltro.origen_id) {
+        if (l.origen_id !== origenFiltro.origen_id) return false;
+      } else if (l.origin !== origenFiltro.origin || (origenFiltro.origin === "other" && l.origen_id)) {
+        // «Otro» = otro SIN origen propio (los propios tienen su opción).
+        return false;
+      }
+    }
     if (potentialFilter && l.potential !== potentialFilter) return false;
     return true;
   });
@@ -242,6 +253,16 @@ export default async function LeadsPage({
               {ORIGIN_LABEL[o]}
             </option>
           ))}
+          {origenesPropios.length > 0 && (
+            <optgroup label="De tu empresa">
+              {origenesPropios.map((o) => (
+                <option key={o.id} value={valorOrigenPropio(o.id)}>
+                  {o.nombre}
+                  {o.activo ? "" : " (desactivado)"}
+                </option>
+              ))}
+            </optgroup>
+          )}
         </select>
         <select
           name="potential"
@@ -295,6 +316,7 @@ export default async function LeadsPage({
           canBulkReassign={
             session.is_superadmin || session.roles.includes("company_admin")
           }
+          nombresOrigenes={nombresOrigenes}
         />
       </div>
     </div>

@@ -87,6 +87,13 @@ export const leadCreateSchema = z
     phone_company: z.string().optional().default(""),
     tax_id: z.string().optional().default(""),
     origin: z.enum(LEAD_ORIGIN).default("other"),
+    // Origen propio de la empresa (tabla lead_origenes). Si viene, origin = 'other'.
+    origen_id: z
+      .string()
+      .uuid("Origen no válido")
+      .optional()
+      .or(z.literal(""))
+      .default(""),
     potential: z.enum(LEAD_POTENTIAL).default("unknown"),
     notes: z.string().optional().default(""),
     // Dirección principal opcional al crear lead

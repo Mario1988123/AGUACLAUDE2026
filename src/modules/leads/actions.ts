@@ -21,6 +21,8 @@ import { awardPoints, getPointsSettings } from "@/modules/points/award";
 import { toActionError } from "@/shared/lib/actions/safe-error";
 import { diasRestantesPrueba, pruebaEstaActiva } from "./prueba-lead";
 import { CAMPOS_EDITABLES_LEAD, elegirCampos } from "@/modules/customers/campos-editables";
+import { comprobarOrigenPropio } from "./origenes-servidor";
+import { LEAD_ORIGIN } from "./schemas";
 
 export async function listLeads(filters?: {
   status?: LeadStatus;
@@ -38,23 +40,6 @@ export async function listLeads(filters?: {
   // "mine" override del usuario (aunque sea admin) para ver solo los suyos
   const forceMine = filters?.scope === "mine" && !isLevel1(session);
 
-  // SELECT con is_autonomo (con fallback al subset legacy en el catch).
-  let query = supabase
-    .from("leads")
-    .select(
-      "id, party_kind, is_autonomo, legal_name, trade_name, first_name, last_name, email, phone_primary, status, origin, potential, assigned_user_id, created_at, tags",
-    )
-    .is("deleted_at", null)
-    .order("created_at", { ascending: false })
-    .limit(200);
-
-  if (forceMine) {
-    query = query.eq("assigned_user_id", session.user_id);
-  } else if (visibleUserIds) {
-    // Nivel 3 ve los suyos; nivel 2 ve los suyos + equipo; nivel 1 todos.
-    query = query.in("assigned_user_id", visibleUserIds);
-  }
-
   // Estados visibles en /leads. Excluimos:
   //   - lost / expired: terminales sin más recorrido
   //   - converted: el lead ya pasó a cliente, vive en /clientes — no debe
@@ -66,64 +51,59 @@ export async function listLeads(filters?: {
     "proposal_created",
     "proposal_sent",
   ];
-  if (filters?.status) {
-    query = query.eq("status", filters.status);
-  } else {
-    query = query.in("status", VALID_STATUSES);
-  }
-  if (filters?.q) {
-    const q = filters.q.replace(/[%_]/g, "");
-    query = query.or(
-      `legal_name.ilike.%${q}%,trade_name.ilike.%${q}%,first_name.ilike.%${q}%,last_name.ilike.%${q}%,email.ilike.%${q}%,phone_primary.ilike.%${q}%`,
-    );
-  }
+  const COLS_BASE =
+    "id, party_kind, legal_name, trade_name, first_name, last_name, email, phone_primary, status, origin, potential, assigned_user_id, created_at, tags";
 
-  // Filtro por comercial asignado (solo nivel 1/2 puede usarlo de verdad —
-  // niveles 3 ya están restringidos arriba a sus propios leads).
-  if (filters?.assigned_user_id === "unassigned") {
-    query = query.is("assigned_user_id", null);
-  } else if (filters?.assigned_user_id) {
-    query = query.eq("assigned_user_id", filters.assigned_user_id);
-  }
+  // La misma consulta con distintas columnas: se reintenta quitando las que
+  // aún no existan en la BD (is_autonomo, origen_id) sin perder ningún filtro.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const armarConsulta = (columnas: string): any => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    let query: any = supabase
+      .from("leads")
+      .select(columnas)
+      .is("deleted_at", null)
+      .order("created_at", { ascending: false })
+      .limit(200);
+    if (forceMine) {
+      query = query.eq("assigned_user_id", session.user_id);
+    } else if (visibleUserIds) {
+      // Nivel 3 ve los suyos; nivel 2 ve los suyos + equipo; nivel 1 todos.
+      query = query.in("assigned_user_id", visibleUserIds);
+    }
+    if (filters?.status) {
+      query = query.eq("status", filters.status);
+    } else {
+      query = query.in("status", VALID_STATUSES);
+    }
+    if (filters?.q) {
+      const q = filters.q.replace(/[%_]/g, "");
+      query = query.or(
+        `legal_name.ilike.%${q}%,trade_name.ilike.%${q}%,first_name.ilike.%${q}%,last_name.ilike.%${q}%,email.ilike.%${q}%,phone_primary.ilike.%${q}%`,
+      );
+    }
+    // Filtro por comercial asignado (solo nivel 1/2 puede usarlo de verdad —
+    // niveles 3 ya están restringidos arriba a sus propios leads).
+    if (filters?.assigned_user_id === "unassigned") {
+      query = query.is("assigned_user_id", null);
+    } else if (filters?.assigned_user_id) {
+      query = query.eq("assigned_user_id", filters.assigned_user_id);
+    }
+    return query;
+  };
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let initialRes: any = await query;
+  let initialRes: any = await armarConsulta(`${COLS_BASE}, is_autonomo, origen_id`);
+  // Defensa: migración de orígenes propios sin aplicar → sin origen_id.
+  if (initialRes.error && /origen_id/i.test(initialRes.error.message ?? "")) {
+    initialRes = await armarConsulta(`${COLS_BASE}, is_autonomo`);
+  }
   // Defensa: si is_autonomo no está en el cache, reintentar sin él.
   if (
     initialRes.error &&
     /is_autonomo|schema cache|Could not find/i.test(initialRes.error.message ?? "")
   ) {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    let q2: any = supabase
-      .from("leads")
-      .select(
-        "id, party_kind, legal_name, trade_name, first_name, last_name, email, phone_primary, status, origin, potential, assigned_user_id, created_at, tags",
-      )
-      .is("deleted_at", null)
-      .order("created_at", { ascending: false })
-      .limit(200);
-    if (forceMine) {
-      q2 = q2.eq("assigned_user_id", session.user_id);
-    } else if (visibleUserIds) {
-      q2 = q2.in("assigned_user_id", visibleUserIds);
-    }
-    if (filters?.status) {
-      q2 = q2.eq("status", filters.status);
-    } else {
-      q2 = q2.in("status", VALID_STATUSES);
-    }
-    if (filters?.q) {
-      const q = filters.q.replace(/[%_]/g, "");
-      q2 = q2.or(
-        `legal_name.ilike.%${q}%,trade_name.ilike.%${q}%,first_name.ilike.%${q}%,last_name.ilike.%${q}%,email.ilike.%${q}%,phone_primary.ilike.%${q}%`,
-      );
-    }
-    if (filters?.assigned_user_id === "unassigned") {
-      q2 = q2.is("assigned_user_id", null);
-    } else if (filters?.assigned_user_id) {
-      q2 = q2.eq("assigned_user_id", filters.assigned_user_id);
-    }
-    initialRes = await q2;
+    initialRes = await armarConsulta(COLS_BASE);
   }
   const data = initialRes.data;
   const error = initialRes.error;
@@ -141,6 +121,7 @@ export async function listLeads(filters?: {
     phone_primary: string | null;
     status: LeadStatus;
     origin: LeadListItem["origin"];
+    origen_id?: string | null;
     potential: LeadListItem["potential"];
     assigned_user_id: string | null;
     created_at: string;
@@ -314,6 +295,7 @@ export async function listLeads(filters?: {
       phone_primary: r.phone_primary,
       status: r.status,
       origin: r.origin,
+      origen_id: r.origen_id ?? null,
       potential: r.potential,
       assigned_user_id: r.assigned_user_id,
       created_at: r.created_at,
@@ -388,6 +370,18 @@ export async function createLeadAction(formData: FormData) {
     };
   }
 
+  // Origen propio: tiene que ser de la empresa y estar activo; fuerza 'other'.
+  const origenId = parsed.origen_id || null;
+  if (origenId) {
+    // Patrón result (como el duplicado): en producción Next redacta el throw.
+    try {
+      await comprobarOrigenPropio(session.company_id, origenId);
+    } catch (e) {
+      return { ok: false as const, error: toActionError(e) };
+    }
+  }
+  const originFinal = origenId ? "other" : parsed.origin;
+
   const supabase = await createClient();
   const isLevel3 = session.roles.includes("sales_rep") || session.roles.includes("telemarketer");
   const insertPayload: Record<string, unknown> = {
@@ -403,14 +397,15 @@ export async function createLeadAction(formData: FormData) {
     phone_primary: normalizePhoneSafe(parsed.phone_primary),
     phone_company: normalizePhoneSafe(parsed.phone_company),
     tax_id: parsed.tax_id || null,
-    origin: parsed.origin,
+    origin: originFinal,
+    ...(origenId ? { origen_id: origenId } : {}),
     potential: parsed.potential,
     notes: parsed.notes || null,
     // Si lo crea nivel 3, queda asignado a sí mismo (decisión 1.10)
     assigned_user_id: isLevel3 ? session.user_id : null,
     assigned_at: isLevel3 ? new Date().toISOString() : null,
     origin_tmk_user_id:
-      parsed.origin === "tmk" && session.roles.includes("telemarketer")
+      originFinal === "tmk" && session.roles.includes("telemarketer")
         ? session.user_id
         : null,
     created_by: session.user_id,
@@ -423,6 +418,15 @@ export async function createLeadAction(formData: FormData) {
   // Defensa schema cache: si is_autonomo no existe aún, reintentamos sin él.
   if (res.error && /is_autonomo/i.test(res.error.message ?? "")) {
     delete insertPayload.is_autonomo;
+    res = await supabase
+      .from("leads")
+      .insert(insertPayload as never)
+      .select("id")
+      .single();
+  }
+  // Defensa: migración de orígenes propios sin aplicar → guardar sin origen_id.
+  if (res.error && /origen_id/i.test(res.error.message ?? "")) {
+    delete insertPayload.origen_id;
     res = await supabase
       .from("leads")
       .insert(insertPayload as never)
@@ -460,7 +464,7 @@ export async function createLeadAction(formData: FormData) {
     subject_type: "lead",
     subject_id: newId,
     kind: "lead.created",
-    payload: { party_kind: parsed.party_kind, origin: parsed.origin },
+    payload: { party_kind: parsed.party_kind, origin: originFinal, origen_id: origenId },
     actor_user_id: session.user_id,
   } as never);
 
@@ -478,7 +482,7 @@ export async function createLeadAction(formData: FormData) {
   }
 
   // Puntos: lead captado por telemarketer (origin tmk)
-  if (parsed.origin === "tmk" && session.roles.includes("telemarketer")) {
+  if (originFinal === "tmk" && session.roles.includes("telemarketer")) {
     try {
       const cfg = await getPointsSettings(session.company_id);
       await awardPoints({
@@ -778,6 +782,10 @@ export async function updateLeadAction(
     tax_id?: string | null;
     notes?: string | null;
     potential?: "unknown" | "A" | "B" | "C";
+    /** Origen del sistema. Con origen_id se ignora y se guarda 'other'. */
+    origin?: string;
+    /** Origen propio de la empresa; null = quitarlo. */
+    origen_id?: string | null;
   },
 ): Promise<void> {
   const session = await requireSession();
@@ -805,14 +813,39 @@ export async function updateLeadAction(
   for (const [k, v] of Object.entries(permitido)) {
     payload[k] = v === "" ? null : v;
   }
+  // Origen (fuera de la lista blanca genérica: se valida aparte).
+  // origin_tmk_user_id NO se toca: el teleoperador y sus puntos se fijan al crear.
+  if (input.origen_id) {
+    await comprobarOrigenPropio(session.company_id, input.origen_id, {
+      permitirInactivo: true, // conservar uno ya desactivado no es error
+    });
+    payload.origin = "other";
+    payload.origen_id = input.origen_id;
+  } else if (input.origin !== undefined) {
+    if (!(LEAD_ORIGIN as readonly string[]).includes(input.origin)) {
+      throw new Error("Origen no válido");
+    }
+    payload.origin = input.origin;
+    payload.origen_id = null;
+  }
   if (Object.keys(payload).length === 0) throw new Error("Nada que actualizar");
   // SEGURIDAD: admin salta RLS → filtrar por company_id.
-  const r = await admin
+  let r = await admin
     .from("leads")
     .update(payload)
     .eq("id", leadId)
     .eq("company_id", session.company_id)
     .select("id");
+  // Defensa: migración de orígenes propios sin aplicar.
+  if (r.error && /origen_id/i.test(r.error.message ?? "") && !input.origen_id) {
+    delete payload.origen_id;
+    r = await admin
+      .from("leads")
+      .update(payload)
+      .eq("id", leadId)
+      .eq("company_id", session.company_id)
+      .select("id");
+  }
   if (r.error) throw new Error(r.error.message);
   if (!r.data?.length) throw new Error("Lead no encontrado o no pertenece a tu empresa");
   revalidatePath(`/leads/${leadId}`);

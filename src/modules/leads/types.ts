@@ -19,6 +19,8 @@ export interface LeadListItem {
   phone_primary: string | null;
   status: LeadStatus;
   origin: LeadOrigin;
+  /** Origen propio de la empresa (lead_origenes). Si lo hay, origin = 'other'. */
+  origen_id?: string | null;
   potential: LeadPotential;
   assigned_user_id: string | null;
   created_at: string;

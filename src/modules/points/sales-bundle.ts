@@ -5,6 +5,7 @@
 import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { awardPoints, getPointsSettings } from "./award";
 import { yaOtorgadoAlguno, type AsientoPuntos } from "./idempotencia";
+import { esVendedorValido } from "@/modules/sales/vendedor-venta";
 
 /**
  * Otorga el bundle completo de puntos por una venta al cerrar el ciclo
@@ -82,22 +83,44 @@ export async function awardSalesBundleOnInstall(
   // 2026-05-22 contracts.assigned_user_id solo se rellenaba al reasignar,
   // así que la mayoría de contratos antiguos lo tenían NULL y este path
   // retornaba "sin_comercial_asignado" → el comercial nunca cobraba.
-  const { data: contract } = await admin
+  // venta_oficina (migración 20261130120000): si aún no existe, se lee sin ella.
+  let contratoRes = await admin
     .from("contracts")
-    .select("id, assigned_user_id, created_by, customer_id, plan_type")
+    .select("id, company_id, assigned_user_id, created_by, customer_id, plan_type, venta_oficina")
     .eq("id", i.contract_id)
     .maybeSingle();
-  const c = contract as
+  if (contratoRes.error && /venta_oficina|column .* does not exist|schema cache/i.test(contratoRes.error.message ?? "")) {
+    contratoRes = await admin
+      .from("contracts")
+      .select("id, company_id, assigned_user_id, created_by, customer_id, plan_type")
+      .eq("id", i.contract_id)
+      .maybeSingle();
+  }
+  const c = contratoRes.data as
     | {
         id: string;
         assigned_user_id: string | null;
+        company_id: string | null;
         created_by: string | null;
         customer_id: string | null;
         plan_type: string | null;
+        venta_oficina?: boolean | null;
       }
     | null;
-  const salesUserId = c?.assigned_user_id ?? c?.created_by ?? null;
-  if (!c || !salesUserId) {
+  // Venta de Oficina (2026-11-30): no hay comercial que cobre; solo la parte
+  // del TMK, si la hay.
+  const ventaOficina = !!c?.venta_oficina && !c?.assigned_user_id;
+  // Sin vendedor asignado, el creador solo cobra si es comercial o admin vivo
+  // de la empresa (2026-11-30): un técnico o TMK que crea el contrato no cobra
+  // la venta; el contrato queda «sin vendedor» y el admin lo asigna.
+  let creadorValido = false;
+  if (!ventaOficina && c && !c.assigned_user_id && c.created_by && c.company_id) {
+    creadorValido = await esVendedorValido(admin, c.created_by, c.company_id);
+  }
+  const salesUserId = ventaOficina
+    ? null
+    : (c?.assigned_user_id ?? (creadorValido ? c?.created_by ?? null : null));
+  if (!c || (!salesUserId && !ventaOficina)) {
     return { awarded: false, reason: "sin_comercial_asignado" };
   }
 
@@ -190,9 +213,13 @@ export async function awardSalesBundleOnInstall(
 
   const tmkPct = tmkUserId && tmkUserId !== salesUserId ? cfg.tmk_split_percent : 0;
   const tmkPoints = Math.round((adjusted * tmkPct) / 100);
-  const commercialPoints = adjusted - tmkPoints;
+  // En Oficina la parte del comercial no se da a nadie.
+  const commercialPoints = salesUserId ? adjusted - tmkPoints : 0;
+  if (!salesUserId && !(tmkPoints > 0 && tmkUserId)) {
+    return { awarded: false, reason: "venta_oficina" };
+  }
 
-  if (commercialPoints > 0) {
+  if (commercialPoints > 0 && salesUserId) {
     await awardPoints({
       company_id: i.company_id,
       user_id: salesUserId,

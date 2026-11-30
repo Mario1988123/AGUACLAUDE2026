@@ -8,7 +8,9 @@ import { Input } from "@/shared/ui/input";
 import { Label } from "@/shared/ui/label";
 import { notify } from "@/shared/hooks/use-toast";
 import { createLeadAction } from "./actions";
-import { LEAD_ORIGIN, LEAD_POTENTIAL, ORIGIN_LABEL } from "./schemas";
+import { LEAD_POTENTIAL } from "./schemas";
+import { leerValorOrigen, type OrigenPropio } from "./origen-valor";
+import { SelectorOrigenLead } from "./selector-origen";
 import {
   provinceFromPostalCode,
   validateSpanishPostalCode,
@@ -30,7 +32,7 @@ import { DireccionEstadoMapa } from "@/shared/components/direccion-estado-mapa";
  * Paso 1: Tipo + datos contacto + tlf/email + origen + potencial + notas (con dedupe live)
  * Paso 2: Dirección con auto-provincia desde CP
  */
-export function LeadCreateForm() {
+export function LeadCreateForm({ origenesPropios = [] }: { origenesPropios?: OrigenPropio[] }) {
   const [step, setStep] = useState(1);
   const [partyKind, setPartyKind] = useState<"individual" | "company">("individual");
   /** Toggle "Autónomo" — solo aplica si partyKind=company. */
@@ -217,7 +219,10 @@ export function LeadCreateForm() {
     fd.set("email", email);
     fd.set("phone_primary", phone);
     fd.set("phone_company", phoneCompany);
-    fd.set("origin", origin);
+    // «propio:<uuid>» → origin 'other' + origen_id; del sistema → solo origin.
+    const origenLeido = leerValorOrigen(origin) ?? { origin: "other", origen_id: null };
+    fd.set("origin", origenLeido.origin);
+    fd.set("origen_id", origenLeido.origen_id ?? "");
     fd.set("potential", potential);
     fd.set("notes", notes);
     fd.set("address_street_type", streetType);
@@ -425,17 +430,11 @@ export function LeadCreateForm() {
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="space-y-2">
                 <Label>Origen</Label>
-                <select
-                  value={origin}
-                  onChange={(e) => setOrigin(e.target.value)}
-                  className="h-12 w-full rounded-xl border border-input bg-background px-3 text-base"
-                >
-                  {LEAD_ORIGIN.map((o) => (
-                    <option key={o} value={o}>
-                      {ORIGIN_LABEL[o]}
-                    </option>
-                  ))}
-                </select>
+                <SelectorOrigenLead
+                  valor={origin}
+                  onCambiar={setOrigin}
+                  origenesPropios={origenesPropios}
+                />
               </div>
               <div className="space-y-2">
                 <Label>Potencial</Label>

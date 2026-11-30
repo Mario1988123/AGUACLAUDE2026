@@ -14,6 +14,7 @@ import { esPackRole, lineaQueLlevaMantenimiento } from "@/shared/lib/packs/compl
 import { toActionError } from "@/shared/lib/actions/safe-error";
 import { siguienteReferencia } from "@/modules/scheduling/referencias";
 import { mesMadrid } from "@/modules/scheduling/fechas-madrid";
+import { insertarRegistrosVenta, resolverVendedorVenta } from "@/modules/sales/vendedor-venta";
 
 export async function listContracts(filters?: {
   status?: string;
@@ -1363,13 +1364,18 @@ export async function markContractSigned(id: string) {
     // las 00:00 y las 02:00 contaba en el mes anterior).
     const { anio: periodYear, mes: periodMonth } = mesMadrid();
 
+    // Vendedor: comercial/admin del contrato, u Oficina; si no hay ninguno,
+    // se le asigna el creador (toda venta tiene vendedor, Mario 2026-11-30).
+    const vendedor = await resolverVendedorVenta(admin, id, session.company_id!);
+
     // Si no hay items (raro), creamos 1 sales_record genérico para que
     // el contrato cuente al menos como 1 unidad.
     const recordRows = (items.length > 0 ? items : [null]).map((it) => ({
       company_id: session.company_id!,
       contract_id: id,
       contract_item_id: it?.id ?? null,
-      sales_user_id: cf.assigned_user_id ?? null,
+      sales_user_id: vendedor.sales_user_id,
+      venta_oficina: vendedor.venta_oficina,
       tmk_user_id: tmkUserId,
       installer_user_id: null,
       plan_type: cf.plan_type,
@@ -1387,9 +1393,7 @@ export async function markContractSigned(id: string) {
     // logueamos el error y, si falla, lanzamos un reintento usando el
     // reconcile helper (idempotente). Si tampoco va, el cron diario lo
     // arreglará por la mañana → ya no hace falta el botón manual.
-    const { error: srErr } = await admin
-      .from("sales_records")
-      .insert(recordRows);
+    const srErr = await insertarRegistrosVenta(admin, recordRows);
     if (srErr) {
       console.error(
         "[markContractSigned] sales_records INSERT failed:",
@@ -1931,12 +1935,18 @@ export async function cancelContractAction(
 }
 
 /**
- * Reasigna comercial del contrato. Solo admin/director comercial.
+ * Reasigna el vendedor del contrato. Solo admin de empresa.
+ * `oficina: true` = venta de Oficina (sin comercial; userId se ignora).
+ * Actualiza también los sales_records ya creados de ese contrato, para que
+ * /equipo, objetivos y dashboard cuenten la venta a quien toca.
  */
 export async function reassignContractAction(
   contractId: string,
-  userId: string | null,
+  userIdEntrada: string | null,
+  opciones?: { oficina?: boolean },
 ): Promise<void> {
+  const oficina = opciones?.oficina === true;
+  const userId = oficina ? null : userIdEntrada;
   const session = await requireSession();
   if (!session.company_id) throw new Error("Sin empresa");
   // Reasignación de contrato restringida a admin de empresa (decisión
@@ -1963,22 +1973,80 @@ export async function reassignContractAction(
   if (!prevRow) throw new Error("Contrato no encontrado o no pertenece a tu empresa");
   const prevUserId = (prevRow as { assigned_user_id: string | null } | null)?.assigned_user_id ?? null;
 
-  const r = await admin
+  // SEGURIDAD: el nuevo vendedor tiene que ser de tu empresa, con perfil no
+  // desactivado y con rol vivo de comercial o admin (auditoría 2026-11-30:
+  // antes valía cualquier perfil de la empresa, p. ej. un técnico).
+  if (userId) {
+    const { data: perfil, error: perfilErr } = await admin
+      .from("user_profiles")
+      .select("user_id, status")
+      .eq("user_id", userId)
+      .eq("company_id", session.company_id)
+      .maybeSingle();
+    if (perfilErr) throw new Error(`No se pudo comprobar el vendedor: ${perfilErr.message}`);
+    if (!perfil) throw new Error("Ese usuario no es de tu empresa");
+    const estado = (perfil as { status: string | null }).status;
+    if (estado && estado !== "active" && estado !== "invited") {
+      throw new Error("Ese usuario está desactivado");
+    }
+    const { esVendedorValido } = await import("@/modules/sales/vendedor-venta");
+    if (!(await esVendedorValido(admin, userId, session.company_id))) {
+      throw new Error("El vendedor tiene que ser un comercial o un admin de la empresa");
+    }
+  }
+
+  const cambio: Record<string, unknown> = {
+    assigned_user_id: userId,
+    assigned_at: userId ? new Date().toISOString() : null,
+    venta_oficina: oficina,
+  };
+  let r = await admin
     .from("contracts")
-    .update({
-      assigned_user_id: userId,
-      assigned_at: userId ? new Date().toISOString() : null,
-    })
+    .update(cambio)
     .eq("id", contractId)
     .eq("company_id", session.company_id);
+  if (r.error && /venta_oficina|column .* does not exist|schema cache/i.test(r.error.message ?? "")) {
+    // Migración 20261130120000 aún sin aplicar: Oficina no se puede guardar.
+    if (oficina) throw new Error("La opción Oficina aún no está disponible. Inténtalo en unos minutos.");
+    delete cambio.venta_oficina;
+    r = await admin
+      .from("contracts")
+      .update(cambio)
+      .eq("id", contractId)
+      .eq("company_id", session.company_id);
+  }
   if (r.error) throw new Error(r.error.message);
+
+  // La venta ya registrada pasa al nuevo vendedor (antes se quedaba con el viejo).
+  const cambioVenta: Record<string, unknown> = { sales_user_id: userId, venta_oficina: oficina };
+  let rv = await admin
+    .from("sales_records")
+    .update(cambioVenta)
+    .eq("contract_id", contractId)
+    .eq("company_id", session.company_id);
+  if (rv.error && /venta_oficina|column .* does not exist|schema cache/i.test(rv.error.message ?? "")) {
+    delete cambioVenta.venta_oficina;
+    rv = await admin
+      .from("sales_records")
+      .update(cambioVenta)
+      .eq("contract_id", contractId)
+      .eq("company_id", session.company_id);
+  }
+  // Si la venta no se pudo mover, el contrato ya dice el vendedor nuevo pero
+  // /equipo y objetivos seguirían con el viejo: se avisa en vez de callar.
+  if (rv.error) {
+    console.error("[reassignContract] sales_records:", rv.error.message);
+    throw new Error(
+      "El contrato ha cambiado de vendedor, pero no se pudo actualizar su venta registrada. Vuelve a guardarlo.",
+    );
+  }
 
   await admin.from("events").insert({
     company_id: session.company_id,
     subject_type: "contract",
     subject_id: contractId,
     kind: "contract.reassigned",
-    payload: { from_user_id: prevUserId, to_user_id: userId },
+    payload: { from_user_id: prevUserId, to_user_id: userId, oficina },
     actor_user_id: session.user_id,
   });
 
@@ -2408,9 +2476,10 @@ export async function collectContractPaymentSafeAction(
 export async function reassignContractSafeAction(
   contractId: string,
   userId: string | null,
+  opciones?: { oficina?: boolean },
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
-    await reassignContractAction(contractId, userId);
+    await reassignContractAction(contractId, userId, opciones);
     return { ok: true };
   } catch (e) {
     return { ok: false, error: toActionError(e) };

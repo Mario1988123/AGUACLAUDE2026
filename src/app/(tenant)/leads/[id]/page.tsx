@@ -8,7 +8,9 @@ import { ProposalsCard } from "@/modules/proposals/proposals-card";
 import { Timeline } from "@/modules/events/timeline";
 import { Card, CardContent, CardHeader, CardTitle } from "@/shared/ui/card";
 import { Badge } from "@/shared/ui/badge";
-import { STATUS_LABEL, STATUS_VARIANT, ORIGIN_LABEL } from "@/modules/leads/schemas";
+import { STATUS_LABEL, STATUS_VARIANT } from "@/modules/leads/schemas";
+import { listarOrigenesPropios } from "@/modules/leads/origenes-actions";
+import { etiquetaOrigen, valorSelectOrigen } from "@/modules/leads/origen-valor";
 import { LeadStatusActions } from "@/modules/leads/status-actions";
 import { ConvertLeadButton } from "@/modules/leads/convert-button";
 import { EditLeadButton } from "@/modules/leads/edit-lead-button";
@@ -45,13 +47,18 @@ export default async function LeadDetailPage({
       ? lead.trade_name || lead.legal_name || "Sin nombre"
       : `${lead.first_name ?? ""} ${lead.last_name ?? ""}`.trim() || "Sin nombre";
 
-  const [addresses, proposals, session, team, referrer] = await Promise.all([
+  const [addresses, proposals, session, team, referrer, origenesTodos] = await Promise.all([
     listAddresses({ lead_id: id }),
     listProposalsByLead(id),
     requireSession(),
     listTeamMembers().catch(() => []),
     getLeadReferrer(id).catch(() => null),
+    listarOrigenesPropios({ incluirInactivos: true }),
   ]);
+  const origenId = (lead as { origen_id?: string | null }).origen_id ?? null;
+  const nombresOrigenes = Object.fromEntries(origenesTodos.map((o) => [o.id, o.nombre]));
+  // En el selector: los activos y, si el lead tiene uno desactivado, también ese.
+  const origenesSelector = origenesTodos.filter((o) => o.activo || o.id === origenId);
   // Scope check para nivel 2/3.
   {
     const { resolveVisibleUserIds } = await import("@/shared/lib/auth/role-scope");
@@ -150,7 +157,7 @@ export default async function LeadDetailPage({
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
           <span>{lead.party_kind === "company" ? "Empresa" : "Particular"}</span>
           <span aria-hidden="true">·</span>
-          <span>Origen: {ORIGIN_LABEL[lead.origin]}</span>
+          <span>Origen: {etiquetaOrigen(lead.origin, origenId, nombresOrigenes)}</span>
           {referrer && (
             <>
               <span aria-hidden="true">·</span>
@@ -265,7 +272,9 @@ export default async function LeadDetailPage({
                   tax_id: lead.tax_id,
                   notes: lead.notes,
                   potential: lead.potential,
+                  origen: valorSelectOrigen(lead.origin, origenId),
                 }}
+                origenesPropios={origenesSelector}
               />
             )}
           </div>

@@ -6,6 +6,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/shared/ui/card";
 import { requireSession } from "@/shared/lib/auth/session";
 import {
   leerPanelEquipo,
+  leerResumenOficina,
+  type ResumenOficina,
   normalizarMes,
   puedeVerEquipo,
   sumarMeses,
@@ -212,6 +214,56 @@ function LineaEstado({ persona }: { persona: PersonaEquipo }) {
   );
 }
 
+/** Ventas que no van a un comercial: Oficina, admins y las que no tienen vendedor. */
+function BloqueOficina({ resumen }: { resumen: ResumenOficina }) {
+  const { oficina, admins, sinVendedor } = resumen;
+  const hayVentas = oficina.ventas > 0 || admins.ventas > 0;
+  if (!hayVentas && sinVendedor.length === 0) return null;
+  const n = sinVendedor.length;
+  return (
+    <div className="space-y-3">
+      {n > 0 && (
+        <div className="rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-sm">
+          <p className="font-semibold text-destructive">
+            {n === 1 ? "1 venta sin vendedor" : `${n} ventas sin vendedor`}: asígnalas a un comercial, a un admin
+            o a Oficina.
+          </p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {sinVendedor.map((c) => (
+              <Link
+                key={c.contractId}
+                href={`/contratos/${c.contractId}` as never}
+                className="inline-flex min-h-9 items-center rounded-lg border bg-background px-3 text-xs font-semibold hover:bg-muted"
+              >
+                {c.referencia ?? "Contrato"}
+              </Link>
+            ))}
+          </div>
+        </div>
+      )}
+      {hayVentas && (
+        <Card>
+          <CardHeader className="pb-2">
+            <CardTitle className="text-base">Oficina y administración</CardTitle>
+          </CardHeader>
+          <CardContent className="grid grid-cols-2 gap-3">
+            <div className="rounded-xl bg-muted/40 p-3">
+              <div className="text-xs font-semibold text-muted-foreground">Oficina</div>
+              <div className="text-2xl font-extrabold tabular-nums">{oficina.ventas}</div>
+              <div className="text-xs tabular-nums text-muted-foreground">{euros(oficina.cents)}</div>
+            </div>
+            <div className="rounded-xl bg-muted/40 p-3">
+              <div className="text-xs font-semibold text-muted-foreground">Admins</div>
+              <div className="text-2xl font-extrabold tabular-nums">{admins.ventas}</div>
+              <div className="text-xs tabular-nums text-muted-foreground">{euros(admins.cents)}</div>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+    </div>
+  );
+}
+
 export default async function EquipoPage({
   searchParams,
 }: {
@@ -224,7 +276,17 @@ export default async function EquipoPage({
   const mes = normalizarMes(sp.mes);
   const personaPedida = sp.persona && /^[0-9a-f-]{36}$/i.test(sp.persona) ? sp.persona : null;
 
-  const panel = await leerPanelEquipo(session, mes, personaPedida);
+  const [panel, resumenOficina] = await Promise.all([
+    leerPanelEquipo(session, mes, personaPedida),
+    // Si el resumen de Oficina falla, el resto del panel se ve igual y se
+    // avisa en su sitio (antes tumbaba la página entera).
+    personaPedida
+      ? Promise.resolve(null)
+      : leerResumenOficina(session, mes).catch((e) => {
+          console.error("[equipo] resumen oficina:", e instanceof Error ? e.message : e);
+          return "error" as const;
+        }),
+  ]);
   const detalle = personaPedida ? (panel.personas.find((p) => p.userId === personaPedida) ?? null) : null;
 
   // Últimos 12 meses para el selector.
@@ -252,6 +314,15 @@ export default async function EquipoPage({
         persona={detalle ? detalle.userId : null}
         personas={panel.personas.map((p) => ({ userId: p.userId, nombre: p.nombre }))}
       />
+
+      {!detalle && resumenOficina === "error" && (
+        <p className="rounded-xl border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">
+          No se pudo cargar el resumen de Oficina y administración. Recarga la página.
+        </p>
+      )}
+      {!detalle && resumenOficina && resumenOficina !== "error" && (
+        <BloqueOficina resumen={resumenOficina} />
+      )}
 
       {panel.personas.length === 0 ? (
         <Card>

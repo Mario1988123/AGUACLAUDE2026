@@ -7,6 +7,7 @@ import { notifyContractSigned } from "@/modules/notifications/notifier";
 import { siguienteReferencia } from "@/modules/scheduling/referencias";
 import { mesMadrid } from "@/modules/scheduling/fechas-madrid";
 import { leerOrigenPack, relinkCopiedItems } from "@/shared/lib/packs/link-items";
+import { insertarRegistrosVenta, resolverVendedorVenta } from "@/modules/sales/vendedor-venta";
 
 /**
  * Efectos secundarios que deben ocurrir cuando un contrato pasa a firmado,
@@ -338,11 +339,14 @@ export async function runPostSignSideEffects(opts: {
 
       // Periodo de la venta en hora de Madrid.
       const { anio: periodYear, mes: periodMonth } = mesMadrid();
+      // Vendedor: comercial/admin, u Oficina; si no hay, el creador.
+      const vendedor = await resolverVendedorVenta(admin, contractId, companyId);
       const recordRows = (items.length > 0 ? items : [null]).map((it) => ({
         company_id: companyId,
         contract_id: contractId,
         contract_item_id: it?.id ?? null,
-        sales_user_id: cf.assigned_user_id ?? null,
+        sales_user_id: vendedor.sales_user_id,
+        venta_oficina: vendedor.venta_oficina,
         tmk_user_id: tmkUserId,
         installer_user_id: null,
         plan_type: cf.plan_type,
@@ -353,7 +357,7 @@ export async function runPostSignSideEffects(opts: {
         period_year: periodYear,
         period_month: periodMonth,
       }));
-      const { error: srErr } = await admin.from("sales_records").insert(recordRows);
+      const srErr = await insertarRegistrosVenta(admin, recordRows);
       if (srErr) {
         console.error("[post-sign] sales_records insert:", srErr.message);
         try {

@@ -1,6 +1,8 @@
 import { LeadCreateForm } from "@/modules/leads/create-form";
+import { listarOrigenesPropios } from "@/modules/leads/origenes-actions";
 
-export default function NuevoLeadPage() {
+export default async function NuevoLeadPage() {
+  const origenesPropios = await listarOrigenesPropios();
   return (
     <div className="mx-auto max-w-3xl space-y-6">
       <div>
@@ -9,7 +11,7 @@ export default function NuevoLeadPage() {
           Particular o empresa. Si eres nivel 3, el lead queda asignado a ti automáticamente.
         </p>
       </div>
-      <LeadCreateForm />
+      <LeadCreateForm origenesPropios={origenesPropios} />
     </div>
   );
 }

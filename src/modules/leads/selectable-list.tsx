@@ -19,7 +19,8 @@ import {
 } from "lucide-react";
 import { LeadBulkToolbar } from "./bulk-toolbar";
 import { ChipPruebaLead } from "./chip-prueba-lead";
-import { STATUS_LABEL, ORIGIN_LABEL } from "./schemas";
+import { STATUS_LABEL } from "./schemas";
+import { etiquetaOrigen } from "./origen-valor";
 import { StatusPill } from "@/shared/components/status-pill";
 import { Button } from "@/shared/ui/button";
 import { notify } from "@/shared/hooks/use-toast";
@@ -46,6 +47,8 @@ interface Props {
   leads: LeadListItem[];
   team: { user_id: string; full_name: string }[];
   canBulkReassign: boolean;
+  /** id → nombre de los orígenes propios de la empresa. */
+  nombresOrigenes?: Record<string, string>;
 }
 
 function ageClass(status: string, days: number): string {
@@ -62,7 +65,12 @@ function rowBg(status: string): string {
   return "hover:bg-muted/30";
 }
 
-export function SelectableLeadsTable({ leads, team, canBulkReassign }: Props) {
+export function SelectableLeadsTable({
+  leads,
+  team,
+  canBulkReassign,
+  nombresOrigenes = {},
+}: Props) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [pending, startTransition] = useTransition();
   const ask = useConfirm();
@@ -260,7 +268,7 @@ export function SelectableLeadsTable({ leads, team, canBulkReassign }: Props) {
                         <span className="font-medium">{l.address_city}</span>
                       )}
                       {l.address_province && <span>· {l.address_province}</span>}
-                      <span>· {ORIGIN_LABEL[l.origin]}</span>
+                      <span>· {etiquetaOrigen(l.origin, l.origen_id, nombresOrigenes)}</span>
                       <span
                         className={`tabular-nums ${ageClass(l.status, l.days_since_created)}`}
                       >
@@ -514,7 +522,7 @@ export function SelectableLeadsTable({ leads, team, canBulkReassign }: Props) {
                     </td>
 
                     {/* ORIGEN */}
-                    <td className="px-3 py-2.5 text-xs">{ORIGIN_LABEL[l.origin]}</td>
+                    <td className="px-3 py-2.5 text-xs">{etiquetaOrigen(l.origin, l.origen_id, nombresOrigenes)}</td>
 
                     {/* ESTADO */}
                     <td className="px-3 py-2.5">

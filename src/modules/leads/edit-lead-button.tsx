@@ -11,6 +11,8 @@ import { updateLeadSafeAction } from "./actions";
 import { TaxIdInput } from "@/shared/components/tax-id-input";
 import { PhoneInput } from "@/shared/components/phone-input";
 import { LEAD_POTENTIAL } from "./schemas";
+import { leerValorOrigen, type OrigenPropio } from "./origen-valor";
+import { SelectorOrigenLead } from "./selector-origen";
 
 interface Props {
   leadId: string;
@@ -26,10 +28,14 @@ interface Props {
     tax_id: string | null;
     notes: string | null;
     potential: "unknown" | "A" | "B" | "C";
+    /** Valor del selector de origen: «web», «propio:<uuid>»… (ver origen-valor). */
+    origen: string;
   };
+  /** Orígenes propios activos (+ el del lead aunque esté desactivado). */
+  origenesPropios?: OrigenPropio[];
 }
 
-export function EditLeadButton({ leadId, initial }: Props) {
+export function EditLeadButton({ leadId, initial, origenesPropios = [] }: Props) {
   const [open, setOpen] = useState(false);
   const [pending, startTransition] = useTransition();
   const router = useRouter();
@@ -42,7 +48,17 @@ export function EditLeadButton({ leadId, initial }: Props) {
 
   function save() {
     startTransition(async () => {
-      const r = await updateLeadSafeAction(leadId, form);
+      const { origen, ...resto } = form;
+      const o = leerValorOrigen(origen);
+      if (!o) {
+        notify.warning("Elige un origen válido");
+        return;
+      }
+      const r = await updateLeadSafeAction(leadId, {
+        ...resto,
+        origin: o.origin,
+        origen_id: o.origen_id,
+      });
       if (!r.ok) {
         notify.error("No se pudo actualizar", r.error);
         return;
@@ -175,6 +191,16 @@ export function EditLeadButton({ leadId, initial }: Props) {
                     onChange={(v) => setForm({ ...form, phone_primary: v })}
                   />
                 </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="editar-lead-origen">Origen</Label>
+                <SelectorOrigenLead
+                  id="editar-lead-origen"
+                  valor={form.origen}
+                  onCambiar={(v) => setForm({ ...form, origen: v })}
+                  origenesPropios={origenesPropios}
+                />
               </div>
 
               <div className="space-y-1.5">

@@ -652,3 +652,129 @@ export async function leerPanelEquipo(
 
   return { mes, mesAnterior: sumarMeses(mes, -1), meses, personas };
 }
+
+// ------------------------------------------------- Oficina y administración
+
+export interface ResumenOficina {
+  /** Ventas (contratos distintos) e importe del mes marcadas como Oficina. */
+  oficina: { ventas: number; cents: number };
+  /** Ventas del mes de admins que no son comerciales. */
+  admins: { ventas: number; cents: number };
+  /** Contratos con venta registrada y sin vendedor (de cualquier mes). */
+  sinVendedor: Array<{ contractId: string; referencia: string | null }>;
+}
+
+/**
+ * Toda venta tiene vendedor (Mario 2026-11-30): comercial, admin u Oficina.
+ * Las de comerciales ya salen en sus tarjetas; aquí se resumen las de Oficina
+ * y las de admins, y se avisa de las que no tienen vendedor.
+ * Solo superadmin y company_admin [decide]: son cifras de toda la empresa.
+ */
+export async function leerResumenOficina(
+  session: SessionClaims,
+  mes: string,
+): Promise<ResumenOficina | null> {
+  const companyId = session.company_id;
+  if (!companyId) return null;
+  if (!session.is_superadmin && !session.roles.includes("company_admin")) return null;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const admin = createAdminClient() as any;
+
+  // Admins que NO son comerciales (los comerciales ya tienen su tarjeta).
+  const { data: rolesData, error: rolesErr } = await admin
+    .from("user_roles")
+    .select("user_id, role_key")
+    .eq("company_id", companyId)
+    .in("role_key", ["company_admin", "sales_rep"])
+    .is("revoked_at", null);
+  if (rolesErr) throw new Error(`No se pudo leer el equipo: ${rolesErr.message}`);
+  const admins = new Set<string>();
+  const comerciales = new Set<string>();
+  for (const r of (rolesData ?? []) as Array<{ user_id: string; role_key: string }>) {
+    (r.role_key === "sales_rep" ? comerciales : admins).add(r.user_id);
+  }
+  for (const c of comerciales) admins.delete(c);
+
+  type Fila = {
+    contract_id: string | null;
+    sales_user_id: string | null;
+    total_cents: number | null;
+    period_year: number;
+    period_month: number;
+    venta_oficina?: boolean | null;
+  };
+  const { anio, mes: m } = partirMes(mes);
+  // Solo las ventas del mes pedido (antes se leía todo el histórico en cada visita).
+  const leer = (cols: string) =>
+    fetchAllRows<Fila>(
+      (from, to) =>
+        admin
+          .from("sales_records")
+          .select(cols)
+          .eq("company_id", companyId)
+          .eq("period_year", anio)
+          .eq("period_month", m)
+          .order("id")
+          .range(from, to),
+      { label: "equipo.oficina" },
+    );
+  // Tolerante a que la migración de venta_oficina aún no esté aplicada:
+  // se prueba la columna antes (fetchAllRows no lanza, corta en silencio).
+  const { error: colErr } = await admin
+    .from("sales_records")
+    .select("venta_oficina", { head: true, count: "exact" })
+    .eq("company_id", companyId)
+    .limit(1);
+  const base = "contract_id, sales_user_id, total_cents, period_year, period_month";
+  const filas = await leer(colErr ? base : `${base}, venta_oficina`);
+
+  // Ventas sin vendedor: de cualquier mes, pero solo las que lo son.
+  const sinVendedorFilas = await fetchAllRows<{ id: string; contract_id: string | null }>(
+    (from, to) => {
+      let q = admin
+        .from("sales_records")
+        .select("id, contract_id")
+        .eq("company_id", companyId)
+        .is("sales_user_id", null);
+      if (!colErr) q = q.eq("venta_oficina", false);
+      return q.order("id").range(from, to);
+    },
+    { label: "equipo.sin_vendedor" },
+  );
+
+  const res: ResumenOficina = {
+    oficina: { ventas: 0, cents: 0 },
+    admins: { ventas: 0, cents: 0 },
+    sinVendedor: [],
+  };
+  const contados = new Set<string>();
+  const sinVendedorIds = new Set<string>();
+  for (const f of sinVendedorFilas) if (f.contract_id) sinVendedorIds.add(f.contract_id);
+  for (const f of filas) {
+    const esOficina = f.venta_oficina === true;
+    if (!f.sales_user_id && !esOficina) continue;
+    const grupo = esOficina ? res.oficina : f.sales_user_id && admins.has(f.sales_user_id) ? res.admins : null;
+    if (!grupo) continue;
+    grupo.cents += f.total_cents ?? 0;
+    // sales_records lleva una fila por línea: una venta = un contrato distinto.
+    const clave = f.contract_id ? `${esOficina ? "o" : "a"}|${f.contract_id}` : null;
+    if (!clave || !contados.has(clave)) {
+      grupo.ventas += 1;
+      if (clave) contados.add(clave);
+    }
+  }
+
+  if (sinVendedorIds.size > 0) {
+    const ids = Array.from(sinVendedorIds).slice(0, 50);
+    const { data: contratos, error: contratosErr } = await admin
+      .from("contracts")
+      .select("id, reference_code, deleted_at")
+      .eq("company_id", companyId)
+      .in("id", ids);
+    if (contratosErr) throw new Error(`No se pudieron leer los contratos: ${contratosErr.message}`);
+    res.sinVendedor = ((contratos ?? []) as Array<{ id: string; reference_code: string | null; deleted_at: string | null }>)
+      .filter((c) => !c.deleted_at)
+      .map((c) => ({ contractId: c.id, referencia: c.reference_code }));
+  }
+  return res;
+}

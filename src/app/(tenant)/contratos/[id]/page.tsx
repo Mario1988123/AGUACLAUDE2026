@@ -22,6 +22,7 @@ import { InvoiceToFinancierButton } from "@/modules/invoices/invoice-to-financie
 import { ContractClausesEditor } from "@/modules/contracts/clauses-editor";
 import { ContractNotesEditor } from "@/modules/contracts/notes-editor";
 import { ReassignContractButton } from "@/modules/contracts/reassign-button";
+import { listarVendedores } from "@/modules/contracts/vendedores";
 import { ContractAdminActions } from "@/modules/contracts/admin-actions";
 import { Timeline } from "@/modules/events/timeline";
 import { ContractPhotosCard } from "@/modules/contracts/photo-uploader";
@@ -88,7 +89,7 @@ export default async function ContractDetailPage({
   } catch {
     notFound();
   }
-  const [items, payments, team, warehouses, session, signatures, fiscal] = await Promise.all([
+  const [items, payments, team, warehouses, session, signatures, fiscal, vendedoresLeidos] = await Promise.all([
     getContractItems(id),
     getContractPayments(id),
     listTeamMembers(),
@@ -96,6 +97,11 @@ export default async function ContractDetailPage({
     requireSession(),
     listContractSignatures(id),
     getFiscalSettings().catch(() => null),
+    // null = la lectura falló: se avisa en vez de ofrecer solo «Oficina».
+    listarVendedores().catch((e) => {
+      console.error("[contrato] vendedores:", e instanceof Error ? e.message : e);
+      return null;
+    }),
   ]);
   // Scope check: nivel 2/3 solo puede ver contratos de su scope. Si
   // alguien escribe el ID en la URL y el contrato no pertenece a sus
@@ -513,22 +519,56 @@ export default async function ContractDetailPage({
                 canCancel={canCancel}
               />
             </div>
-            {/* Reasignar comercial: nivel 1 (admin/superadmin) y
-                nivel 2 (directores comercial/técnico/telemarketing). */}
+            {/* Vendedor (Mario 2026-11-30): comercial, admin u Oficina. Lo ven
+                nivel 1 y 2; solo el admin lo cambia (la acción lo exige). */}
             {(session.is_superadmin ||
               session.roles.includes("company_admin") ||
               session.roles.includes("commercial_director") ||
               session.roles.includes("technical_director") ||
-              session.roles.includes("telemarketing_director")) && (
-              <div className="border-t pt-4">
-                <ReassignContractButton
-                  contractId={contract.id}
-                  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                  currentUserId={(contract as any).assigned_user_id ?? null}
-                  team={team}
-                />
-              </div>
-            )}
+              session.roles.includes("telemarketing_director")) &&
+              (() => {
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                const cv = contract as any;
+                const vendedores = vendedoresLeidos ?? [];
+                const vendedorId: string | null = cv.assigned_user_id ?? null;
+                const esOficina = cv.venta_oficina === true && !vendedorId;
+                const nombreVendedor = vendedorId
+                  ? vendedores.find((v) => v.user_id === vendedorId)?.nombre ??
+                    team.find((t) => t.user_id === vendedorId)?.full_name ??
+                    "Usuario de la empresa"
+                  : null;
+                const puedeCambiar =
+                  session.is_superadmin || session.roles.includes("company_admin");
+                return (
+                  <div className="space-y-2 border-t pt-4">
+                    <p className="text-sm">
+                      <span className="text-muted-foreground">Vendido por: </span>
+                      {nombreVendedor ? (
+                        <span className="font-semibold">{nombreVendedor}</span>
+                      ) : esOficina ? (
+                        <span className="font-semibold">Oficina</span>
+                      ) : (
+                        <span className="font-semibold text-destructive">
+                          Sin vendedor: asígnalo
+                        </span>
+                      )}
+                    </p>
+                    {puedeCambiar && vendedoresLeidos === null && (
+                      <p className="text-xs text-destructive">
+                        No se pudo cargar la lista de vendedores. Recarga la página.
+                      </p>
+                    )}
+                    {puedeCambiar && (
+                      <ReassignContractButton
+                        contractId={contract.id}
+                        currentUserId={vendedorId}
+                        ventaOficina={esOficina}
+                        vendedores={vendedores}
+                      />
+                    )}
+                  </div>
+                );
+              })()}
             {/* "Generar instalación" solo lo ven niveles 1-2 con scope
                 técnico/admin. Comerciales NO — la instalación se crea
                 automáticamente al firmar y la programación es del director
