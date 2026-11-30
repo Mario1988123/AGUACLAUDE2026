@@ -72,7 +72,7 @@ export async function hasActiveTaskForCustomer(
 ): Promise<boolean> {
   if (!session.company_id || !customerId) return false;
   // Solo técnico (2026-11-12, D3+D4): mantenimientos e instalaciones suyos sin
-  // cerrar o cerrados hace < 24 h. La agenda NO cuenta para él.
+  // cerrar o cerrados hace < 24 h, y desde el 30-11 también sus citas de agenda.
   if (esSoloTecnico(session)) return clientePendienteParaTecnico(session, customerId);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const admin = createAdminClient() as any;
@@ -329,16 +329,24 @@ export function assertTrabajoAsignado(
 export const HORAS_TRAS_CIERRE = 24;
 
 export type MotivoPendiente = {
-  tipo: "instalacion" | "mantenimiento";
+  tipo: "instalacion" | "mantenimiento" | "visita";
   id: string;
   fecha: string | null;
   estado: string;
+  /** Solo citas de agenda: título y notas que dejó la oficina. */
+  titulo?: string | null;
+  notas?: string | null;
 };
 
 /**
  * Clientes "pendientes" del técnico (regla D3 + D4): mantenimientos e
  * instalaciones asignados a él y no cerrados (sea cual sea la fecha), o
- * cerrados hace menos de 24 h. La agenda NO cuenta.
+ * cerrados hace menos de 24 h.
+ *
+ * Cambio 2026-11-30 (Mario): la agenda SÍ cuenta. Una cita asignada a él
+ * sobre el cliente (p. ej. «Visita · revisar el equipo») sin cerrar, o
+ * cerrada hace < 24 h (agenda no tiene completed_at: se usa updated_at),
+ * también le abre la ficha. Antes daba 404 al pulsar «Ver cliente».
  *
  * Misma regla que la función SQL `app.cliente_pendiente_para_mi`. Lee con
  * admin filtrando SIEMPRE por company_id y por el propio usuario.
@@ -365,7 +373,16 @@ export async function listarClientesPendientes(
   type I = { id: string; customer_id: string | null; scheduled_at: string | null; status: string };
   type M = { id: string; customer_id: string | null; scheduled_at: string | null; status: string };
 
-  const [inst, mant] = await Promise.all([
+  type V = {
+    id: string;
+    subject_id: string | null;
+    starts_at: string | null;
+    status: string;
+    title: string | null;
+    description: string | null;
+  };
+
+  const [inst, mant, citas] = await Promise.all([
     fetchAllRows<I>((from, to) => {
       let q = admin
         .from("installations")
@@ -387,7 +404,29 @@ export async function listarClientesPendientes(
       if (soloCliente) q = q.eq("customer_id", soloCliente);
       return q.order("id").range(from, to);
     }).catch(() => [] as M[]),
+    fetchAllRows<V>((from, to) => {
+      let q = admin
+        .from("agenda_events")
+        .select("id, subject_id, starts_at, status, title, description")
+        .eq("company_id", session.company_id)
+        .eq("assigned_user_id", session.user_id)
+        .eq("subject_type", "customer")
+        .is("deleted_at", null)
+        .or(`status.not.in.(completed,cancelled),and(status.eq.completed,updated_at.gt.${limite})`);
+      if (soloCliente) q = q.eq("subject_id", soloCliente);
+      return q.order("id").range(from, to);
+    }).catch(() => [] as V[]),
   ]);
+  for (const v of citas) {
+    add(v.subject_id, {
+      tipo: "visita",
+      id: v.id,
+      fecha: v.starts_at,
+      estado: v.status,
+      titulo: v.title,
+      notas: v.description,
+    });
+  }
   for (const i of inst) {
     add(i.customer_id, { tipo: "instalacion", id: i.id, fecha: i.scheduled_at, estado: i.status });
   }

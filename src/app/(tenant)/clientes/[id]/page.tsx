@@ -156,9 +156,21 @@ export default async function CustomerDetailPage({
       "@/shared/lib/auth/role-scope"
     );
     if (esSoloTecnico(session)) {
-      const [pend, equipos] = await Promise.all([
+      // Historial de incidencias (30-11, Mario): lectura con admin SIEMPRE
+      // filtrada por empresa y cliente; ya ha pasado el scope de arriba.
+      const { createAdminClient } = await import("@/shared/lib/supabase/admin");
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const adminInc = createAdminClient() as any;
+      const [pend, equipos, incRes] = await Promise.all([
         listarClientesPendientes(session, id),
         listCustomerEquipment(id).catch(() => []),
+        adminInc
+          .from("incidents")
+          .select("id, reference_code, title, description, status, priority, created_at, resolved_at, closed_at, resolution_notes")
+          .eq("company_id", session.company_id)
+          .eq("customer_id", id)
+          .order("created_at", { ascending: false })
+          .limit(30),
       ]);
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const cust = customer as any;
@@ -167,6 +179,8 @@ export default async function CustomerDetailPage({
           nombre={displayName}
           telefono={cust.phone_primary ?? null}
           telefono2={cust.party_kind === "company" ? (cust.phone_company ?? null) : null}
+          notas={cust.notes ?? null}
+          incidencias={incRes?.data ?? []}
           direcciones={(addresses as Array<Record<string, unknown>>).map((d) => ({
             id: String(d.id),
             texto: [d.street_type, d.street, d.street_number, d.floor, d.door, d.postal_code, d.city]
@@ -175,6 +189,7 @@ export default async function CustomerDetailPage({
             lat: (d.latitude as number | null) ?? null,
             lng: (d.longitude as number | null) ?? null,
             principal: !!d.is_primary,
+            notas: (d.notes as string | null) ?? null,
           }))}
           equipos={equipos}
           motivos={pend.get(id) ?? []}

@@ -1,5 +1,14 @@
 import Link from "next/link";
-import { Phone, MessageCircle, Navigation, Wrench, ShieldCheck } from "lucide-react";
+import {
+  Phone,
+  MessageCircle,
+  Navigation,
+  Wrench,
+  ShieldCheck,
+  CalendarDays,
+  StickyNote,
+  AlertTriangle,
+} from "lucide-react";
 import { formatDateES } from "@/shared/lib/format-date";
 import { BackButton } from "@/shared/components/back-button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/shared/ui/card";
@@ -14,7 +23,32 @@ export interface DireccionTecnico {
   lat: number | null;
   lng: number | null;
   principal: boolean;
+  notas?: string | null;
 }
+
+export interface IncidenciaTecnico {
+  id: string;
+  reference_code: string | null;
+  title: string | null;
+  description: string | null;
+  status: string;
+  priority: string | null;
+  created_at: string;
+  resolved_at: string | null;
+  closed_at: string | null;
+  resolution_notes: string | null;
+}
+
+const ESTADOS_INCIDENCIA: Record<string, string> = {
+  open: "abierta",
+  assigned: "asignada",
+  in_progress: "en curso",
+  waiting_customer: "esperando al cliente",
+  waiting_parts: "esperando material",
+  resolved: "resuelta",
+  closed: "cerrada",
+  cancelled: "cancelada",
+};
 
 const ESTADOS: Record<string, string> = {
   scheduled: "programado",
@@ -22,6 +56,7 @@ const ESTADOS: Record<string, string> = {
   in_progress: "en curso",
   paused: "en pausa",
   completed: "cerrado",
+  cancelled: "cancelado",
 };
 
 /**
@@ -33,6 +68,8 @@ export function FichaClienteTecnico({
   nombre,
   telefono,
   telefono2,
+  notas,
+  incidencias,
   direcciones,
   equipos,
   motivos,
@@ -40,6 +77,8 @@ export function FichaClienteTecnico({
   nombre: string;
   telefono: string | null;
   telefono2: string | null;
+  notas: string | null;
+  incidencias: IncidenciaTecnico[];
   direcciones: DireccionTecnico[];
   equipos: CustomerEquipmentRow[];
   motivos: MotivoPendiente[];
@@ -50,16 +89,16 @@ export function FichaClienteTecnico({
     <div className="space-y-4">
       <BackButton href="/clientes" />
       <div>
-        <h1 className="text-2xl font-bold leading-tight">{nombre}</h1>
-        {telefono && <p className="text-sm text-muted-foreground">{telefono}</p>}
-        {telefono2 && <p className="text-sm text-muted-foreground">{telefono2}</p>}
+        <h1 className="text-2xl leading-tight font-bold">{nombre}</h1>
+        {telefono && <p className="text-muted-foreground text-sm">{telefono}</p>}
+        {telefono2 && <p className="text-muted-foreground text-sm">{telefono2}</p>}
       </div>
 
       {tel && (
         <div className="grid grid-cols-2 gap-2">
           <a
             href={`tel:${tel}`}
-            className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-success text-sm font-semibold text-success-foreground"
+            className="bg-success text-success-foreground inline-flex h-12 items-center justify-center gap-2 rounded-xl text-sm font-semibold"
           >
             <Phone className="h-4 w-4" /> Llamar
           </a>
@@ -79,27 +118,61 @@ export function FichaClienteTecnico({
           <CardTitle className="text-base">Trabajos contigo</CardTitle>
         </CardHeader>
         <CardContent className="space-y-2">
-          {motivos.map((m) => (
-            <Link
-              key={m.id}
-              href={(m.tipo === "mantenimiento" ? `/mantenimientos/${m.id}` : `/instalaciones/${m.id}`) as never}
-              prefetch={false}
-              className="flex min-h-12 items-center gap-2 rounded-xl border border-border px-3 text-sm font-medium hover:bg-muted"
-            >
-              {m.tipo === "mantenimiento" ? (
-                <ShieldCheck className="h-4 w-4 shrink-0 text-primary" />
-              ) : (
-                <Wrench className="h-4 w-4 shrink-0 text-primary" />
-              )}
-              <span>
-                {m.tipo === "mantenimiento" ? "Mantenimiento" : "Instalación"}
-                {m.fecha ? ` · ${formatDateES(m.fecha)}` : ""}
-                {ESTADOS[m.estado] ? ` · ${ESTADOS[m.estado]}` : ""}
-              </span>
-            </Link>
-          ))}
+          {motivos.map((m) =>
+            m.tipo === "visita" ? (
+              <div key={m.id} className="border-border rounded-xl border p-3 text-sm">
+                <p className="flex items-center gap-2 font-medium">
+                  <CalendarDays className="text-primary h-4 w-4 shrink-0" />
+                  <span>
+                    Cita de agenda
+                    {m.fecha ? ` · ${formatDateES(m.fecha)}` : ""}
+                    {ESTADOS[m.estado] ? ` · ${ESTADOS[m.estado]}` : ""}
+                  </span>
+                </p>
+                {m.titulo && <p className="mt-1 font-semibold">{m.titulo}</p>}
+                {m.notas && (
+                  <p className="text-muted-foreground mt-1 whitespace-pre-wrap">{m.notas}</p>
+                )}
+              </div>
+            ) : (
+              <Link
+                key={m.id}
+                href={
+                  (m.tipo === "mantenimiento"
+                    ? `/mantenimientos/${m.id}`
+                    : `/instalaciones/${m.id}`) as never
+                }
+                prefetch={false}
+                className="border-border hover:bg-muted flex min-h-12 items-center gap-2 rounded-xl border px-3 text-sm font-medium"
+              >
+                {m.tipo === "mantenimiento" ? (
+                  <ShieldCheck className="text-primary h-4 w-4 shrink-0" />
+                ) : (
+                  <Wrench className="text-primary h-4 w-4 shrink-0" />
+                )}
+                <span>
+                  {m.tipo === "mantenimiento" ? "Mantenimiento" : "Instalación"}
+                  {m.fecha ? ` · ${formatDateES(m.fecha)}` : ""}
+                  {ESTADOS[m.estado] ? ` · ${ESTADOS[m.estado]}` : ""}
+                </span>
+              </Link>
+            ),
+          )}
         </CardContent>
       </Card>
+
+      {notas && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <StickyNote className="text-primary h-4 w-4" /> Notas del cliente
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <p className="text-sm whitespace-pre-wrap">{notas}</p>
+          </CardContent>
+        </Card>
+      )}
 
       <Card>
         <CardHeader>
@@ -107,24 +180,29 @@ export function FichaClienteTecnico({
         </CardHeader>
         <CardContent className="space-y-2">
           {direcciones.length === 0 && (
-            <p className="text-sm text-muted-foreground">Sin dirección registrada.</p>
+            <p className="text-muted-foreground text-sm">Sin dirección registrada.</p>
           )}
           {direcciones.map((d) => {
             const destino =
               d.lat != null && d.lng != null ? `${d.lat},${d.lng}` : encodeURIComponent(d.texto);
             return (
               <div key={d.id} className="flex items-center justify-between gap-3">
-                <p className="text-sm">
-                  {d.texto}
-                  {d.principal && direcciones.length > 1 && (
-                    <span className="ml-1 text-xs text-muted-foreground">(principal)</span>
+                <div className="min-w-0 text-sm">
+                  <p>
+                    {d.texto}
+                    {d.principal && direcciones.length > 1 && (
+                      <span className="text-muted-foreground ml-1 text-xs">(principal)</span>
+                    )}
+                  </p>
+                  {d.notas && (
+                    <p className="text-muted-foreground mt-0.5 whitespace-pre-wrap">{d.notas}</p>
                   )}
-                </p>
+                </div>
                 <a
                   href={`https://www.google.com/maps/dir/?api=1&destination=${destino}`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-xl border border-border px-3 text-sm font-semibold hover:bg-muted"
+                  className="border-border hover:bg-muted inline-flex h-11 shrink-0 items-center gap-1.5 rounded-xl border px-3 text-sm font-semibold"
                 >
                   <Navigation className="h-4 w-4" /> Ir
                 </a>
@@ -140,10 +218,10 @@ export function FichaClienteTecnico({
         </CardHeader>
         <CardContent className="space-y-2">
           {activos.length === 0 && (
-            <p className="text-sm text-muted-foreground">Sin equipos activos.</p>
+            <p className="text-muted-foreground text-sm">Sin equipos activos.</p>
           )}
           {activos.map((e) => (
-            <div key={e.id} className="rounded-xl border border-border p-3 text-sm">
+            <div key={e.id} className="border-border rounded-xl border p-3 text-sm">
               <p className="font-semibold">
                 {e.parent_equipment_id ? "↳ " : ""}
                 {e.product_name ?? e.external_model_name ?? "Equipo"}
@@ -167,12 +245,50 @@ export function FichaClienteTecnico({
               </p>
               {(e.last_maintenance_at || e.next_maintenance_at) && (
                 <p className="text-muted-foreground">
-                  {e.last_maintenance_at ? `Último mant. ${formatDateES(e.last_maintenance_at)}` : ""}
+                  {e.last_maintenance_at
+                    ? `Último mant. ${formatDateES(e.last_maintenance_at)}`
+                    : ""}
                   {e.last_maintenance_at && e.next_maintenance_at ? " · " : ""}
                   {e.next_maintenance_at ? `Próximo ${formatDateES(e.next_maintenance_at)}` : ""}
                 </p>
               )}
-              {e.notes && <p className="mt-1 text-muted-foreground">{e.notes}</p>}
+              {e.notes && <p className="text-muted-foreground mt-1">{e.notes}</p>}
+            </div>
+          ))}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-base">
+            <AlertTriangle className="text-primary h-4 w-4" /> Incidencias
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-2">
+          {incidencias.length === 0 && (
+            <p className="text-muted-foreground text-sm">Sin incidencias registradas.</p>
+          )}
+          {incidencias.map((i) => (
+            <div key={i.id} className="border-border rounded-xl border p-3 text-sm">
+              <p className="font-semibold">{i.title || "Incidencia"}</p>
+              <p className="text-muted-foreground">
+                {[
+                  i.reference_code,
+                  formatDateES(i.created_at),
+                  ESTADOS_INCIDENCIA[i.status] ?? i.status,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </p>
+              {i.description && (
+                <p className="text-muted-foreground mt-1 whitespace-pre-wrap">{i.description}</p>
+              )}
+              {i.resolution_notes && (
+                <p className="mt-1 whitespace-pre-wrap">
+                  <span className="font-medium">Solución: </span>
+                  {i.resolution_notes}
+                </p>
+              )}
             </div>
           ))}
         </CardContent>
