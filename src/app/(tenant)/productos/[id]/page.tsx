@@ -253,7 +253,12 @@ export default async function ProductoFichaPage({
   return (
     <div className="min-w-0">
       {preguntarStock && (
-        <AltaStockDialog productId={p.id} nombreProducto={p.nombre} almacenes={almacenes} />
+        <AltaStockDialog
+          productId={p.id}
+          nombreProducto={p.nombre}
+          almacenes={almacenes}
+          pedirCoste={canEdit && !(p.costeCents && p.costeCents > 0)}
+        />
       )}
       {canEdit && (
         <div className="mb-4 space-y-3">

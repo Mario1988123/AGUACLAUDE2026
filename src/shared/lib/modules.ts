@@ -77,6 +77,10 @@ export const MODULES: ModuleEntry[] = [
   { key: "dashboard", label: "Dashboard", icon: "LayoutDashboard", href: "/dashboard", group: "main", rolesAllowed: NO_TECNICO },
   { key: "my_day", label: "Mi día", icon: "CalendarCheck", href: "/mi-dia", group: "main" },
   { key: "agenda", label: "Agenda", icon: "Calendar", href: "/agenda", configHref: "/configuracion/agenda", group: "main" },
+  // Equipo: cifras del mes por comercial e instalador (petición de Infinity,
+  // 2026-11-30). Solo admin y directores comercial/técnico; el alcance fino
+  // (cada director su equipo) lo aplica src/modules/equipo/datos.ts.
+  { key: "team_panel", label: "Equipo", icon: "BarChart3", href: "/equipo", group: "main", rolesAllowed: ["company_admin", "commercial_director", "technical_director"] },
   // Mi furgoneta: semáforo de stock de SU furgoneta, sin cifras (técnico).
   { key: "my_van", label: "Mi furgoneta", icon: "Truck", href: "/mi-furgoneta", group: "main", rolesAllowed: ["installer"] },
 

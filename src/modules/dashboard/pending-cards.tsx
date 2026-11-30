@@ -23,10 +23,10 @@ export async function getPendingTrials(): Promise<PendingTrial[]> {
   if (visibleUserIds && visibleUserIds.length === 0) return [];
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const supabase = (await createClient()) as any;
-  let q = supabase
+  const q = supabase
     .from("free_trials")
     .select(
-      "id, reference_code, status, installed_at, expires_at, customer_id, lead_id, assigned_user_id, customers(legal_name, trade_name, first_name, last_name, party_kind), leads(legal_name, trade_name, first_name, last_name, party_kind)",
+      "id, reference_code, status, installed_at, expires_at, customer_id, lead_id, created_by, assigned_installer_user_id, customers(assigned_user_id, legal_name, trade_name, first_name, last_name, party_kind), leads(assigned_user_id, legal_name, trade_name, first_name, last_name, party_kind)",
     )
     .eq("company_id", session.company_id)
     .in("status", ["scheduled", "installed"])
@@ -34,9 +34,25 @@ export async function getPendingTrials(): Promise<PendingTrial[]> {
     .gte("created_at", PRUEBAS_GESTIONADAS_DESDE)
     .is("deleted_at", null)
     .order("installed_at", { ascending: false, nullsFirst: false })
-    .limit(10);
-  if (visibleUserIds) q = q.in("assigned_user_id", visibleUserIds);
-  const { data: trials } = await q;
+    .limit(visibleUserIds ? 100 : 10);
+  // free_trials NO tiene assigned_user_id (antes se pedía y la consulta fallaba
+  // sin avisar → tarjeta siempre vacía). El dueño de la prueba es el comercial
+  // del lead o del cliente, como en la RLS; también cuentan instalador y creador.
+  const { data: todas, error } = await q;
+  if (error) console.error("[pending-cards] free_trials:", error.message);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const trials = ((todas ?? []) as any[])
+    .filter((t) => {
+      if (!visibleUserIds) return true;
+      const duenos = [
+        t.leads?.assigned_user_id,
+        t.customers?.assigned_user_id,
+        t.assigned_installer_user_id,
+        t.created_by,
+      ];
+      return duenos.some((d) => !!d && visibleUserIds.includes(d));
+    })
+    .slice(0, 10);
   type T = {
     id: string;
     reference_code: string | null;

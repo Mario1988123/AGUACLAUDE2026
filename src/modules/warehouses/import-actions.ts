@@ -4,6 +4,7 @@ import { adjustStockBatch } from "./adjust-stock";
 import { revalidatePath } from "next/cache";
 import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { requireSession } from "@/shared/lib/auth/session";
+import { fetchAllRows } from "@/shared/lib/supabase/fetch-all";
 
 /**
  * Importación masiva de stock inicial desde CSV.
@@ -176,6 +177,8 @@ export async function importStockCsvAction(input: {
 
 /**
  * Valoración total del inventario por almacén = SUM(quantity × cost_cents).
+ * Devuelve además los productos con stock y SIN coste: no suman nada y la
+ * pantalla avisa de ellos (Infinity veía 0 € porque ninguno tenía coste).
  */
 export interface InventoryValuation {
   warehouse_id: string;
@@ -185,54 +188,70 @@ export interface InventoryValuation {
   total_value_cents: number;
 }
 
-export async function getInventoryValuation(): Promise<InventoryValuation[]> {
+export interface ProductoSinCoste {
+  product_id: string;
+  nombre: string;
+  unidades: number;
+}
+
+export interface ValoracionInventario {
+  almacenes: InventoryValuation[];
+  sinCoste: ProductoSinCoste[];
+}
+
+export async function getInventoryValuation(): Promise<ValoracionInventario> {
+  const vacio: ValoracionInventario = { almacenes: [], sinCoste: [] };
   const session = await requireSession();
-  if (!session.company_id) return [];
+  if (!session.company_id) return vacio;
   // Costes solo para nivel 1/2 (D7, 2026-11-12).
   const { esNivel12 } = await import("@/shared/lib/auth/role-scope");
-  if (!esNivel12(session)) return [];
+  if (!esNivel12(session)) return vacio;
+  const companyId = session.company_id;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const admin = createAdminClient() as any;
 
   const { data: warehouses } = await admin
     .from("warehouses")
     .select("id, name, kind")
-    .eq("company_id", session.company_id)
+    .eq("company_id", companyId)
     .is("deleted_at", null);
-  const whs = (warehouses ?? []) as Array<{
-    id: string;
-    name: string;
-    kind: string;
-  }>;
-  if (whs.length === 0) return [];
+  const whs = (warehouses ?? []) as Array<{ id: string; name: string; kind: string }>;
+  if (whs.length === 0) return vacio;
 
-  const { data: stocks } = await admin
-    .from("warehouse_stock")
-    .select("warehouse_id, product_id, quantity")
-    .in(
-      "warehouse_id",
-      whs.map((w) => w.id),
-    );
+  // PostgREST corta en 1000 filas aunque pidas más: se lee por tramos.
   type S = { warehouse_id: string; product_id: string; quantity: number };
-  const list = (stocks ?? []) as S[];
+  const list = await fetchAllRows<S>(
+    (from, to) =>
+      admin
+        .from("warehouse_stock")
+        .select("warehouse_id, product_id, quantity")
+        .in("warehouse_id", whs.map((w) => w.id))
+        .order("warehouse_id")
+        .order("product_id")
+        .range(from, to),
+    { label: "valoracion:warehouse_stock" },
+  );
 
-  const productIds = Array.from(new Set(list.map((s) => s.product_id)));
-  const costMap = new Map<string, number>();
-  if (productIds.length > 0) {
-    const { data: prods } = await admin
-      .from("products")
-      .select("id, cost_cents")
-      .in("id", productIds);
-    for (const p of (prods ?? []) as Array<{ id: string; cost_cents: number | null }>) {
-      costMap.set(p.id, p.cost_cents ?? 0);
-    }
-  }
+  // Productos de la empresa (no `.in(ids)`: con muchos ids la URL revienta).
+  type P = { id: string; name: string; cost_cents: number | null };
+  const prods = await fetchAllRows<P>(
+    (from, to) =>
+      admin
+        .from("products")
+        .select("id, name, cost_cents")
+        .eq("company_id", companyId)
+        .is("deleted_at", null)
+        .order("id")
+        .range(from, to),
+    { label: "valoracion:products" },
+  );
+  const prodMap = new Map(prods.map((p) => [p.id, p]));
 
-  return whs.map((w) => {
+  const almacenes = whs.map((w) => {
     const wsStocks = list.filter((s) => s.warehouse_id === w.id);
-    const total_units = wsStocks.reduce((s, r) => s + r.quantity, 0);
+    const total_units = wsStocks.reduce((acc, r) => acc + r.quantity, 0);
     const total_value_cents = wsStocks.reduce(
-      (s, r) => s + r.quantity * (costMap.get(r.product_id) ?? 0),
+      (acc, r) => acc + r.quantity * (prodMap.get(r.product_id)?.cost_cents ?? 0),
       0,
     );
     return {
@@ -243,4 +262,19 @@ export async function getInventoryValuation(): Promise<InventoryValuation[]> {
       total_value_cents,
     };
   });
+
+  const unidadesSinCoste = new Map<string, number>();
+  for (const s of list) {
+    if (s.quantity <= 0) continue;
+    const coste = prodMap.get(s.product_id)?.cost_cents ?? 0;
+    if (coste > 0) continue;
+    unidadesSinCoste.set(s.product_id, (unidadesSinCoste.get(s.product_id) ?? 0) + s.quantity);
+  }
+  const sinCoste = Array.from(unidadesSinCoste, ([product_id, unidades]) => ({
+    product_id,
+    nombre: prodMap.get(product_id)?.name ?? "Producto",
+    unidades,
+  })).sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
+
+  return { almacenes, sinCoste };
 }

@@ -68,6 +68,9 @@ function MenuMas({ canEdit }: { canEdit: boolean }) {
         </Link>
         {canEdit && (
           <>
+            <Link href={"/productos/costes-proforma" as never} className={item}>
+              Costes desde proforma (PDF)
+            </Link>
             <Link href={"/configuracion/productos" as never} className={item}>
               Configuración
             </Link>

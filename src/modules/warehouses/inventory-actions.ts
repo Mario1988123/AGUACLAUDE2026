@@ -61,6 +61,18 @@ export async function addStockAction(input: {
   if (input.quantity <= 0) throw new Error("Cantidad debe ser > 0");
   // SEGURIDAD: el admin client salta RLS → verificar que el almacén es tuyo.
   await assertWarehouseCompany(input.warehouse_id, session.company_id);
+  // SEGURIDAD (auditoría 2026-11-30, I1): el producto también tiene que ser
+  // de tu empresa; la RPC solo valida el almacén.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const adminCheck = createAdminClient() as any;
+  const { data: prod } = await adminCheck
+    .from("products")
+    .select("id")
+    .eq("id", input.product_id)
+    .eq("company_id", session.company_id)
+    .is("deleted_at", null)
+    .maybeSingle();
+  if (!prod) throw new Error("Producto no encontrado");
   // Entrada ATÓMICA vía RPC adjust_stock_batch (auditoría 2026-10-01, I42):
   // antes leer-sumar-escribir, y dos entradas simultáneas perdían una.
   // La RPC registra también el stock_movement.

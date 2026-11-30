@@ -16,6 +16,8 @@ import {
 } from "@/shared/ui/dialog";
 import { notify } from "@/shared/hooks/use-toast";
 import { addStockSafeAction } from "@/modules/warehouses/inventory-actions";
+import { ponerCosteProductoSafeAction } from "@/modules/warehouses/coste-actions";
+import { parsearNumeroEs } from "@/modules/products/proforma/parser";
 
 export interface AlmacenOpcion {
   id: string;
@@ -32,16 +34,20 @@ export function AltaStockDialog({
   productId,
   nombreProducto,
   almacenes,
+  pedirCoste,
 }: {
   productId: string;
   nombreProducto: string;
   almacenes: AlmacenOpcion[];
+  /** Solo si el usuario edita productos y el producto aún no tiene coste. */
+  pedirCoste: boolean;
 }) {
   const router = useRouter();
   const pathname = usePathname();
   const [abierta, setAbierta] = useState(true);
   const [almacenId, setAlmacenId] = useState(almacenes[0]?.id ?? "");
   const [cantidad, setCantidad] = useState("1");
+  const [coste, setCoste] = useState("");
   const [pendiente, startTransition] = useTransition();
 
   function cerrar() {
@@ -59,7 +65,28 @@ export function AltaStockDialog({
       notify.warning("La cantidad tiene que ser mayor que 0");
       return;
     }
+    // Coste opcional: «125,50» o «125.50» → céntimos. Vacío = no se toca.
+    let costeCents: number | null = null;
+    if (pedirCoste && coste.trim()) {
+      const n = parsearNumeroEs(coste);
+      if (n == null || n <= 0) {
+        notify.warning("El coste tiene que ser un número mayor que 0");
+        return;
+      }
+      costeCents = Math.round(n * 100);
+    }
     startTransition(async () => {
+      if (costeCents != null) {
+        const c = await ponerCosteProductoSafeAction({
+          product_id: productId,
+          coste_cents: costeCents,
+          soloSiVacio: true,
+        });
+        if (!c.ok) {
+          notify.error("No se pudo guardar el coste", c.error);
+          return;
+        }
+      }
       const r = await addStockSafeAction({
         warehouse_id: almacenId,
         product_id: productId,
@@ -125,6 +152,22 @@ export function AltaStockDialog({
                 className="h-11 text-base"
               />
             </div>
+            {pedirCoste && (
+              <div className="space-y-1">
+                <Label htmlFor="alta-stock-coste">Coste por unidad (opcional, sin IVA)</Label>
+                <Input
+                  id="alta-stock-coste"
+                  inputMode="decimal"
+                  placeholder="0,00 €"
+                  value={coste}
+                  onChange={(e) => setCoste(e.target.value)}
+                  className="h-11 text-base"
+                />
+                <p className="text-xs text-muted-foreground">
+                  Sirve para la valoración del inventario.
+                </p>
+              </div>
+            )}
           </div>
         )}
 

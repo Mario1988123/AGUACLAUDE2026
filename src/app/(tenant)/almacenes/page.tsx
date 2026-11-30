@@ -14,12 +14,15 @@ import { DeliverLoadingRequestButton } from "@/modules/warehouses/deliver-button
 import { listStockAlerts } from "@/modules/warehouses/alert-actions";
 import { StockAlertsPanel } from "@/modules/warehouses/alerts-panel";
 import { getInventoryValuation } from "@/modules/warehouses/import-actions";
+import { ProductosSinCoste } from "@/modules/warehouses/productos-sin-coste";
+import { requireSession } from "@/shared/lib/auth/session";
+import { isProductEditor } from "@/modules/products/permissions";
 
 export const dynamic = "force-dynamic";
 
 export default async function AlmacenesPage() {
   await assertModuleActive("warehouses");
-  const [warehouses, requests, team, stockSummary, products, alerts, valuation] =
+  const [warehouses, requests, team, stockSummary, products, alerts, valoracion] =
     await Promise.all([
       listWarehouses(),
       listLoadingRequests(),
@@ -27,8 +30,11 @@ export default async function AlmacenesPage() {
       listWarehouseStockSummary().catch(() => []),
       listProducts().catch(() => []),
       listStockAlerts({ status: "active" }).catch(() => []),
-      getInventoryValuation().catch(() => []),
+      getInventoryValuation().catch(() => ({ almacenes: [], sinCoste: [] })),
     ]);
+  const session = await requireSession();
+  const puedeEditarCoste = isProductEditor(session);
+  const valuation = valoracion.almacenes;
   const totalValuationCents = valuation.reduce(
     (s, v) => s + v.total_value_cents,
     0,
@@ -182,6 +188,7 @@ export default async function AlmacenesPage() {
               Suma de unidades × coste medio ponderado (CMP) por almacén.
               Refleja el capital inmovilizado.
             </p>
+            <ProductosSinCoste productos={valoracion.sinCoste} puedeEditar={puedeEditarCoste} />
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
               {valuation.map((v) => (
                 <div
