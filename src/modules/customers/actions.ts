@@ -626,7 +626,19 @@ export async function getCustomer(id: string): Promise<CustomerDetail> {
   return data as CustomerDetail;
 }
 
-export async function createCustomerAction(formData: FormData) {
+/**
+ * Núcleo del alta de cliente: hace TODO lo del alta clásica (límite de
+ * altas, validación, dedupe, insert, dueño y conversión del lead, direcciones
+ * movidas, evento, aviso a admin/director y revalidate) salvo redirigir, y
+ * devuelve el id. Sin exportar: lo usan `createCustomerAction` (redirige como
+ * siempre) y `createCustomerReturningIdAction` (asistente AS). Mismo patrón
+ * que `crearPropuesta` en proposals/actions.ts.
+ *
+ * El duplicado se devuelve como dato; el resto de fallos lanzan, igual que antes.
+ */
+async function crearCliente(
+  formData: FormData,
+): Promise<{ ok: true; customer_id: string } | { ok: false; error: string }> {
   const session = await requireSession();
   if (!session.company_id) throw new Error("Usuario sin empresa");
 
@@ -808,7 +820,28 @@ export async function createCustomerAction(formData: FormData) {
   }
 
   revalidatePath("/clientes");
-  redirect(`/clientes/${newId}` as never);
+  return { ok: true as const, customer_id: newId };
+}
+
+/** Alta clásica (/clientes/nuevo): crea y redirige a la ficha, como siempre. */
+export async function createCustomerAction(formData: FormData) {
+  const r = await crearCliente(formData);
+  if (!r.ok) return r;
+  redirect(`/clientes/${r.customer_id}` as never);
+}
+
+/**
+ * Alta que DEVUELVE el id en vez de redirigir (asistente AS, fase 5). Mismos
+ * efectos que el alta clásica; los errores vuelven como dato.
+ */
+export async function createCustomerReturningIdAction(
+  formData: FormData,
+): Promise<{ ok: true; customer_id: string } | { ok: false; error: string }> {
+  try {
+    return await crearCliente(formData);
+  } catch (e) {
+    return { ok: false, error: toActionError(e, "createCustomerReturningId") };
+  }
 }
 
 /**
