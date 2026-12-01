@@ -16,6 +16,7 @@ import { LEAD_ORIGIN, ORIGIN_LABEL } from "@/modules/leads/schemas";
 import { valorOrigenPropio, type OrigenPropio } from "@/modules/leads/origen-valor";
 import { convertLeadToCustomerSafeAction } from "@/modules/leads/actions";
 import { Armazon } from "./armazon";
+import { BotonTipo, CLASE_CAMPO, Campo } from "./campos";
 import { ColumnaDerecha, QueFalta, TarjetaAsistente } from "./columna-derecha";
 import { PieAccion } from "./pie-accion";
 import { crearLeadAsistenteAction } from "./lead-corto-actions";
@@ -30,9 +31,6 @@ import {
 import type { FaltaItem } from "./tipos";
 
 type ErrorServidor = { texto: string; accion: "crear" | "convertir"; duplicado: boolean };
-
-const CLASE_CAMPO =
-  "h-14 w-full rounded-xl border border-border bg-card px-4 text-[17px] font-medium text-foreground placeholder:font-normal placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-[invalid=true]:border-destructive";
 
 function horaCorta(d: Date): string {
   return d.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
@@ -535,66 +533,6 @@ function etiquetaDeValor(valor: string, propios: OrigenPropio[]): string {
     return propios.find((o) => valorOrigenPropio(o.id) === valor)?.nombre ?? "Otro";
   }
   return ORIGIN_LABEL[valor as keyof typeof ORIGIN_LABEL] ?? valor;
-}
-
-function Campo({
-  id,
-  etiqueta,
-  opcional,
-  error,
-  children,
-}: {
-  id: string;
-  etiqueta: string;
-  opcional?: boolean;
-  error?: string | null;
-  children: ReactNode;
-}) {
-  return (
-    <div className="space-y-1.5">
-      <label htmlFor={id} className="block text-sm font-medium text-foreground">
-        {etiqueta}
-        {opcional && <span className="font-normal text-muted-foreground"> (opcional)</span>}
-      </label>
-      {children}
-      {error && (
-        <p id={`${id}-error`} className="flex items-center gap-1.5 text-sm font-medium text-destructive">
-          <AlertCircle aria-hidden className="h-4 w-4 shrink-0" />
-          Falta: {error}
-        </p>
-      )}
-    </div>
-  );
-}
-
-function BotonTipo({
-  marcado,
-  onClick,
-  icono,
-  children,
-}: {
-  marcado: boolean;
-  onClick: () => void;
-  icono: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      role="radio"
-      aria-checked={marcado}
-      onClick={onClick}
-      className={cn(
-        "flex min-h-14 items-center justify-center gap-2 rounded-xl border px-3 text-base font-medium transition-transform duration-[110ms] active:scale-[.97] motion-reduce:transition-none",
-        marcado
-          ? "border-primary bg-primary/10 text-foreground ring-1 ring-primary"
-          : "border-border bg-card text-muted-foreground",
-      )}
-    >
-      {icono}
-      {children}
-    </button>
-  );
 }
 
 function Dato({ etiqueta, children }: { etiqueta: string; children: ReactNode }) {

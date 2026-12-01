@@ -1,19 +1,67 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { AlertCircle, RotateCcw, Users } from "lucide-react";
 import { Armazon } from "./armazon";
 import { BarraPasos } from "./barra-pasos";
+import type { BloqueDireccionRef } from "./bloque-direccion";
+import { CLASE_CAMPO, Campo } from "./campos";
 import { ColumnaDerecha, QueFalta, TarjetaAsistente } from "./columna-derecha";
 import { PieAccion } from "./pie-accion";
+import { guardarPaso1AsistenteAction, type EntradaPaso1 } from "./paso-datos-actions";
+import {
+  camposAltaCliente,
+  claveEntrada,
+  datosQueFalta,
+  direccionVacia,
+  entradaDireccion,
+  formularioDesdeCliente,
+  formularioVacio,
+  nombreVisible,
+  patchCliente,
+  validarPaso1,
+  type CampoPaso1,
+  type ClientePaso1,
+  type ContextoCliente,
+  type FormPaso1,
+} from "./paso-datos";
+import { PasoDatos, type RefsPaso1 } from "./paso-datos-pantalla";
+import { cuantasFaltan, partyDeTipo, queFaltaPaso1 } from "./que-falta";
 import { PASOS_CONTRATO, PASOS_PRUEBA, type ModoAlta } from "./tipos";
 import { usePasoUrl } from "./use-paso-url";
 
+type ErrorServidor = { titulo: string; texto: string };
+
+function horaCorta(d: Date): string {
+  return d.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
+}
+
+function claveDe(f: FormPaso1, cual: "direccion" | "fiscal"): string {
+  if (cual === "fiscal" && (f.fiscalMisma || !f.fiscal.id)) return "";
+  if (cual === "direccion" && !f.direccion.id) return "";
+  return claveEntrada(entradaDireccion(f[cual], cual === "direccion"));
+}
+
 /**
- * Recorrido de alta del asistente AS. Fase 1: solo el armazón, sin datos.
- * Cada paso enseña en qué fase se construye; las fases siguientes sustituyen
- * estos huecos por los formularios reales.
+ * Recorrido de alta del asistente AS. Fases 4 y 5: el paso 1 «Datos» edita
+ * el cliente (o lo crea, alta directa) y su dirección; los pasos 2–5 siguen
+ * siendo huecos de las fases siguientes.
  */
-export function AltaAsistente({ salirHref }: { salirHref: string }) {
+export function AltaAsistente({
+  salirHref,
+  cliente,
+  contexto,
+  clienteNoEncontrado = false,
+}: {
+  salirHref: string;
+  /** null = alta directa de un cliente nuevo. */
+  cliente: ClientePaso1 | null;
+  contexto: ContextoCliente | null;
+  clienteNoEncontrado?: boolean;
+}) {
+  const router = useRouter();
   const [modo, setModo] = useState<ModoAlta>("contrato");
   const pasos = modo === "contrato" ? PASOS_CONTRATO : PASOS_PRUEBA;
   const { paso, irA, anterior, siguiente, esPrimero, esUltimo } = usePasoUrl(pasos.length);
@@ -23,7 +71,39 @@ export function AltaAsistente({ salirHref }: { salirHref: string }) {
     setVisitados((v) => (v.has(paso) ? v : new Set(v).add(paso)));
   }, [paso]);
 
-  const hechos = useMemo(() => new Set<number>(), []);
+  // ── Estado del paso 1 ───────────────────────────────────────────────────
+  const [customerId, setCustomerId] = useState<string | null>(cliente?.id ?? null);
+  const [form, setForm] = useState<FormPaso1>(() =>
+    cliente ? formularioDesdeCliente(cliente) : formularioVacio(),
+  );
+  // Lo último guardado, para mandar solo lo que cambia.
+  const [base, setBase] = useState<ClientePaso1 | null>(cliente);
+  const [guardadoDir, setGuardadoDir] = useState(() => claveDe(form, "direccion"));
+  const [guardadoFiscal, setGuardadoFiscal] = useState(() => claveDe(form, "fiscal"));
+  const [paso1Hecho, setPaso1Hecho] = useState(
+    () => Boolean(cliente) && validarPaso1(formularioDesdeCliente(cliente!)).length === 0,
+  );
+  const [guardadoA, setGuardadoA] = useState<Date | null>(null);
+  const [intentado, setIntentado] = useState(false);
+  const [guardando, setGuardando] = useState(false);
+  const [errorServidor, setErrorServidor] = useState<ErrorServidor | null>(null);
+
+  const refs: RefsPaso1 = {
+    nombre: useRef<HTMLInputElement>(null),
+    telefono: useRef<HTMLInputElement>(null),
+    telefono2: useRef<HTMLInputElement>(null),
+    email: useRef<HTMLInputElement>(null),
+    documento: useRef<HTMLInputElement>(null),
+    principal: useRef<BloqueDireccionRef>(null),
+    fiscal: useRef<BloqueDireccionRef>(null),
+  };
+
+  const errores = validarPaso1(form);
+  const errorDe = (c: CampoPaso1) => (intentado ? (errores.find((e) => e.campo === c)?.texto ?? null) : null);
+  const faltas = queFaltaPaso1(datosQueFalta(form));
+  const faltan = cuantasFaltan(faltas);
+
+  const hechos = useMemo(() => new Set<number>(paso1Hecho ? [1] : []), [paso1Hecho]);
   const actual = pasos.find((p) => p.id === paso) ?? pasos[0]!;
 
   function cambiarModo(m: ModoAlta) {
@@ -33,45 +113,321 @@ export function AltaAsistente({ salirHref }: { salirHref: string }) {
     irA(1);
   }
 
+  function enfocar(c: CampoPaso1) {
+    const simple = { nombre: refs.nombre, telefono: refs.telefono, telefono2: refs.telefono2, email: refs.email } as const;
+    if (c in simple) {
+      const el = simple[c as keyof typeof simple].current;
+      el?.focus();
+      el?.scrollIntoView({ block: "center", behavior: "smooth" });
+      return;
+    }
+    const fiscal = c.startsWith("fiscal_");
+    const campo = c.replace("fiscal_", "") as "calle" | "cp" | "poblacion";
+    (fiscal ? refs.fiscal : refs.principal).current?.enfocar(campo);
+  }
+
+  /** Guarda el paso 1 y va a `destino`. «Siguiente» nunca va desactivado. */
+  async function guardarPaso1(destino: number) {
+    setIntentado(true);
+    if (errores.length > 0) {
+      enfocar(errores[0]!.campo);
+      return;
+    }
+    setGuardando(true);
+    setErrorServidor(null);
+    try {
+      // Coordenadas: obligatorias en la de instalación (regla del CRM: el
+      // técnico no puede empezar sin ellas); la fiscal se geocodifica en el
+      // servidor si no las tiene.
+      const coords = await refs.principal.current?.prepararGuardado(true);
+      if (!coords) return; // ya avisa y abre el mapa
+      let final: FormPaso1 = { ...form, direccion: { ...form.direccion, lat: coords.lat, lng: coords.lng } };
+      if (!final.fiscalMisma) {
+        const cf = await refs.fiscal.current?.prepararGuardado(false);
+        final = { ...final, fiscal: { ...final.fiscal, lat: cf?.lat ?? null, lng: cf?.lng ?? null } };
+      }
+
+      const principal = entradaDireccion(final.direccion, true);
+      const fiscal = final.fiscalMisma ? null : entradaDireccion(final.fiscal, false);
+      const entrada: EntradaPaso1 = {
+        customerId,
+        altaCampos: customerId ? null : camposAltaCliente(final),
+        patch: customerId && base ? patchCliente(base, final) : null,
+        principal: claveEntrada(principal) === guardadoDir ? null : principal,
+        fiscal: fiscal && claveEntrada(fiscal) !== guardadoFiscal ? fiscal : null,
+        borrarFiscalId: final.fiscalMisma && final.fiscal.id ? final.fiscal.id : null,
+      };
+      const nada =
+        entrada.customerId && !entrada.patch && !entrada.principal && !entrada.fiscal && !entrada.borrarFiscalId;
+      if (nada) {
+        setPaso1Hecho(true);
+        irA(destino);
+        return;
+      }
+
+      const r = await guardarPaso1AsistenteAction(entrada);
+
+      // Lo que sí se guardó, aunque algo fallara después: reintentar no duplica.
+      // Si el cliente quedó guardado, el servidor devuelve los ids releídos.
+      const releido = r.ok || r.fase !== "cliente";
+      const nuevoId = r.customer_id;
+      const principalId = releido ? (r.principalId ?? final.direccion.id) : final.direccion.id;
+      const fiscalId = releido ? r.fiscalId : final.fiscal.id;
+      const fiscalBorrada = releido && Boolean(final.fiscal.id) && !fiscalId;
+      const conIds: FormPaso1 = {
+        ...final,
+        direccion: { ...final.direccion, id: principalId },
+        fiscal: fiscalBorrada ? direccionVacia("fiscal") : { ...final.fiscal, id: fiscalId },
+      };
+      setForm((f) => ({
+        ...f,
+        direccion: { ...f.direccion, id: principalId, lat: final.direccion.lat, lng: final.direccion.lng },
+        fiscal: fiscalBorrada ? direccionVacia("fiscal") : { ...f.fiscal, id: fiscalId },
+      }));
+      if (releido && nuevoId) setBase(clienteTrasGuardar(nuevoId, base, entrada, final));
+      if (r.ok || (!r.ok && r.fase === "fiscal")) setGuardadoDir(claveDe(conIds, "direccion"));
+      if (r.ok) setGuardadoFiscal(claveDe(conIds, "fiscal"));
+
+      if (nuevoId && !customerId) {
+        setCustomerId(nuevoId);
+        // La URL apunta ya al cliente: recargar o volver atrás no lo duplica.
+        window.history.replaceState(null, "", `/asistente/alta?customer_id=${nuevoId}&paso=1`);
+      }
+
+      if (!r.ok) {
+        setErrorServidor({
+          titulo:
+            r.fase === "cliente"
+              ? customerId
+                ? "No se pudieron guardar los datos del cliente"
+                : "No se pudo dar de alta el cliente"
+              : r.fase === "direccion"
+                ? "No se pudo guardar la dirección de instalación"
+                : "No se pudo guardar la dirección fiscal",
+          texto: r.error,
+        });
+        return;
+      }
+
+      setGuardadoA(new Date());
+      setPaso1Hecho(true);
+      if (!customerId) {
+        router.push(`/asistente/alta?customer_id=${nuevoId}&paso=${destino}` as never, { scroll: false });
+      } else {
+        irA(destino);
+      }
+    } catch (e) {
+      setErrorServidor({
+        titulo: "No se pudo guardar",
+        texto: e instanceof Error ? e.message : "No se pudo conectar con el servidor.",
+      });
+    } finally {
+      setGuardando(false);
+    }
+  }
+
+  function irAPaso(n: number) {
+    if (paso === 1 && n > 1 && !clienteNoEncontrado) {
+      void guardarPaso1(n);
+      return;
+    }
+    irA(n);
+  }
+
+  const titulo = clienteNoEncontrado
+    ? "Cliente no disponible"
+    : nombreVisible(form) || (modo === "contrato" ? "Nuevo contrato" : "Nueva prueba");
+  const estadoGuardado = guardadoA
+    ? `Guardado ${horaCorta(guardadoA)}`
+    : customerId
+      ? "Cliente guardado"
+      : "Sin guardar todavía";
+
+  // ── Cliente que el usuario no puede ver ─────────────────────────────────
+  if (clienteNoEncontrado) {
+    return (
+      <Armazon
+        migas="Contratos › Datos"
+        titulo={titulo}
+        estadoGuardado="—"
+        faltan={0}
+        salirHref={salirHref}
+        pasoKey="no-encontrado"
+        barraPasos={null}
+        pie={
+          <PieAccion ocultarAtras onAtras={() => undefined} onSiguiente={() => router.push("/clientes")} textoSiguiente="Ir a Clientes" />
+        }
+      >
+        <div role="alert" className="flex items-start gap-3 rounded-2xl border-2 border-destructive bg-destructive/10 p-4">
+          <AlertCircle aria-hidden className="mt-0.5 h-5 w-5 shrink-0 text-destructive" />
+          <div className="min-w-0 text-sm">
+            <p className="font-semibold text-foreground">No se encontró ese cliente o no tienes acceso a él.</p>
+            <p className="mt-1 text-foreground">Búscalo en la lista de clientes o empieza un alta nueva.</p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Link
+                href="/clientes"
+                prefetch={false}
+                className="flex min-h-12 items-center gap-2 rounded-xl border border-border bg-card px-4 text-base font-medium text-foreground"
+              >
+                <Users aria-hidden className="h-4 w-4" />
+                Ir a Clientes
+              </Link>
+              <a
+                href="/asistente/alta"
+                className="flex min-h-12 items-center rounded-xl border border-border bg-card px-4 text-base font-medium text-foreground"
+              >
+                Alta nueva
+              </a>
+            </div>
+          </div>
+        </div>
+      </Armazon>
+    );
+  }
+
+  const avisoError = errorServidor && (
+    <div
+      role="alert"
+      className="flex flex-col gap-3 rounded-2xl border-2 border-destructive bg-destructive/10 p-4 sm:flex-row sm:items-center"
+    >
+      <div className="flex min-w-0 flex-1 items-start gap-2">
+        <AlertCircle aria-hidden className="mt-0.5 h-5 w-5 shrink-0 text-destructive" />
+        <div className="min-w-0 text-sm">
+          <p className="font-semibold text-foreground">{errorServidor.titulo}</p>
+          <p className="mt-0.5 break-words text-foreground">{errorServidor.texto}</p>
+        </div>
+      </div>
+      {!/^Duplicado/.test(errorServidor.texto) && (
+        <button
+          type="button"
+          onClick={() => void guardarPaso1(2)}
+          disabled={guardando}
+          className="flex min-h-12 shrink-0 items-center justify-center gap-2 rounded-xl border border-border bg-card px-4 text-base font-medium text-foreground transition-transform duration-[110ms] active:scale-[.97] motion-reduce:transition-none"
+        >
+          <RotateCcw aria-hidden className="h-4 w-4" />
+          Reintentar
+        </button>
+      )}
+    </div>
+  );
+
+  const origenTexto = !customerId
+    ? "Alta directa, sin lead"
+    : contexto?.vieneDeLead
+      ? (contexto.origen ?? "Sin origen en el lead")
+      : "Alta directa, sin lead";
+  const comercialTexto = !customerId
+    ? "Tú (queda a nombre de quien da el alta)"
+    : (contexto?.comercial ?? "Sin comercial asignado");
+
   return (
     <Armazon
       migas={`${modo === "contrato" ? "Contratos" : "Pruebas gratuitas"} › ${actual.etiqueta}`}
-      titulo={modo === "contrato" ? "Nuevo contrato" : "Nueva prueba"}
-      estadoGuardado="Sin guardar todavía"
-      faltan={0}
+      titulo={titulo}
+      estadoGuardado={estadoGuardado}
+      faltan={faltan}
       modo={modo}
       onModo={cambiarModo}
       salirHref={salirHref}
       pasoKey={`${modo}-${paso}`}
       barraPasos={
-        <BarraPasos pasos={pasos} actual={paso} hechos={hechos} visitados={visitados} onIr={irA} />
+        <BarraPasos pasos={pasos} actual={paso} hechos={hechos} visitados={visitados} onIr={irAPaso} />
       }
       columnaDerecha={
         <ColumnaDerecha>
-          <QueFalta items={[]} />
+          <QueFalta items={faltas} />
           <TarjetaAsistente titulo="Origen y comercial">
-            <p className="text-sm text-muted-foreground">Se rellena en la fase 4.</p>
+            <dl className="space-y-3 text-[15px]">
+              <div>
+                <dt className="text-sm text-muted-foreground">Origen del cliente</dt>
+                <dd className="font-medium text-foreground">{origenTexto}</dd>
+              </div>
+              <div>
+                <dt className="text-sm text-muted-foreground">Comercial</dt>
+                <dd className="font-medium text-foreground">{comercialTexto}</dd>
+              </div>
+            </dl>
+            <p className="mt-3 text-sm text-muted-foreground">
+              El origen viene del lead. El comercial lo cambia un admin o director desde Clientes.
+            </p>
           </TarjetaAsistente>
-          <TarjetaAsistente titulo="Notas para el instalador">
-            <p className="text-sm text-muted-foreground">Se rellena en la fase 4.</p>
-          </TarjetaAsistente>
+          {paso === 1 && (
+            <TarjetaAsistente titulo="Notas para el instalador">
+              <Campo id="pd-notas" etiqueta="Acceso, horario, dónde va el equipo…">
+                <textarea
+                  id="pd-notas"
+                  value={form.notas}
+                  onChange={(e) => setForm((f) => ({ ...f, notas: e.target.value }))}
+                  rows={4}
+                  autoCapitalize="sentences"
+                  className={`${CLASE_CAMPO} h-auto min-h-28 py-3`}
+                />
+              </Campo>
+              <p className="mt-2 text-sm text-muted-foreground">Se guardan en las notas de la ficha del cliente.</p>
+            </TarjetaAsistente>
+          )}
         </ColumnaDerecha>
       }
       pie={
         <PieAccion
           onAtras={anterior}
-          onSiguiente={esUltimo ? () => undefined : siguiente}
+          onSiguiente={paso === 1 ? () => void guardarPaso1(2) : esUltimo ? () => undefined : siguiente}
           ocultarAtras={esPrimero}
           textoSiguiente={esUltimo ? "Finalizar" : "Siguiente"}
+          guardando={guardando}
         />
       }
     >
-      <TarjetaAsistente titulo={actual.etiqueta}>
-        <p className="text-sm text-muted-foreground">
-          Esqueleto del asistente. Este paso todavía no guarda nada: se construye en las
-          próximas fases.
-        </p>
-      </TarjetaAsistente>
+      {paso === 1 ? (
+        <>
+          {avisoError}
+          <PasoDatos
+            form={form}
+            setForm={setForm}
+            errorDe={errorDe}
+            refs={refs}
+            customerId={customerId}
+            otrasDirecciones={cliente?.otrasDirecciones ?? 0}
+          />
+        </>
+      ) : (
+        <TarjetaAsistente titulo={actual.etiqueta}>
+          <p className="text-sm text-muted-foreground">
+            Este paso todavía no guarda nada: se construye en las próximas fases.
+          </p>
+        </TarjetaAsistente>
+      )}
     </Armazon>
   );
+}
+
+/** Lo guardado tras «Siguiente», para comparar en el próximo guardado. */
+function clienteTrasGuardar(
+  id: string,
+  base: ClientePaso1 | null,
+  entrada: EntradaPaso1,
+  f: FormPaso1,
+): ClientePaso1 {
+  if (base && entrada.customerId) {
+    return { ...base, ...(entrada.patch ?? {}) } as ClientePaso1;
+  }
+  const c = camposAltaCliente(f);
+  const { party_kind, is_autonomo } = partyDeTipo(f.tipo);
+  return {
+    id,
+    party_kind,
+    is_autonomo,
+    legal_name: c.legal_name ?? null,
+    trade_name: c.trade_name ?? null,
+    first_name: c.first_name ?? null,
+    last_name: c.last_name ?? null,
+    email: c.email ?? null,
+    phone_primary: c.phone_primary ?? null,
+    phone_secondary: c.phone_secondary ?? null,
+    tax_id: c.tax_id ?? null,
+    notes: c.notes ?? null,
+    principal: null,
+    fiscal: null,
+    otrasDirecciones: 0,
+  };
 }

@@ -177,6 +177,10 @@ export async function getContractPreSignReadiness(
     console.error("[pre-sign-actions] photo count failed:", e);
   }
 
+  // OJO: estas comprobaciones (DNI/CIF, dirección, IBAN, email, teléfono,
+  // foto) están COPIADAS en `evaluarPreFirma` (src/modules/asistente/que-falta.ts)
+  // para el «Qué falta» del asistente AS. Si cambias una, cambia la otra; el
+  // test asistente/que-falta-paridad.test.ts compara las dos.
   const c = customer as PreSignReadiness["customer"];
   const taxId = (c.tax_id ?? "").trim();
   // Validación según tipo: DNI/NIE para particular comprueba la letra
