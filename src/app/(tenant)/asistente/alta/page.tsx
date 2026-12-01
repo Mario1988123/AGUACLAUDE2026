@@ -5,6 +5,7 @@ import { AltaAsistente } from "@/modules/asistente/alta-asistente";
 import { leerClientePaso1, leerContextoCliente } from "@/modules/asistente/paso-datos-servidor";
 import type { ClientePaso1, ContextoCliente } from "@/modules/asistente/paso-datos";
 import { datosRecorridoCliente } from "@/modules/asistente/recorrido-datos";
+import { leerDatosPaso2, type DatosPaso2 } from "@/modules/asistente/paso-tarifas-servidor";
 import { numeroDePaso, pasoDeRecorrido } from "@/modules/asistente/recorrido";
 import { esUuid } from "@/modules/leads/origen-valor";
 import { createClient } from "@/shared/lib/supabase/server";
@@ -19,6 +20,8 @@ export const dynamic = "force-dynamic";
  * - Con `customer_id`: el cliente se lee con la RLS del usuario (si no lo ve,
  *   aviso y enlace a /clientes). Sin `paso` en la URL, salta al paso que
  *   diga el recorrido (se calcula de las filas de siempre, fase 2).
+ * - En `paso=2` se cargan además el catálogo con precios y la propuesta del
+ *   recorrido (fase 6).
  */
 export default async function AsistenteAltaPage({
   searchParams,
@@ -30,6 +33,7 @@ export default async function AsistenteAltaPage({
 
   let cliente: ClientePaso1 | null = null;
   let contexto: ContextoCliente | null = null;
+  let tarifas: DatosPaso2 | null = null;
   let noEncontrado = false;
   if (customer_id) {
     if (!esUuid(customer_id) || !session.company_id) {
@@ -47,6 +51,13 @@ export default async function AsistenteAltaPage({
         contexto = await leerContextoCliente(db, createAdminClient(), session.company_id, customer_id).catch(
           () => null,
         );
+        // Paso 2 «Tarifas»: catálogo con precios y propuesta del recorrido.
+        if (paso === "2") {
+          tarifas = await leerDatosPaso2(db, session.company_id, customer_id).catch((e) => {
+            console.error("[asistente] paso 2:", e);
+            return null;
+          });
+        }
       }
     }
   }
@@ -57,6 +68,7 @@ export default async function AsistenteAltaPage({
         salirHref={cliente ? `/clientes/${cliente.id}` : "/clientes"}
         cliente={cliente}
         contexto={contexto}
+        tarifas={tarifas}
         clienteNoEncontrado={noEncontrado}
       />
     </Suspense>

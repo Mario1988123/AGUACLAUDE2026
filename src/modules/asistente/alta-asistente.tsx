@@ -28,6 +28,9 @@ import {
   type FormPaso1,
 } from "./paso-datos";
 import { PasoDatos, type RefsPaso1 } from "./paso-datos-pantalla";
+import { PasoTarifas } from "./paso-tarifas-pantalla";
+import type { DatosPaso2 } from "./paso-tarifas-servidor";
+import { usePasoTarifas } from "./use-paso-tarifas";
 import { cuantasFaltan, partyDeTipo, queFaltaPaso1 } from "./que-falta";
 import { PASOS_CONTRATO, PASOS_PRUEBA, type ModoAlta } from "./tipos";
 import { usePasoUrl } from "./use-paso-url";
@@ -46,19 +49,23 @@ function claveDe(f: FormPaso1, cual: "direccion" | "fiscal"): string {
 
 /**
  * Recorrido de alta del asistente AS. Fases 4 y 5: el paso 1 «Datos» edita
- * el cliente (o lo crea, alta directa) y su dirección; los pasos 2–5 siguen
- * siendo huecos de las fases siguientes.
+ * el cliente (o lo crea, alta directa) y su dirección. Fase 6: el paso 2
+ * «Tarifas» guarda la propuesta en borrador. Los pasos 3–5 siguen siendo
+ * huecos de las fases siguientes.
  */
 export function AltaAsistente({
   salirHref,
   cliente,
   contexto,
+  tarifas = null,
   clienteNoEncontrado = false,
 }: {
   salirHref: string;
   /** null = alta directa de un cliente nuevo. */
   cliente: ClientePaso1 | null;
   contexto: ContextoCliente | null;
+  /** Datos del paso 2 (solo llegan cuando la URL está en ese paso). */
+  tarifas?: DatosPaso2 | null;
   clienteNoEncontrado?: boolean;
 }) {
   const router = useRouter();
@@ -98,12 +105,25 @@ export function AltaAsistente({
     fiscal: useRef<BloqueDireccionRef>(null),
   };
 
+  // ── Estado del paso 2 (Tarifas) ─────────────────────────────────────────
+  const destinatario = base ? { party_kind: base.party_kind, is_autonomo: base.is_autonomo } : null;
+  const t2 = usePasoTarifas({
+    tarifas,
+    customerId,
+    onGuardado: () => setGuardadoA(new Date()),
+  });
+  const esTarifas = modo === "contrato" && paso === 2;
+
   const errores = validarPaso1(form);
   const errorDe = (c: CampoPaso1) => (intentado ? (errores.find((e) => e.campo === c)?.texto ?? null) : null);
-  const faltas = queFaltaPaso1(datosQueFalta(form));
+  const faltas = esTarifas ? t2.faltas : queFaltaPaso1(datosQueFalta(form));
   const faltan = cuantasFaltan(faltas);
 
-  const hechos = useMemo(() => new Set<number>(paso1Hecho ? [1] : []), [paso1Hecho]);
+  const hechos = useMemo(() => {
+    const h = new Set<number>(paso1Hecho ? [1] : []);
+    if (t2.hecho && modo === "contrato") h.add(2);
+    return h;
+  }, [paso1Hecho, t2.hecho, modo]);
   const actual = pasos.find((p) => p.id === paso) ?? pasos[0]!;
 
   function cambiarModo(m: ModoAlta) {
@@ -226,9 +246,18 @@ export function AltaAsistente({
     }
   }
 
+  /** Guarda el paso 2 (propuesta en borrador) y va a `destino`. */
+  async function guardarPaso2(destino: number) {
+    if (await t2.guardar()) irA(destino);
+  }
+
   function irAPaso(n: number) {
     if (paso === 1 && n > 1 && !clienteNoEncontrado) {
       void guardarPaso1(n);
+      return;
+    }
+    if (esTarifas && n > 2) {
+      void guardarPaso2(n);
       return;
     }
     irA(n);
@@ -371,10 +400,18 @@ export function AltaAsistente({
       pie={
         <PieAccion
           onAtras={anterior}
-          onSiguiente={paso === 1 ? () => void guardarPaso1(2) : esUltimo ? () => undefined : siguiente}
+          onSiguiente={
+            paso === 1
+              ? () => void guardarPaso1(2)
+              : esTarifas
+                ? () => void guardarPaso2(3)
+                : esUltimo
+                  ? () => undefined
+                  : siguiente
+          }
           ocultarAtras={esPrimero}
           textoSiguiente={esUltimo ? "Finalizar" : "Siguiente"}
-          guardando={guardando}
+          guardando={guardando || t2.guardando}
         />
       }
     >
@@ -389,6 +426,54 @@ export function AltaAsistente({
             customerId={customerId}
             otrasDirecciones={cliente?.otrasDirecciones ?? 0}
           />
+        </>
+      ) : esTarifas ? (
+        <>
+          {t2.error && (
+            <div
+              role="alert"
+              className="flex flex-col gap-3 rounded-2xl border-2 border-destructive bg-destructive/10 p-4 sm:flex-row sm:items-center"
+            >
+              <div className="flex min-w-0 flex-1 items-start gap-2">
+                <AlertCircle aria-hidden className="mt-0.5 h-5 w-5 shrink-0 text-destructive" />
+                <div className="min-w-0 text-sm">
+                  <p className="font-semibold text-foreground">No se pudo guardar la propuesta</p>
+                  <p className="mt-0.5 break-words text-foreground">{t2.error}</p>
+                </div>
+              </div>
+              {customerId && (
+                <button
+                  type="button"
+                  onClick={() => void guardarPaso2(3)}
+                  disabled={t2.guardando}
+                  className="flex min-h-12 shrink-0 items-center justify-center gap-2 rounded-xl border border-border bg-card px-4 text-base font-medium text-foreground transition-transform duration-[110ms] active:scale-[.97] motion-reduce:transition-none"
+                >
+                  <RotateCcw aria-hidden className="h-4 w-4" />
+                  Reintentar
+                </button>
+              )}
+            </div>
+          )}
+          {!customerId || !t2.datos ? (
+            <TarjetaAsistente titulo="Tarifas">
+              <p className="text-sm text-muted-foreground">
+                {customerId
+                  ? "No se pudo cargar el catálogo con precios. Recarga la página."
+                  : "Primero guarda los datos del cliente (paso 1)."}
+              </p>
+            </TarjetaAsistente>
+          ) : (
+            <PasoTarifas
+              productos={t2.datos.productos}
+              destinatario={destinatario}
+              estado={t2.estado}
+              setEstado={t2.setEstado}
+              errorDe={t2.errorDe}
+              refs={t2.refs}
+              soloLectura={t2.soloLectura}
+              propuestaId={t2.propuesta?.id ?? null}
+            />
+          )}
         </>
       ) : (
         <TarjetaAsistente titulo={actual.etiqueta}>
