@@ -190,6 +190,13 @@ export function AltaAsistente({
 
   function cambiarModo(m: ModoAlta) {
     if (m === modo) return;
+    // Fase 10: con el cliente ya guardado, la prueba sigue en su recorrido
+    // propio (/asistente/prueba). Sin cliente, primero «Datos» y al
+    // guardarlo se salta allí (ver guardarPaso1).
+    if (m === "prueba" && customerId) {
+      router.push(`/asistente/prueba?customer_id=${customerId}` as never);
+      return;
+    }
     setModo(m);
     setVisitados(new Set([1]));
     irA(1);
@@ -293,6 +300,10 @@ export function AltaAsistente({
 
       setGuardadoA(new Date());
       setPaso1Hecho(true);
+      if (modo === "prueba") {
+        router.push(`/asistente/prueba?customer_id=${nuevoId ?? customerId}` as never);
+        return;
+      }
       if (!customerId) {
         router.push(`/asistente/alta?customer_id=${nuevoId}&paso=${destino}` as never, { scroll: false });
       } else {

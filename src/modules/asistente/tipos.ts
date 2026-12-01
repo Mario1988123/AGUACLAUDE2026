@@ -25,11 +25,17 @@ export const PASOS_CONTRATO: PasoAsistente[] = [
   { id: 5, etiqueta: "Pago inicial" },
 ];
 
-/** La prueba gratuita comparte el paso 1 y luego pide equipos y disponibilidad. */
+/**
+ * Prueba desde el alta directa (aún sin cliente): primero «Datos» y, al
+ * guardarlo, sigue en /asistente/prueba con los pasos de
+ * `PASOS_PRUEBA_RECORRIDO` (paso-prueba.ts).
+ */
 export const PASOS_PRUEBA: PasoAsistente[] = [
   { id: 1, etiqueta: "Datos" },
-  { id: 2, etiqueta: "Equipos" },
-  { id: 3, etiqueta: "Disponibilidad" },
+  { id: 2, etiqueta: "Dónde" },
+  { id: 3, etiqueta: "Equipos" },
+  { id: 4, etiqueta: "Cuándo puede" },
+  { id: 5, etiqueta: "Resumen" },
 ];
 
 /** Paso válido a partir de lo que venga en la URL. */

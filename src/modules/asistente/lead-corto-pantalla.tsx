@@ -3,7 +3,7 @@
 import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertCircle, Building2, CheckCircle2, ExternalLink, Plus, RotateCcw, User } from "lucide-react";
+import { AlertCircle, Building2, CheckCircle2, ExternalLink, FlaskConical, Plus, RotateCcw, User } from "lucide-react";
 import { cn } from "@/shared/lib/utils";
 import { DedupeWarning } from "@/shared/components/dedupe-warning";
 import { useDedupe } from "@/shared/hooks/use-dedupe";
@@ -259,6 +259,11 @@ export function LeadCortoPantalla({
                   ? "Este lead ya es cliente. Sigue con su alta de contrato."
                   : "Al pasar a cliente, el lead se convierte en cliente con estos datos y sigues con el alta de contrato."}
               </p>
+              {!yaCliente && (
+                <p className="mt-2 text-sm text-muted-foreground">
+                  Si antes quiere probar el equipo, pide una prueba gratuita: no hace falta pasarlo a cliente.
+                </p>
+              )}
             </TarjetaAsistente>
           </ColumnaDerecha>
         }
@@ -324,6 +329,18 @@ export function LeadCortoPantalla({
             >
               <ExternalLink aria-hidden className="h-4 w-4" />
               Ver ficha del lead
+            </Link>
+            <Link
+              href={
+                (yaCliente
+                  ? `/asistente/prueba?customer_id=${lead.clienteId}`
+                  : `/asistente/prueba?lead_id=${lead.id}`) as never
+              }
+              prefetch={false}
+              className="flex min-h-12 items-center gap-2 rounded-xl border border-border px-4 text-base font-medium text-foreground transition-transform duration-[110ms] active:scale-[.97] motion-reduce:transition-none"
+            >
+              <FlaskConical aria-hidden className="h-4 w-4" />
+              Prueba gratuita
             </Link>
             <button
               type="button"

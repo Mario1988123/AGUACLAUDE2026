@@ -255,16 +255,25 @@ export function validarPaso1(f: FormPaso1): ErrorPaso1[] {
   if (f.email.trim() && !emailValido.safeParse(f.email.trim()).success) {
     e.push({ campo: "email", texto: "Email válido" });
   }
-  const dir = (d: DireccionForm, pre: "" | "fiscal_") => {
-    if (!d.calle.trim()) e.push({ campo: `${pre}calle` as CampoPaso1, texto: "Calle" });
-    if (!d.cp.trim()) e.push({ campo: `${pre}cp` as CampoPaso1, texto: "Código postal" });
-    else if (!/^\d{5}$/.test(d.cp.trim())) {
-      e.push({ campo: `${pre}cp` as CampoPaso1, texto: "Código postal de 5 cifras" });
-    }
-    if (!d.poblacion.trim()) e.push({ campo: `${pre}poblacion` as CampoPaso1, texto: "Población" });
-  };
-  dir(f.direccion, "");
-  if (!f.fiscalMisma) dir(f.fiscal, "fiscal_");
+  for (const x of erroresDireccion(f.direccion)) e.push(x);
+  if (!f.fiscalMisma) {
+    for (const x of erroresDireccion(f.fiscal)) e.push({ campo: `fiscal_${x.campo}`, texto: x.texto });
+  }
+  return e;
+}
+
+/**
+ * Calle, código postal (5 cifras) y población: lo mínimo de una dirección
+ * en el asistente. Lo usan el paso 1 y el paso «Dónde» de la prueba.
+ */
+export function erroresDireccion(
+  d: Pick<DireccionForm, "calle" | "cp" | "poblacion">,
+): Array<{ campo: "calle" | "cp" | "poblacion"; texto: string }> {
+  const e: Array<{ campo: "calle" | "cp" | "poblacion"; texto: string }> = [];
+  if (!d.calle.trim()) e.push({ campo: "calle", texto: "Calle" });
+  if (!d.cp.trim()) e.push({ campo: "cp", texto: "Código postal" });
+  else if (!/^\d{5}$/.test(d.cp.trim())) e.push({ campo: "cp", texto: "Código postal de 5 cifras" });
+  if (!d.poblacion.trim()) e.push({ campo: "poblacion", texto: "Población" });
   return e;
 }
 

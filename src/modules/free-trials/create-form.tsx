@@ -93,6 +93,9 @@ export function FreeTrialCreateForm({
     setItems((arr) => arr.filter((_, i) => i !== idx));
   }
 
+  // Estas comprobaciones están copiadas en el asistente AS
+  // (src/modules/asistente/paso-prueba.ts, erroresPrueba, con su test de
+  // paridad): si cambias una aquí, cámbiala allí.
   function submit() {
     const validItems = items
       .filter((it) => it.product_id && Number(it.quantity) > 0)
