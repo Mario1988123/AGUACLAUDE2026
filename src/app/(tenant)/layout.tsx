@@ -2,6 +2,7 @@ export const dynamic = "force-dynamic";
 
 import { headers } from "next/headers";
 import { requireSession, enforcePasswordChange } from "@/shared/lib/auth/session";
+import { entradasAsistenteActivas } from "@/modules/asistente/entradas-servidor";
 import { MODULES, defaultBottomNavKeysForRoles } from "@/shared/lib/modules";
 import { createClient } from "@/shared/lib/supabase/server";
 import { Sidebar } from "@/shared/components/sidebar";
@@ -117,13 +118,15 @@ export default async function TenantLayout({ children }: { children: React.React
     /* fail-soft: sidebar no podrá filtrar por módulos activos */
   }
 
-  const [unread, chatUnread, seenOnboarding, moduleOverrides, entradaComo] = await Promise.all([
+  const [unread, chatUnread, seenOnboarding, moduleOverrides, entradaComo, asistente] = await Promise.all([
     safe(getUnreadCount(), 0),
     safe(getChatTotalUnread(), 0),
     safe(hasSeenOnboarding(), true),
     safe(getMyModuleOverrides(), {} as Record<string, boolean>),
     // ¿Es el superadmin dentro de esta cuenta («Entrar como»)? Lo decide la base.
     safe(entradaComoActual(session.user_id), null),
+    // «Visión apps = AS» (fase 11). Falla cerrado: ante error, clásico.
+    safe(entradasAsistenteActivas(), false),
   ]);
 
   // Empresas del «Cambiar a:» de la franja: solo si quien está detrás es un
@@ -188,6 +191,7 @@ export default async function TenantLayout({ children }: { children: React.React
           roleLabel={roleLabel}
           showTimeClock={activeModuleKeys.includes("time_tracking")}
           showNewLead={!soloTecnico}
+          asistente={asistente}
         />
         <main className="marco-px flex-1 overflow-y-auto overscroll-contain bg-background py-3 [--marco-pad:0.75rem] sm:py-4 sm:[--marco-pad:1rem] lg:py-8 lg:[--marco-pad:2rem]">
           {children}

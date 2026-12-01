@@ -21,6 +21,9 @@ import { ImportLeadsButton } from "@/modules/leads/import-form";
 // del dashboard.
 import { LeadsTemperaturePanel } from "@/modules/leads/temperature-panel";
 import { contarLeadsEnBolsa } from "@/modules/leads/bolsa";
+import { EntradaDoble } from "@/modules/asistente/entradas-ui";
+import { RUTA_ASISTENTE_LEAD } from "@/modules/asistente/entradas";
+import { entradasAsistenteActivas } from "@/modules/asistente/entradas-servidor";
 
 export const dynamic = "force-dynamic";
 
@@ -52,6 +55,7 @@ export default async function LeadsPage({
     ? sp.sort
     : "recent") as "recent" | "oldest" | "name";
   const session = await requireSession();
+  const asistente = await entradasAsistenteActivas();
   const status = LEAD_STATUS.includes(sp.status as never) ? (sp.status as never) : undefined;
   const isUpperLevel =
     session.is_superadmin ||
@@ -150,6 +154,18 @@ export default async function LeadsPage({
             <span className="hidden sm:inline">Exportar CSV</span>
             <span className="sm:hidden">CSV</span>
           </Link>
+          <EntradaDoble
+            activo={asistente}
+            asistente={
+              <Button asChild>
+                <Link href={RUTA_ASISTENTE_LEAD as never} prefetch={false} aria-label="Crear nuevo lead">
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  <span className="hidden sm:inline">Nuevo lead</span>
+                  <span className="sm:hidden">Nuevo</span>
+                </Link>
+              </Button>
+            }
+          >
           <Button asChild>
             <Link href={"/leads/nuevo" as never} aria-label="Crear nuevo lead">
               <Plus className="h-4 w-4" aria-hidden="true" />
@@ -157,6 +173,7 @@ export default async function LeadsPage({
               <span className="sm:hidden">Nuevo</span>
             </Link>
           </Button>
+          </EntradaDoble>
         </div>
       </div>
 

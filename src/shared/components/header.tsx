@@ -9,6 +9,8 @@ import { NotificationsBell } from "./notifications-poller";
 import { GlobalSearchTrigger } from "@/modules/search/global-search";
 import { replayOnboardingAction } from "@/modules/onboarding/actions";
 import { TimeClockWidget } from "@/modules/time-tracking/time-clock-widget";
+import { EntradaDoble } from "@/modules/asistente/entradas-ui";
+import { RUTA_ASISTENTE_LEAD } from "@/modules/asistente/entradas";
 
 interface HeaderProps {
   unreadCount?: number;
@@ -19,6 +21,8 @@ interface HeaderProps {
   showTimeClock?: boolean;
   /** Botón «+ Lead» y enlace a Configuración (el técnico no tiene ninguno). */
   showNewLead?: boolean;
+  /** «Visión apps = AS» (fase 11): en táctil el «+ Lead» abre el asistente. */
+  asistente?: boolean;
 }
 
 function initials(name: string | null | undefined, email: string | null | undefined): string {
@@ -36,6 +40,7 @@ export function Header({
   roleLabel,
   showTimeClock = true,
   showNewLead = true,
+  asistente = false,
 }: HeaderProps) {
   const [open, setOpen] = useState(false);
   const menuAbierto = useMenuLateral();
@@ -114,6 +119,21 @@ export function Header({
         <div className="flex shrink-0 items-center gap-1 sm:gap-3">
         {showTimeClock && <TimeClockWidget />}
         {showNewLead && (
+        <EntradaDoble
+          activo={asistente}
+          asistente={
+            <Link
+              href={RUTA_ASISTENTE_LEAD as never}
+              prefetch={false}
+              className="inline-flex h-10 min-w-10 items-center justify-center gap-1 rounded-xl bg-primary px-2.5 text-sm font-bold text-primary-foreground sm:px-3"
+              title="Crear lead nuevo"
+              aria-label="Crear lead nuevo"
+            >
+              <Plus className="h-4 w-4" aria-hidden />
+              <span className="hidden sm:inline">Lead</span>
+            </Link>
+          }
+        >
         <Link
           href={"/leads/nuevo" as never}
           className="hidden sm:inline-flex h-10 items-center gap-1.5 rounded-xl bg-primary px-3 text-sm font-bold text-primary-foreground hover:bg-primary/90"
@@ -122,6 +142,7 @@ export function Header({
           <Plus className="h-4 w-4" />
           Lead
         </Link>
+        </EntradaDoble>
         )}
         <NotificationsBell initialCount={unreadCount} />
         {/* El botón suelto de salir solo cabe en escritorio; en móvil y tablet

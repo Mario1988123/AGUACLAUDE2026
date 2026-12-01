@@ -28,6 +28,7 @@ import {
 import { cuantasFaltan } from "./que-falta";
 import type { ModoAlta } from "./tipos";
 import { usePasoUrl } from "./use-paso-url";
+import { rutaClasicaPruebaAsistente } from "./entradas";
 
 type ErrorServidor = { titulo: string; texto: string; reintentar: () => void };
 
@@ -278,6 +279,7 @@ export function PruebaAsistente({
         estadoGuardado="—"
         faltan={0}
         salirHref={salirHref}
+        clasicoHref={rutaClasicaPruebaAsistente(null)}
         pasoKey="sin-dueno"
         barraPasos={null}
         pie={
@@ -355,6 +357,7 @@ export function PruebaAsistente({
       modo={creadaId ? undefined : "prueba"}
       onModo={creadaId ? undefined : cambiarModo}
       salirHref={salirHref}
+      clasicoHref={rutaClasicaPruebaAsistente(datos.dueno, creadaId)}
       pasoKey={creadaId ? "creada" : paso}
       barraPasos={
         creadaId ? null : (

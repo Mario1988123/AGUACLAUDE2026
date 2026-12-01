@@ -16,6 +16,7 @@ import { LEAD_ORIGIN, ORIGIN_LABEL } from "@/modules/leads/schemas";
 import { valorOrigenPropio, type OrigenPropio } from "@/modules/leads/origen-valor";
 import { convertLeadToCustomerSafeAction } from "@/modules/leads/actions";
 import { Armazon } from "./armazon";
+import { rutaClasicaLead } from "./entradas";
 import { BotonTipo, CLASE_CAMPO, Campo } from "./campos";
 import { ColumnaDerecha, QueFalta, TarjetaAsistente } from "./columna-derecha";
 import { PieAccion } from "./pie-accion";
@@ -249,6 +250,7 @@ export function LeadCortoPantalla({
         estadoGuardado={guardadoA ? `Guardado ${horaCorta(guardadoA)}` : "Lead guardado"}
         faltan={0}
         salirHref={salirHref}
+        clasicoHref={rutaClasicaLead(lead.id)}
         pasoKey="lead-creado"
         barraPasos={null}
         columnaDerecha={
@@ -365,6 +367,7 @@ export function LeadCortoPantalla({
       estadoGuardado="Sin guardar todavía"
       faltan={errores.length}
       salirHref={salirHref}
+      clasicoHref={rutaClasicaLead(null)}
       pasoKey="lead-form"
       barraPasos={null}
       columnaDerecha={

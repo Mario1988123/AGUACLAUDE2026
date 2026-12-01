@@ -3,6 +3,14 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* Asistente AS (fase 11): «táctil» = puntero de dedo o ancho < 1024 px.
+   El ancho solo no vale: un iPad en horizontal mide 1024–1366 px. */
+@custom-variant tactil {
+  @media (pointer: coarse), (max-width: 1023px) {
+    @slot;
+  }
+}
+
 /* HIDROMANAGER - Professional Water Management Theme */
 /* Color Palette: Deep Navy + Electric Blue + Slate Gray */
 

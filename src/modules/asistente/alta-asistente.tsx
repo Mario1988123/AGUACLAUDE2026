@@ -44,6 +44,7 @@ import { usePasoCobro } from "./use-paso-cobro";
 import { cuantasFaltan, partyDeTipo, queFaltaPaso1 } from "./que-falta";
 import { PASOS_CONTRATO, PASOS_PRUEBA, type ModoAlta } from "./tipos";
 import { usePasoUrl } from "./use-paso-url";
+import { rutaClasicaAlta } from "./entradas";
 
 type ErrorServidor = { titulo: string; texto: string };
 
@@ -383,6 +384,7 @@ export function AltaAsistente({
         estadoGuardado="—"
         faltan={0}
         salirHref={salirHref}
+        clasicoHref="/clientes"
         pasoKey="no-encontrado"
         barraPasos={null}
         pie={
@@ -460,6 +462,13 @@ export function AltaAsistente({
       modo={modo}
       onModo={cambiarModo}
       salirHref={salirHref}
+      clasicoHref={rutaClasicaAlta({
+        modo,
+        paso,
+        customerId,
+        propuestaId: firma?.propuesta?.id ?? tarifas?.propuesta?.id ?? null,
+        contratoId: cobro?.contrato?.id ?? firma?.contrato?.id ?? null,
+      })}
       pasoKey={`${modo}-${paso}`}
       barraPasos={
         <BarraPasos pasos={pasos} actual={paso} hechos={hechos} visitados={visitados} onIr={irAPaso} />

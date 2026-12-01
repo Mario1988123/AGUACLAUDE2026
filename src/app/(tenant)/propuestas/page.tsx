@@ -11,6 +11,9 @@ import {
   ProposalSmartAlerts,
   getProposalAlerts,
 } from "@/modules/proposals/smart-alerts";
+import { EntradaDoble } from "@/modules/asistente/entradas-ui";
+import { RUTA_ASISTENTE_ALTA } from "@/modules/asistente/entradas";
+import { entradasAsistenteActivas } from "@/modules/asistente/entradas-servidor";
 
 const PROP_TONE: Record<
   string,
@@ -54,6 +57,7 @@ export default async function PropuestasPage({
 }) {
   const sp = await searchParams;
   const session = await requireSession();
+  const asistente = await entradasAsistenteActivas();
   const isUpper =
     session.is_superadmin ||
     session.roles.includes("company_admin") ||
@@ -72,11 +76,22 @@ export default async function PropuestasPage({
           <h1 className="text-2xl font-bold">Propuestas</h1>
           <p className="text-sm text-muted-foreground">{proposals.length} propuestas</p>
         </div>
+        <EntradaDoble
+          activo={asistente}
+          asistente={
+            <Button asChild>
+              <Link href={RUTA_ASISTENTE_ALTA as never} prefetch={false}>
+                <Plus className="h-4 w-4" /> Nuevo contrato
+              </Link>
+            </Button>
+          }
+        >
         <Button asChild>
           <Link href={"/propuestas/nueva" as never}>
             <Plus className="h-4 w-4" /> Nueva propuesta
           </Link>
         </Button>
+        </EntradaDoble>
       </div>
 
       {isUpper && alerts && <ProposalSmartAlerts alerts={alerts} />}

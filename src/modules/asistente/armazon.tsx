@@ -23,6 +23,7 @@ export function Armazon({
   modo,
   onModo,
   salirHref,
+  clasicoHref,
   barraPasos,
   columnaDerecha,
   pie,
@@ -38,6 +39,9 @@ export function Armazon({
   modo?: ModoAlta;
   onModo?: (m: ModoAlta) => void;
   salirHref: string;
+  /** Pantalla clásica equivalente, con el mismo lead o cliente (sección 15:
+   *  «Abrir formulario clásico» siempre visible). */
+  clasicoHref: string;
   barraPasos: ReactNode;
   columnaDerecha?: ReactNode;
   pie: ReactNode;
@@ -57,7 +61,17 @@ export function Armazon({
           <div className="min-w-0 flex-1">
             <p className="text-muted-foreground truncate text-xs font-medium">{migas}</p>
             <h1 className="text-foreground truncate text-xl font-bold md:text-2xl">{titulo}</h1>
-            <p className="text-muted-foreground mt-0.5 text-xs">{estadoGuardado}</p>
+            <p className="text-muted-foreground mt-0.5 text-xs">
+              {estadoGuardado}
+              <span aria-hidden> · </span>
+              <Link
+                href={clasicoHref as never}
+                prefetch={false}
+                className="text-foreground font-medium underline underline-offset-2"
+              >
+                Abrir formulario clásico
+              </Link>
+            </p>
           </div>
           <Link
             href={salirHref as never}

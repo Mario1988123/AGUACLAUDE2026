@@ -52,6 +52,9 @@ import {
   listCustomerTags,
   listTagsCatalog,
 } from "@/modules/customers/tags-actions";
+import { AccesoAsistente } from "@/modules/asistente/entradas-ui";
+import { hrefAsistenteCliente, hrefAsistentePrueba, textoSeguir } from "@/modules/asistente/entradas";
+import { entradasAsistenteActivas, pasoParaSeguir } from "@/modules/asistente/entradas-servidor";
 
 export const dynamic = "force-dynamic";
 
@@ -377,6 +380,12 @@ export default async function CustomerDetailPage({
   if (!hasValidatedBank) missingFields.push("IBAN validado");
   if (addresses.length === 0) missingFields.push("dirección");
 
+  // Asistente AS (fase 11): «Seguir donde lo dejé». Con «Visión apps» en
+  // «Por defecto» no se lee nada más ni se pinta nada nuevo.
+  const asistente = await entradasAsistenteActivas();
+  const pasoSeguir = asistente ? await pasoParaSeguir(id) : null;
+  const textoAsistente = textoSeguir(pasoSeguir);
+
   return (
     <div className="space-y-6">
       {/* Modal automático con avisos abiertos del cliente. Se muestra al
@@ -431,6 +440,14 @@ export default async function CustomerDetailPage({
           En móvil/tablet las acciones quedan debajo y se apilan limpias. */}
       <div className="space-y-3">
         <BackButton href="/clientes" />
+        {asistente && (
+          <AccesoAsistente
+            href={hrefAsistenteCliente(id, pasoSeguir)}
+            titulo={textoAsistente.titulo}
+            detalle={textoAsistente.detalle}
+            secundarios={[{ href: hrefAsistentePrueba({ tipo: "customer", id }), texto: "🎁 Prueba gratuita" }]}
+          />
+        )}
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2">

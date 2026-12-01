@@ -26,6 +26,9 @@ import { BackButton } from "@/shared/components/back-button";
 import { getLeadReferrer } from "@/modules/referrals/actions";
 import { ChipPruebaLead } from "@/modules/leads/chip-prueba-lead";
 import { diasRestantesPrueba, pruebaEstaActiva } from "@/modules/leads/prueba-lead";
+import { AccesoAsistente } from "@/modules/asistente/entradas-ui";
+import { hrefAsistenteLead, hrefAsistentePrueba } from "@/modules/asistente/entradas";
+import { entradasAsistenteActivas } from "@/modules/asistente/entradas-servidor";
 
 export const dynamic = "force-dynamic";
 
@@ -47,13 +50,14 @@ export default async function LeadDetailPage({
       ? lead.trade_name || lead.legal_name || "Sin nombre"
       : `${lead.first_name ?? ""} ${lead.last_name ?? ""}`.trim() || "Sin nombre";
 
-  const [addresses, proposals, session, team, referrer, origenesTodos] = await Promise.all([
+  const [addresses, proposals, session, team, referrer, origenesTodos, asistente] = await Promise.all([
     listAddresses({ lead_id: id }),
     listProposalsByLead(id),
     requireSession(),
     listTeamMembers().catch(() => []),
     getLeadReferrer(id).catch(() => null),
     listarOrigenesPropios({ incluirInactivos: true }),
+    entradasAsistenteActivas(),
   ]);
   const origenId = (lead as { origen_id?: string | null }).origen_id ?? null;
   const nombresOrigenes = Object.fromEntries(origenesTodos.map((o) => [o.id, o.nombre]));
@@ -182,6 +186,21 @@ export default async function LeadDetailPage({
           )}
         </div>
       </div>
+
+      {/* Asistente AS (fase 11): solo con «Visión apps = AS» y en táctil. */}
+      {asistente && (
+        <AccesoAsistente
+          href={hrefAsistenteLead(lead)}
+          {...(isConverted
+            ? { titulo: "Seguir donde lo dejé", detalle: "Recorrido del cliente en el asistente" }
+            : { titulo: "Seguir en el asistente", detalle: "Pasar a cliente y hacer el contrato" })}
+          secundarios={
+            !isConverted && !pruebaLead
+              ? [{ href: hrefAsistentePrueba({ tipo: "lead", id: lead.id }), texto: "🎁 Prueba gratuita" }]
+              : []
+          }
+        />
+      )}
 
       {/* Seguimiento (decisión 2026-05-20) — solo si el lead NO está convertido */}
       {!isConverted && (

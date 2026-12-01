@@ -13,6 +13,9 @@ import { ScrollToOnMount } from "@/shared/components/scroll-to-on-mount";
 import { esSoloTecnico } from "@/shared/lib/auth/role-scope";
 import { listarMisClientesPendientes } from "@/modules/customers/tecnico-actions";
 import { MisClientesTecnico } from "@/modules/customers/mis-clientes-tecnico";
+import { EntradaDoble } from "@/modules/asistente/entradas-ui";
+import { RUTA_ASISTENTE_ALTA } from "@/modules/asistente/entradas";
+import { entradasAsistenteActivas } from "@/modules/asistente/entradas-servidor";
 
 export const dynamic = "force-dynamic";
 
@@ -23,6 +26,7 @@ export default async function CustomersPage({
 }) {
   const sp = await searchParams;
   const session = await requireSession();
+  const asistente = await entradasAsistenteActivas();
   // Solo técnico (2026-11-12): ve sus clientes pendientes, nada más.
   if (esSoloTecnico(session)) {
     const clientes = await listarMisClientesPendientes();
@@ -93,9 +97,18 @@ export default async function CustomersPage({
           >
             ⬇ Exportar CSV
           </Link>
+          <EntradaDoble
+            activo={asistente}
+            asistente={
+              <Button asChild>
+                <Link href={RUTA_ASISTENTE_ALTA as never} prefetch={false}>+ Nuevo cliente</Link>
+              </Button>
+            }
+          >
           <Button asChild>
             <Link href={"/clientes/nuevo" as never}>+ Nuevo cliente</Link>
           </Button>
+          </EntradaDoble>
         </div>
       </div>
 
