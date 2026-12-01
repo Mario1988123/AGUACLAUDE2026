@@ -6,6 +6,7 @@ import { leerClientePaso1, leerContextoCliente } from "@/modules/asistente/paso-
 import type { ClientePaso1, ContextoCliente } from "@/modules/asistente/paso-datos";
 import { datosRecorridoCliente } from "@/modules/asistente/recorrido-datos";
 import { leerDatosPaso2, type DatosPaso2 } from "@/modules/asistente/paso-tarifas-servidor";
+import { leerDatosPaso3, type DatosPaso3 } from "@/modules/asistente/paso-pago-servidor";
 import { numeroDePaso, pasoDeRecorrido } from "@/modules/asistente/recorrido";
 import { esUuid } from "@/modules/leads/origen-valor";
 import { createClient } from "@/shared/lib/supabase/server";
@@ -22,6 +23,8 @@ export const dynamic = "force-dynamic";
  *   diga el recorrido (se calcula de las filas de siempre, fase 2).
  * - En `paso=2` se cargan además el catálogo con precios y la propuesta del
  *   recorrido (fase 6).
+ * - En `paso=3` se cargan la cuenta bancaria del cliente y el plan de la
+ *   propuesta, que decide si el IBAN es obligatorio (fase 7).
  */
 export default async function AsistenteAltaPage({
   searchParams,
@@ -34,6 +37,7 @@ export default async function AsistenteAltaPage({
   let cliente: ClientePaso1 | null = null;
   let contexto: ContextoCliente | null = null;
   let tarifas: DatosPaso2 | null = null;
+  let pago: DatosPaso3 | null = null;
   let noEncontrado = false;
   if (customer_id) {
     if (!esUuid(customer_id) || !session.company_id) {
@@ -58,6 +62,13 @@ export default async function AsistenteAltaPage({
             return null;
           });
         }
+        // Paso 3 «Datos de pago»: cuenta del cliente y plan de la propuesta.
+        if (paso === "3") {
+          pago = await leerDatosPaso3(db, session.company_id, customer_id).catch((e) => {
+            console.error("[asistente] paso 3:", e);
+            return null;
+          });
+        }
       }
     }
   }
@@ -69,6 +80,7 @@ export default async function AsistenteAltaPage({
         cliente={cliente}
         contexto={contexto}
         tarifas={tarifas}
+        pago={pago}
         clienteNoEncontrado={noEncontrado}
       />
     </Suspense>

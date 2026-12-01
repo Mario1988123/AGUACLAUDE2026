@@ -55,6 +55,27 @@ describe("pasoDeRecorrido", () => {
     });
   });
 
+  it("después de guardar la cuenta en el paso 3, el recorrido pasa al 4", () => {
+    const antes = base({ propuestas: [prop("draft", 1, { id: "p1" })] });
+    expect(pasoDeRecorrido(antes)).toEqual({ paso: 3, propuestaId: "p1" });
+    expect(pasoDeRecorrido({ ...antes, tieneCuentaBancaria: true })).toEqual({
+      paso: 4,
+      propuestaId: "p1",
+      contratoId: null,
+    });
+  });
+
+  it("al contado sin IBAN se salta el paso 3 (como el modal de firma); con cuotas o sin plan, no", () => {
+    const con = (plan: string | null | undefined) =>
+      pasoDeRecorrido(base({ propuestas: [{ ...prop("draft"), plan }] }));
+    expect(con("cash")).toMatchObject({ paso: 4, contratoId: null });
+    expect(con("rental")).toMatchObject({ paso: 3 });
+    expect(con("renting")).toMatchObject({ paso: 3 });
+    expect(con("financing")).toMatchObject({ paso: 3 });
+    expect(con(null)).toMatchObject({ paso: 3 });
+    expect(con(undefined)).toMatchObject({ paso: 3 });
+  });
+
   it("propuesta aceptada sin contrato → 4", () => {
     expect(pasoDeRecorrido(base({ propuestas: [prop("accepted")] }))).toMatchObject({ paso: 4, contratoId: null });
   });

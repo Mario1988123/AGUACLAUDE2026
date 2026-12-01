@@ -30,7 +30,7 @@ export async function datosRecorridoCliente(
     db.from("addresses").select("id").eq("customer_id", customerId).is("deleted_at", null).limit(1),
     db
       .from("proposals")
-      .select("id, status, updated_at, proposal_items(count)")
+      .select("id, status, updated_at, chosen_plan_type, proposal_items(count)")
       .eq("customer_id", customerId)
       .is("deleted_at", null),
     db
@@ -92,6 +92,7 @@ export async function datosRecorridoCliente(
       id: string;
       status: string;
       updated_at: string;
+      chosen_plan_type: string | null;
       proposal_items: Array<{ count: number }> | null;
     }>).map(
       (p): PropuestaRecorrido => ({
@@ -100,6 +101,7 @@ export async function datosRecorridoCliente(
         updated_at: p.updated_at,
         lineas: p.proposal_items?.[0]?.count ?? 0,
         conContrato: propuestasConContrato.has(p.id),
+        plan: p.chosen_plan_type,
       }),
     ),
     contratos: filasContratos.map(

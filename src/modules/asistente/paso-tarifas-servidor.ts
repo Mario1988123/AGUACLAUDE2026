@@ -29,7 +29,7 @@ export type DatosPaso2 = {
 };
 
 /** Propuesta del recorrido: la viva sin contrato, la aceptada o la del contrato en curso. */
-async function idPropuestaDelRecorrido(db: Db, customerId: string): Promise<string | null> {
+export async function idPropuestaDelRecorrido(db: Db, customerId: string): Promise<string | null> {
   const datos = await datosRecorridoCliente(customerId, db);
   if (!datos) return null;
   const p = pasoDeRecorrido(datos);

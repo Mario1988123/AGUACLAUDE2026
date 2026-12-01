@@ -8,6 +8,8 @@
  * Función pura: la lectura está en `recorrido-datos.ts`.
  */
 
+import { ibanObligatorio } from "./paso-pago";
+
 export type PropuestaRecorrido = {
   id: string;
   status: string;
@@ -15,6 +17,8 @@ export type PropuestaRecorrido = {
   /** Ya tiene contrato (no cancelado) colgando de ella. */
   conContrato: boolean;
   updated_at: string;
+  /** `chosen_plan_type`. Sin él se trata como «con cuotas» (IBAN obligatorio). */
+  plan?: string | null;
 };
 
 export type ContratoRecorrido = {
@@ -87,7 +91,11 @@ export function pasoDeRecorrido(d: DatosRecorrido): PasoRecorrido {
     if (propuesta.lineas === 0) {
       return { paso: 2, propuestaId: propuesta.id, soloLectura: false };
     }
-    if (!d.tieneCuentaBancaria) return { paso: 3, propuestaId: propuesta.id };
+    // Datos de pago: sin cuenta y con cuotas. Al contado el IBAN es opcional
+    // (como en el modal de firma clásico) y se sigue a la firma.
+    if (!d.tieneCuentaBancaria && ibanObligatorio(propuesta.plan)) {
+      return { paso: 3, propuestaId: propuesta.id };
+    }
     return { paso: 4, propuestaId: propuesta.id, contratoId: null };
   }
 
