@@ -3,7 +3,15 @@ export const dynamic = "force-dynamic";
 import { headers } from "next/headers";
 import { requireSession, enforcePasswordChange } from "@/shared/lib/auth/session";
 import { entradasAsistenteActivas } from "@/modules/asistente/entradas-servidor";
+import { EntradaDoble } from "@/modules/asistente/entradas-ui";
+import {
+  entradasMenuComercial,
+  menuCompletoComercial,
+  usaMenuComercial,
+} from "@/modules/asistente/menu-comercial";
+import { MenuComercial } from "@/modules/asistente/menu-comercial-ui";
 import { MODULES, defaultBottomNavKeysForRoles } from "@/shared/lib/modules";
+import { modulosVisibles } from "@/shared/lib/modulos-visibles";
 import { createClient } from "@/shared/lib/supabase/server";
 import { Sidebar } from "@/shared/components/sidebar";
 import { Header } from "@/shared/components/header";
@@ -151,20 +159,38 @@ export default async function TenantLayout({ children }: { children: React.React
   // Módulos accesibles para este usuario (misma lógica que el sidebar):
   // se usan en el BottomNav como pool de opciones que el usuario puede pinear
   // desde /configuracion/menu-movil.
-  const ALWAYS_ON_GROUPS = new Set<string>(["main", "personal", "system"]);
-  const availableBottomNavItems = MODULES.filter((m) => {
-    const ov = moduleOverrides?.[m.key];
-    if (ov === false) return false;
-    if (ov === true) return true;
-    if (!ALWAYS_ON_GROUPS.has(m.group) && !activeModuleKeys.includes(m.key)) return false;
-    if (m.rolesAllowed && m.rolesAllowed.length > 0) {
-      return m.rolesAllowed.some((r) => session.roles.includes(r));
-    }
-    return true;
-  }).map((m) => ({ key: m.key, label: m.label, icon: m.icon, href: m.href }));
+  // Filtro compartido (paridad con el de antes demostrada en modulos-visibles.test.ts).
+  const contextoModulos = {
+    roles: session.roles,
+    modulosActivos: activeModuleKeys,
+    overrides: moduleOverrides,
+  };
+  const availableBottomNavItems = modulosVisibles(MODULES, contextoModulos).map((m) => ({
+    key: m.key,
+    label: m.label,
+    icon: m.icon,
+    href: m.href,
+  }));
+
+  // Menú del comercial (fase 13, 17.9): con «Visión apps = AS» y solo para el
+  // comercial. En táctil sustituye al sidebar/cajón y al BottomNav (CSS). Con
+  // «Por defecto» es false y el marco se pinta exactamente como siempre.
+  const menuComercial = asistente && usaMenuComercial(session.roles);
 
   return (
     <div className="flex h-dvh overflow-hidden">
+      <EntradaDoble
+        activo={menuComercial}
+        asistente={
+          menuComercial ? (
+            <MenuComercial
+              entradas={entradasMenuComercial(contextoModulos)}
+              modulos={menuCompletoComercial(contextoModulos)}
+              avisos={{ chat: chatUnread, notifications: unread }}
+            />
+          ) : null
+        }
+      >
       <Sidebar
         userRoles={session.roles}
         isSuperadmin={session.is_superadmin}
@@ -173,6 +199,7 @@ export default async function TenantLayout({ children }: { children: React.React
         badges={{ chat: chatUnread, notifications: unread }}
         moduleOverrides={moduleOverrides}
       />
+      </EntradaDoble>
       {/* Desde md el carril lateral ya absorbe el margen seguro izquierdo
           (iPhone apaisado): aquí dentro se pone a cero para no sumarlo dos veces. */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden md:[--safe-left:0px]">
@@ -192,17 +219,21 @@ export default async function TenantLayout({ children }: { children: React.React
           showTimeClock={activeModuleKeys.includes("time_tracking")}
           showNewLead={!soloTecnico}
           asistente={asistente}
+          menuComercial={menuComercial}
         />
         <main className="marco-px flex-1 overflow-y-auto overscroll-contain bg-background py-3 [--marco-pad:0.75rem] sm:py-4 sm:[--marco-pad:1rem] lg:py-8 lg:[--marco-pad:2rem]">
           {children}
           <BottomNavSpacer />
         </main>
       </div>
+      {/* Con el menú del comercial, en táctil el BottomNav se oculta (CSS). */}
+      <EntradaDoble activo={menuComercial} asistente={null}>
       <BottomNav
         unreadCount={unread}
         availableItems={availableBottomNavItems}
         defaultKeys={defaultBottomNavKeysForRoles(session.roles)}
       />
+      </EntradaDoble>
       <OnboardingTour steps={onboardingSteps} enabled={!seenOnboarding} />
       <ShiftReminders enabled={activeModuleKeys.includes("time_tracking")} />
       {/* Push nativo: solo actua dentro de la app con la marca HMPush/1 */}

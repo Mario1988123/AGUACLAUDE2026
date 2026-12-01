@@ -23,6 +23,9 @@ interface HeaderProps {
   showNewLead?: boolean;
   /** «Visión apps = AS» (fase 11): en táctil el «+ Lead» abre el asistente. */
   asistente?: boolean;
+  /** Menú del comercial (fase 13): en táctil la hamburguesa se oculta (el cajón
+   *  lo sustituye el menú del comercial). */
+  menuComercial?: boolean;
 }
 
 function initials(name: string | null | undefined, email: string | null | undefined): string {
@@ -41,6 +44,7 @@ export function Header({
   showTimeClock = true,
   showNewLead = true,
   asistente = false,
+  menuComercial = false,
 }: HeaderProps) {
   const [open, setOpen] = useState(false);
   const menuAbierto = useMenuLateral();
@@ -91,6 +95,7 @@ export function Header({
         <div className="flex min-w-0 flex-1 items-center gap-1 md:gap-3">
           {/* La Regla del Parabrisas: la hamburguesa vive en la cabecera, no
               flotando encima del contenido. Abre el cajón de sidebar.tsx. */}
+          <EntradaDoble activo={menuComercial} asistente={null}>
           <button
             type="button"
             onClick={alternarMenuLateral}
@@ -102,6 +107,7 @@ export function Header({
           >
             <Menu className="h-6 w-6" aria-hidden="true" />
           </button>
+          </EntradaDoble>
           {/* En móvil no hay carril con el logo: la marca va aquí. */}
           <Link
             href="/"

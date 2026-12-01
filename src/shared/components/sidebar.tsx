@@ -6,6 +6,7 @@ import { useState, useEffect } from "react";
 import * as Icons from "lucide-react";
 import { cn } from "@/shared/lib/utils";
 import { MODULES, SIDEBAR_GROUPS, type ModuleEntry } from "@/shared/lib/modules";
+import { modulosVisibles } from "@/shared/lib/modulos-visibles";
 import { ID_MENU_LATERAL, ponerMenuLateral, useMenuLateral } from "@/shared/lib/menu-lateral";
 import { CajonLateral } from "./cajon-lateral";
 
@@ -89,23 +90,13 @@ export function Sidebar({
   // (assertModuleActive), que ocultan/redirigen solo si la empresa lo ha
   // desactivado EXPLÍCITAMENTE. Así no desaparecen módulos de empresas que
   // simplemente no tienen fila en company_modules.
-  const ALWAYS_ON_GROUPS = new Set<ModuleEntry["group"]>([
-    "main",
-    "personal",
-    "system",
-  ]);
-
-  const visibleModules = MODULES.filter((m) => {
-    // Override del admin para este usuario tiene precedencia absoluta
-    const ov = moduleOverrides?.[m.key];
-    if (ov === false) return false;
-    if (ov === true) return true;
-    if (!ALWAYS_ON_GROUPS.has(m.group) && !activeModuleKeys.includes(m.key))
-      return false;
-    if (m.rolesAllowed && m.rolesAllowed.length > 0) {
-      return isSuperadmin || m.rolesAllowed.some((r) => userRoles.includes(r));
-    }
-    return true;
+  // Filtro compartido con el layout y el menú del comercial; paridad con el
+  // que había aquí demostrada en modulos-visibles.test.ts.
+  const visibleModules = modulosVisibles(MODULES, {
+    roles: userRoles,
+    esSuperadmin: isSuperadmin,
+    modulosActivos: activeModuleKeys,
+    overrides: moduleOverrides,
   });
 
   // Agrupar por group respetando el orden de SIDEBAR_GROUPS
@@ -267,7 +258,8 @@ export function Sidebar({
   );
 }
 
-function SidebarGroup({
+/** Exportado para el «Más» del menú del comercial (fase 13); aquí no cambia nada. */
+export function SidebarGroup({
   groupKey,
   label,
   items,
@@ -275,6 +267,7 @@ function SidebarGroup({
   collapsed,
   badges,
   onItemClick,
+  reemplazar,
 }: {
   groupKey: string;
   label: string;
@@ -285,6 +278,9 @@ function SidebarGroup({
   /** Si está definido (modo overlay móvil), se invoca al pulsar un
    *  item para cerrar el sidebar y volver a la página. */
   onItemClick?: () => void;
+  /** Navegar con `replace` (lo usa el «Más» del menú del comercial, que deja
+   *  una entrada en el historial para cerrarse con «atrás»). Sin él, como siempre. */
+  reemplazar?: boolean;
 }) {
   // Plegado por bloque (solo en modo expandido). Se recuerda en localStorage.
   // En modo icono (collapsed) los items se ven siempre, no hay título que plegar.
@@ -358,6 +354,7 @@ function SidebarGroup({
             aria-label={collapsed ? m.label : undefined}
             aria-current={active ? "page" : undefined}
             onClick={onItemClick}
+            replace={reemplazar}
             className={cn(
               "relative flex min-h-11 items-center rounded-lg text-sm font-semibold transition-colors duration-100",
               collapsed ? "justify-center px-2 py-2.5" : "gap-3 px-3 py-2.5",
