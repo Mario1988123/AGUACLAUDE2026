@@ -7,6 +7,7 @@ import type { ClientePaso1, ContextoCliente } from "@/modules/asistente/paso-dat
 import { datosRecorridoCliente } from "@/modules/asistente/recorrido-datos";
 import { leerDatosPaso2, type DatosPaso2 } from "@/modules/asistente/paso-tarifas-servidor";
 import { leerDatosPaso3, type DatosPaso3 } from "@/modules/asistente/paso-pago-servidor";
+import { leerDatosPaso4, type DatosPaso4 } from "@/modules/asistente/paso-firma-servidor";
 import { numeroDePaso, pasoDeRecorrido } from "@/modules/asistente/recorrido";
 import { esUuid } from "@/modules/leads/origen-valor";
 import { createClient } from "@/shared/lib/supabase/server";
@@ -25,6 +26,8 @@ export const dynamic = "force-dynamic";
  *   recorrido (fase 6).
  * - En `paso=3` se cargan la cuenta bancaria del cliente y el plan de la
  *   propuesta, que decide si el IBAN es obligatorio (fase 7).
+ * - En `paso=4` se cargan el resumen (propuesta, cuenta, cliente), el
+ *   contrato si ya se generó y sus firmas (fase 8).
  */
 export default async function AsistenteAltaPage({
   searchParams,
@@ -38,6 +41,7 @@ export default async function AsistenteAltaPage({
   let contexto: ContextoCliente | null = null;
   let tarifas: DatosPaso2 | null = null;
   let pago: DatosPaso3 | null = null;
+  let firma: DatosPaso4 | null = null;
   let noEncontrado = false;
   if (customer_id) {
     if (!esUuid(customer_id) || !session.company_id) {
@@ -69,6 +73,13 @@ export default async function AsistenteAltaPage({
             return null;
           });
         }
+        // Paso 4 «Resumen y firma»: propuesta, contrato (si ya existe) y firmas.
+        if (paso === "4") {
+          firma = await leerDatosPaso4(db, createAdminClient(), session, cliente).catch((e) => {
+            console.error("[asistente] paso 4:", e);
+            return null;
+          });
+        }
       }
     }
   }
@@ -81,6 +92,7 @@ export default async function AsistenteAltaPage({
         contexto={contexto}
         tarifas={tarifas}
         pago={pago}
+        firma={firma}
         clienteNoEncontrado={noEncontrado}
       />
     </Suspense>

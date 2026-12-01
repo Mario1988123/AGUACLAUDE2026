@@ -1,0 +1,225 @@
+import "server-only";
+
+import { listBankAccounts } from "@/modules/customers/bank-accounts/actions";
+import { listContractSignatures } from "@/modules/contracts/signatures-actions";
+import type { SessionClaims } from "@/shared/lib/auth/session";
+import { datosRecorridoCliente } from "./recorrido-datos";
+import { pasoDeRecorrido } from "./recorrido";
+import { leerPropuestaPaso2, type PropuestaPaso2 } from "./paso-tarifas-servidor";
+import { cuentaDesdeFila } from "./paso-pago-servidor";
+import type { CuentaPago } from "./paso-pago";
+import type { ClientePaso1 } from "./paso-datos";
+import { planFirma, type ContextoPreFirma, type FirmaGuardada, type Franja, type PreferenciaInstalacion } from "./paso-firma";
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Db = any;
+
+export type ContratoPaso4 = {
+  id: string;
+  reference_code: string | null;
+  status: string;
+  signed_at: string | null;
+  plan_type: string | null;
+  preferencia: PreferenciaInstalacion | null;
+  pagos: Array<{ id: string; concept: string; amount_cents: number; moment: string; status: string }>;
+};
+
+export type DatosPaso4 = {
+  propuesta: PropuestaPaso2 | null;
+  contrato: ContratoPaso4 | null;
+  firmas: FirmaGuardada[];
+  cuenta: CuentaPago | null;
+  /** Lo que necesita `evaluarPreFirma` (dirección, cuenta principal, foto, plan). */
+  preFirma: ContextoPreFirma;
+  cliente: {
+    nombre: string;
+    documento: string | null;
+    telefono: string | null;
+    email: string | null;
+    direccion: string | null;
+  };
+  /** Nombre por defecto del comercial que firma (el de la sesión, como en lo clásico). */
+  nombreComercial: string;
+  /** Admin o director comercial: puede generar el mandato SEPA en la ficha del contrato. */
+  puedeMandatoSepa: boolean;
+};
+
+/** Nombre del cliente tal como sale en el contrato. */
+export function nombreCliente(c: Pick<ClientePaso1, "party_kind" | "legal_name" | "trade_name" | "first_name" | "last_name">): string {
+  if (c.party_kind === "company") return (c.legal_name || c.trade_name || "").trim();
+  return `${c.first_name ?? ""} ${c.last_name ?? ""}`.trim();
+}
+
+function textoDireccion(d: ClientePaso1["principal"]): string | null {
+  if (!d) return null;
+  const via = [d.street, d.street_number].filter(Boolean).join(", ");
+  const resto = [d.portal && `portal ${d.portal}`, d.floor && `piso ${d.floor}`, d.door && `puerta ${d.door}`]
+    .filter(Boolean)
+    .join(" ");
+  const lugar = [d.postal_code, d.city].filter(Boolean).join(" ");
+  return [via, resto, lugar].filter(Boolean).join(" · ") || null;
+}
+
+/**
+ * Propuesta y contrato del recorrido: el contrato en curso (y su propuesta de
+ * origen) o la propuesta viva sin contrato.
+ */
+async function propuestaYContrato(db: Db, customerId: string): Promise<{ propuestaId: string | null; contratoId: string | null }> {
+  const datos = await datosRecorridoCliente(customerId, db);
+  if (!datos) return { propuestaId: null, contratoId: null };
+  const p = pasoDeRecorrido(datos);
+  if (p.paso === 2 || p.paso === 3) return { propuestaId: p.propuestaId, contratoId: null };
+  if (p.paso === 4) {
+    // Con contrato manda SU propuesta de origen: el recorrido da la aceptada
+    // más reciente, que puede ser otra (p. ej. una antigua con el contrato
+    // cancelado) y el resumen enseñaría otros equipos.
+    const propuestaId = p.contratoId ? ((await origenDe(db, p.contratoId)) ?? p.propuestaId) : p.propuestaId;
+    return { propuestaId, contratoId: p.contratoId };
+  }
+  if (p.paso === 5 || p.paso === "fin") {
+    return { propuestaId: await origenDe(db, p.contratoId), contratoId: p.contratoId };
+  }
+  return { propuestaId: null, contratoId: null };
+}
+
+async function origenDe(db: Db, contratoId: string): Promise<string | null> {
+  const { data, error } = await db.from("contracts").select("source_proposal_id").eq("id", contratoId).maybeSingle();
+  if (error) throw new Error(error.message);
+  return (data as { source_proposal_id: string | null } | null)?.source_proposal_id ?? null;
+}
+
+const FRANJAS_VALIDAS = new Set(["morning", "afternoon", "any", "custom"]);
+
+/**
+ * Datos del paso 4. Todo con la RLS del usuario salvo lo que lo clásico ya
+ * lee con admin filtrando por empresa: las firmas (`listContractSignatures`)
+ * y la foto del DNI (como `getContractPreSignReadiness`).
+ */
+export async function leerDatosPaso4(
+  db: Db,
+  admin: Db,
+  session: SessionClaims,
+  cliente: ClientePaso1,
+): Promise<DatosPaso4> {
+  const companyId = session.company_id!;
+  const [{ propuestaId, contratoId }, cuentas] = await Promise.all([
+    propuestaYContrato(db, cliente.id),
+    listBankAccounts(cliente.id),
+  ]);
+
+  const [propuesta, filaContrato, firmas, fotos] = await Promise.all([
+    propuestaId ? leerPropuestaPaso2(db, companyId, propuestaId) : Promise.resolve(null),
+    contratoId
+      ? db
+          .from("contracts")
+          .select(
+            "id, reference_code, status, signed_at, plan_type, preferred_install_time_slot, preferred_install_time_notes, preferred_install_days_of_week, preferred_install_dates",
+          )
+          .eq("id", contratoId)
+          .eq("company_id", companyId)
+          .maybeSingle()
+      : Promise.resolve({ data: null, error: null }),
+    contratoId ? listContractSignatures(contratoId) : Promise.resolve([]),
+    contratoId
+      ? admin
+          .from("documents")
+          .select("id", { count: "exact", head: true })
+          .eq("company_id", companyId)
+          .eq("subject_type", "contract")
+          .eq("subject_id", contratoId)
+          .eq("kind", "contract.id_card")
+          .is("deleted_at", null)
+      : Promise.resolve({ count: 0, error: null }),
+  ]);
+  if (filaContrato.error) throw new Error(filaContrato.error.message);
+
+  let contrato: ContratoPaso4 | null = null;
+  const c = filaContrato.data as {
+    id: string;
+    reference_code: string | null;
+    status: string;
+    signed_at: string | null;
+    plan_type: string | null;
+    preferred_install_time_slot: string | null;
+    preferred_install_time_notes: string | null;
+    preferred_install_days_of_week: number[] | null;
+    preferred_install_dates: string[] | null;
+  } | null;
+  if (c) {
+    const { data: pagos, error } = await db
+      .from("contract_payments")
+      .select("id, concept, amount_cents, moment, status")
+      .eq("contract_id", c.id)
+      .order("created_at", { ascending: true });
+    if (error) throw new Error(error.message);
+    const franja = FRANJAS_VALIDAS.has(c.preferred_install_time_slot ?? "")
+      ? (c.preferred_install_time_slot as Franja)
+      : null;
+    const hayPreferencia =
+      Boolean(franja) ||
+      Boolean(c.preferred_install_time_notes) ||
+      (c.preferred_install_days_of_week ?? []).length > 0 ||
+      (c.preferred_install_dates ?? []).length > 0;
+    contrato = {
+      id: c.id,
+      reference_code: c.reference_code,
+      status: c.status,
+      signed_at: c.signed_at,
+      plan_type: c.plan_type,
+      preferencia: hayPreferencia
+        ? {
+            franja,
+            notas: c.preferred_install_time_notes ?? "",
+            dias: c.preferred_install_days_of_week ?? [],
+            fechas: c.preferred_install_dates ?? [],
+          }
+        : null,
+      pagos: (pagos ?? []) as ContratoPaso4["pagos"],
+    };
+  }
+
+  // Cuenta principal: la misma que mira el modal de firma (is_primary).
+  const principal = cuentas.find((b) => b.is_primary) ?? null;
+  const primera = cuentas[0];
+  const roles = session.roles ?? [];
+
+  return {
+    propuesta,
+    contrato,
+    firmas: firmas.map((f) => ({
+      rol: f.signer_role,
+      nombre: f.signer_name,
+      documento: f.signer_tax_id,
+      imagen: f.signature_data_url,
+      fecha: f.signed_at,
+    })),
+    cuenta: primera ? cuentaDesdeFila(primera) : null,
+    preFirma: {
+      cliente: {
+        party_kind: cliente.party_kind,
+        is_autonomo: cliente.is_autonomo,
+        tax_id: cliente.tax_id,
+        email: cliente.email,
+        phone_primary: cliente.phone_primary,
+      },
+      direccion: cliente.principal
+        ? { street: cliente.principal.street, postal_code: cliente.principal.postal_code, city: cliente.principal.city }
+        : null,
+      banco: principal ? { is_validated: principal.is_validated } : null,
+      tieneFotoDni: ((fotos as { count?: number | null }).count ?? 0) > 0,
+      // El contrato manda; sin contrato, el plan elegido en la propuesta
+      // (que es el que copia `createContractFromProposal`, contado si falta).
+      plan: planFirma(contrato?.plan_type ?? propuesta?.chosen_plan_type ?? "cash"),
+    },
+    cliente: {
+      nombre: nombreCliente(cliente),
+      documento: cliente.tax_id,
+      telefono: cliente.phone_primary,
+      email: cliente.email,
+      direccion: textoDireccion(cliente.principal),
+    },
+    nombreComercial: session.full_name ?? session.email ?? "Representante",
+    puedeMandatoSepa:
+      session.is_superadmin || roles.includes("company_admin") || roles.includes("commercial_director"),
+  };
+}
