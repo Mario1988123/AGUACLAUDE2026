@@ -53,24 +53,15 @@ export const ENTRADAS_MENU_COMERCIAL: readonly EntradaMenuComercial[] = [
   { clave: "ajustes", etiqueta: "Ajustes", href: "/perfil", modulo: null },
 ];
 
-/** Roles de nivel 1 y 2 (gestión): mantienen el marco completo. */
-const ROLES_GESTION = [
-  "company_admin",
-  "technical_director",
-  "commercial_director",
-  "telemarketing_director",
-];
-
 /**
- * ¿Se le cambia el marco a este usuario? Solo al comercial de nivel 3
- * (`sales_rep`, aunque sea también técnico o teleoperador). Quien tenga un rol
- * de gestión sigue con el marco completo: el menú del comercial no lleva a
- * instalaciones, configuración, equipo… y se quedaría sin poder llegar.
- * El técnico puro no tiene `sales_rep` y tampoco cambia.
+ * ¿Se le cambia el marco a este usuario? A todos los que venden o gestionan
+ * (comercial, teleoperador, admin, directores), decisión de Mario del
+ * 2026-12-01: en tablet y móvil también admin y directores. Lo que no está en
+ * las 8 entradas sigue a mano en «Más» (el menú completo de siempre).
+ * El técnico puro (solo `installer`) mantiene su marco.
  */
 export function usaMenuComercial(roles: readonly string[]): boolean {
-  if (!roles.includes("sales_rep")) return false;
-  return !roles.some((r) => ROLES_GESTION.includes(r));
+  return roles.some((r) => r !== "installer");
 }
 
 /** Entradas que ve el usuario, en el orden del menú. */

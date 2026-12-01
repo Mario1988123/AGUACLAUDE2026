@@ -37,18 +37,17 @@ describe("ENTRADAS_MENU_COMERCIAL", () => {
 });
 
 describe("usaMenuComercial", () => {
-  it("comercial de nivel 3 sí (también si además es técnico o teleoperador)", () => {
+  it("comercial, teleoperador, admin y directores sí (decisión 01-12)", () => {
     expect(usaMenuComercial(["sales_rep"])).toBe(true);
     expect(usaMenuComercial(["sales_rep", "installer"])).toBe(true);
-    expect(usaMenuComercial(["sales_rep", "telemarketer"])).toBe(true);
+    expect(usaMenuComercial(["telemarketer"])).toBe(true);
+    expect(usaMenuComercial(["company_admin"])).toBe(true);
+    expect(usaMenuComercial(["commercial_director", "sales_rep"])).toBe(true);
+    expect(usaMenuComercial(["technical_director"])).toBe(true);
   });
 
-  it("técnico puro, teleoperador, admin y directores no", () => {
+  it("técnico puro y sin roles no", () => {
     expect(usaMenuComercial(["installer"])).toBe(false);
-    expect(usaMenuComercial(["telemarketer"])).toBe(false);
-    expect(usaMenuComercial(["company_admin"])).toBe(false);
-    expect(usaMenuComercial(["company_admin", "sales_rep"])).toBe(false);
-    expect(usaMenuComercial(["commercial_director", "sales_rep"])).toBe(false);
     expect(usaMenuComercial([])).toBe(false);
   });
 });

@@ -67,7 +67,7 @@ export function Armazon({
               <Link
                 href={clasicoHref as never}
                 prefetch={false}
-                className="text-foreground font-medium underline underline-offset-2"
+                className="text-foreground text-xs font-medium underline underline-offset-2"
               >
                 Abrir formulario clásico
               </Link>

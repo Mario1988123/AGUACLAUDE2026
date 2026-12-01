@@ -409,6 +409,7 @@ export function PasoResumen({
   productos,
   estado,
   condiciones,
+  onCondiciones,
   onIr,
 }: {
   dueno: DuenoPrueba;
@@ -417,6 +418,7 @@ export function PasoResumen({
   productos: ProductoPrueba[];
   estado: EstadoPrueba;
   condiciones: string;
+  onCondiciones: (texto: string) => void;
   onIr: (paso: number) => void;
 }) {
   const dias = resumenDisponibilidad(estado.disponibilidad);
@@ -507,14 +509,23 @@ export function PasoResumen({
           La prueba queda pedida, sin fecha. El admin o el director técnico la ven en «Pruebas por agendar», llaman al
           cliente y agendan la instalación con el instalador.
         </p>
-        {condiciones.trim() && (
-          <details className="mt-3 rounded-xl border border-border">
-            <summary className="flex min-h-12 cursor-pointer items-center px-3 text-base font-medium text-foreground">
-              Condiciones del albarán
-            </summary>
-            <p className="whitespace-pre-line border-t border-border p-3 text-sm text-muted-foreground">{condiciones}</p>
-          </details>
-        )}
+        <details className="mt-3 rounded-xl border border-border">
+          <summary className="flex min-h-12 cursor-pointer items-center px-3 text-base font-medium text-foreground">
+            Condiciones del albarán
+          </summary>
+          <div className="space-y-2 border-t border-border p-3">
+            <p className="text-sm text-muted-foreground">
+              Vienen de Configuración → Pruebas gratuitas. Lo que cambies aquí vale solo para esta prueba.
+            </p>
+            <textarea
+              value={condiciones}
+              onChange={(e) => onCondiciones(e.target.value)}
+              rows={8}
+              aria-label="Condiciones del albarán"
+              className="w-full rounded-xl border border-input bg-background p-3 text-base"
+            />
+          </div>
+        </details>
       </TarjetaAsistente>
     </>
   );

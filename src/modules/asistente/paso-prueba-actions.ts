@@ -14,7 +14,8 @@ export type ResultadoDireccionPrueba = { ok: true; id: string } | { ok: false; e
  * nueva del lead o del cliente con `upsertAddressSafeAction` (la de
  * siempre: comprueba empresa, lead/cliente y geocodifica) y devuelve su id,
  * que esa acción no devuelve: se busca la fila que no estaba antes.
- * Es la principal solo si el dueño no tenía ninguna.
+ * Pasa a ser la principal (decisión de Mario, 01-12), como al marcar
+ * «principal» en el formulario clásico.
  */
 export async function guardarDireccionPruebaAction(
   dueno: { tipo: "lead" | "customer"; id: string },
@@ -48,7 +49,7 @@ export async function guardarDireccionPruebaAction(
     const r = await upsertAddressSafeAction({
       ...sinId,
       [columna]: dueno.id,
-      is_primary: antes.size === 0,
+      is_primary: true,
     });
     if (!r.ok) return { ok: false, error: r.error };
 

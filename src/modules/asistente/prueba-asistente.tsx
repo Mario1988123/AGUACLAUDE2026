@@ -69,6 +69,9 @@ export function PruebaAsistente({
   const [guardadoA, setGuardadoA] = useState<Date | null>(null);
   const [errorServidor, setErrorServidor] = useState<ErrorServidor | null>(null);
   const [creadaId, setCreadaId] = useState<string | null>(null);
+  // Condiciones del albarán: precargadas de la empresa y editables SOLO para
+  // esta prueba, como en el clásico (decisión de Mario, 01-12).
+  const [condiciones, setCondiciones] = useState<string>(datos?.condiciones ?? "");
 
   const bloqueRef = useRef<BloqueDireccionRef>(null);
   const primeraDirRef = useRef<HTMLButtonElement>(null);
@@ -225,7 +228,7 @@ export function PruebaAsistente({
 
   async function crear() {
     if (!datos || guardando) return;
-    const entrada = entradaCrearPrueba(estado, datos.dueno, datos.productos, datos.condiciones, puedeAgendar);
+    const entrada = entradaCrearPrueba(estado, datos.dueno, datos.productos, condiciones, puedeAgendar);
     if (!entrada) {
       const primero = errores[0];
       if (primero) {
@@ -438,7 +441,8 @@ export function PruebaAsistente({
           equipos={estado.equipos}
           productos={datos.productos}
           estado={estado}
-          condiciones={datos.condiciones}
+          condiciones={condiciones}
+          onCondiciones={setCondiciones}
           onIr={irA}
         />
       )}
