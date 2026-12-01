@@ -8,6 +8,7 @@ import { datosRecorridoCliente } from "@/modules/asistente/recorrido-datos";
 import { leerDatosPaso2, type DatosPaso2 } from "@/modules/asistente/paso-tarifas-servidor";
 import { leerDatosPaso3, type DatosPaso3 } from "@/modules/asistente/paso-pago-servidor";
 import { leerDatosPaso4, type DatosPaso4 } from "@/modules/asistente/paso-firma-servidor";
+import { leerDatosPaso5, type DatosPaso5 } from "@/modules/asistente/paso-cobro-servidor";
 import { numeroDePaso, pasoDeRecorrido } from "@/modules/asistente/recorrido";
 import { esUuid } from "@/modules/leads/origen-valor";
 import { createClient } from "@/shared/lib/supabase/server";
@@ -28,6 +29,8 @@ export const dynamic = "force-dynamic";
  *   propuesta, que decide si el IBAN es obligatorio (fase 7).
  * - En `paso=4` se cargan el resumen (propuesta, cuenta, cliente), el
  *   contrato si ya se generó y sus firmas (fase 8).
+ * - En `paso=5` se cargan el contrato firmado del recorrido y sus pagos
+ *   iniciales (fase 9); sin nada por decidir, «Venta terminada».
  */
 export default async function AsistenteAltaPage({
   searchParams,
@@ -42,6 +45,7 @@ export default async function AsistenteAltaPage({
   let tarifas: DatosPaso2 | null = null;
   let pago: DatosPaso3 | null = null;
   let firma: DatosPaso4 | null = null;
+  let cobro: DatosPaso5 | null = null;
   let noEncontrado = false;
   if (customer_id) {
     if (!esUuid(customer_id) || !session.company_id) {
@@ -80,6 +84,13 @@ export default async function AsistenteAltaPage({
             return null;
           });
         }
+        // Paso 5 «Pago inicial»: contrato firmado del recorrido y sus pagos iniciales.
+        if (paso === "5") {
+          cobro = await leerDatosPaso5(db, session.company_id, customer_id).catch((e) => {
+            console.error("[asistente] paso 5:", e);
+            return null;
+          });
+        }
       }
     }
   }
@@ -93,6 +104,7 @@ export default async function AsistenteAltaPage({
         tarifas={tarifas}
         pago={pago}
         firma={firma}
+        cobro={cobro}
         clienteNoEncontrado={noEncontrado}
       />
     </Suspense>

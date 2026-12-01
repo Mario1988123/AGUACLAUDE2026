@@ -38,6 +38,9 @@ import { usePasoPago } from "./use-paso-pago";
 import { PasoFirma } from "./paso-firma-pantalla";
 import type { DatosPaso4 } from "./paso-firma-servidor";
 import { usePasoFirma } from "./use-paso-firma";
+import { PasoCobro } from "./paso-cobro-pantalla";
+import type { DatosPaso5 } from "./paso-cobro-servidor";
+import { usePasoCobro } from "./use-paso-cobro";
 import { cuantasFaltan, partyDeTipo, queFaltaPaso1 } from "./que-falta";
 import { PASOS_CONTRATO, PASOS_PRUEBA, type ModoAlta } from "./tipos";
 import { usePasoUrl } from "./use-paso-url";
@@ -59,8 +62,9 @@ function claveDe(f: FormPaso1, cual: "direccion" | "fiscal"): string {
  * el cliente (o lo crea, alta directa) y su dirección. Fase 6: el paso 2
  * «Tarifas» guarda la propuesta en borrador. Fase 7: el paso 3 «Datos de
  * pago» guarda la cuenta bancaria del cliente. Fase 8: el paso 4 «Resumen y
- * firma» acepta la propuesta, genera el contrato y lo firma. El paso 5 sigue
- * siendo un hueco de la fase siguiente.
+ * firma» acepta la propuesta, genera el contrato y lo firma. Fase 9: el
+ * paso 5 «Pago inicial» registra cada concepto (ahora o al instalar) y
+ * termina en «Venta terminada».
  */
 export function AltaAsistente({
   salirHref,
@@ -69,6 +73,7 @@ export function AltaAsistente({
   tarifas = null,
   pago = null,
   firma = null,
+  cobro = null,
   clienteNoEncontrado = false,
 }: {
   salirHref: string;
@@ -81,6 +86,8 @@ export function AltaAsistente({
   pago?: DatosPaso3 | null;
   /** Datos del paso 4 (solo llegan cuando la URL está en ese paso). */
   firma?: DatosPaso4 | null;
+  /** Datos del paso 5 (solo llegan cuando la URL está en ese paso). */
+  cobro?: DatosPaso5 | null;
   clienteNoEncontrado?: boolean;
 }) {
   const router = useRouter();
@@ -147,6 +154,15 @@ export function AltaAsistente({
   const esFirma = modo === "contrato" && paso === 4;
   const firmaPorFirmar = esFirma && t4.fase === "por_firmar";
 
+  // ── Estado del paso 5 (Pago inicial) ────────────────────────────────────
+  const t5 = usePasoCobro({
+    cobro,
+    customerId,
+    onGuardado: () => setGuardadoA(new Date()),
+  });
+  const esCobro = modo === "contrato" && paso === 5;
+  const cobroPorTerminar = esCobro && Boolean(t5.datos?.contrato) && !t5.terminada;
+
   const errores = validarPaso1(form);
   const errorDe = (c: CampoPaso1) => (intentado ? (errores.find((e) => e.campo === c)?.texto ?? null) : null);
   const faltas = esTarifas
@@ -155,7 +171,9 @@ export function AltaAsistente({
       ? t3.faltas
       : esFirma
         ? t4.faltas
-        : queFaltaPaso1(datosQueFalta(form));
+        : esCobro
+          ? t5.faltas
+          : queFaltaPaso1(datosQueFalta(form));
   const faltan = cuantasFaltan(faltas);
 
   const hechos = useMemo(() => {
@@ -163,8 +181,11 @@ export function AltaAsistente({
     if (t2.hecho && modo === "contrato") h.add(2);
     if (t3.hecho && modo === "contrato") h.add(3);
     if (t4.hecho && modo === "contrato") h.add(4);
+    // Con el contrato firmado, los pasos 2 a 4 ya no tienen vuelta atrás.
+    if (t5.datos?.contrato && modo === "contrato") [2, 3, 4].forEach((n) => h.add(n));
+    if (t5.hecho && modo === "contrato") h.add(5);
     return h;
-  }, [paso1Hecho, t2.hecho, t3.hecho, t4.hecho, modo]);
+  }, [paso1Hecho, t2.hecho, t3.hecho, t4.hecho, t5.datos, t5.hecho, modo]);
   const actual = pasos.find((p) => p.id === paso) ?? pasos[0]!;
 
   function cambiarModo(m: ModoAlta) {
@@ -307,6 +328,14 @@ export function AltaAsistente({
       // Trae del servidor la referencia, los pagos y el estado reales.
       router.refresh();
     }
+  }
+
+  /** «Terminar venta» (pide confirmación la primera vez). */
+  async function terminarPaso5() {
+    const r = await t5.terminar();
+    if (r === "hecho") window.scrollTo({ top: 0, behavior: "smooth" });
+    // Trae del servidor el estado real de los cobros (también si alguno falló).
+    if (r !== "pide") router.refresh();
   }
 
   function irAPaso(n: number) {
@@ -471,15 +500,31 @@ export function AltaAsistente({
                   ? () => void guardarPaso3(4)
                   : firmaPorFirmar
                     ? () => void firmarPaso4()
-                    : esUltimo
+                    : cobroPorTerminar
+                      ? () => void terminarPaso5()
+                      : esCobro && t5.terminada
+                        ? () => router.push("/asistente/lead" as never)
+                        : esUltimo
                       ? () => undefined
                       : siguiente
           }
           ocultarAtras={esPrimero}
           textoSiguiente={
-            firmaPorFirmar ? (t4.confirmando ? "Sí, firmar" : "Firmar contrato") : esUltimo ? "Finalizar" : "Siguiente"
+            firmaPorFirmar
+              ? t4.confirmando
+                ? "Sí, firmar"
+                : "Firmar contrato"
+              : cobroPorTerminar
+                ? t5.confirmando
+                  ? "Sí, terminar"
+                  : "Terminar venta"
+                : esCobro && t5.terminada
+                  ? "Nueva venta"
+                  : esUltimo
+                    ? "Finalizar"
+                    : "Siguiente"
           }
-          guardando={guardando || t2.guardando || t3.guardando || t4.guardando}
+          guardando={guardando || t2.guardando || t3.guardando || t4.guardando || t5.guardando}
         />
       }
     >
@@ -630,6 +675,31 @@ export function AltaAsistente({
             />
           )}
         </>
+      ) : esCobro ? (
+        !customerId || !t5.datos ? (
+          <TarjetaAsistente titulo="Pago inicial">
+            <p className="text-sm text-muted-foreground">
+              {customerId
+                ? "No se pudieron cargar los pagos del contrato. Recarga la página."
+                : "Primero guarda los datos del cliente (paso 1)."}
+            </p>
+          </TarjetaAsistente>
+        ) : (
+          <PasoCobro
+            datos={t5.datos}
+            decisiones={t5.decisiones}
+            decidir={t5.decidir}
+            registrados={t5.registrados}
+            errorDe={t5.errorDe}
+            erroresServidor={t5.erroresServidor}
+            terminada={t5.terminada}
+            confirmando={t5.confirmando}
+            onCancelarConfirmacion={t5.cancelarConfirmacion}
+            confirmacionRef={t5.confirmacionRef}
+            nombreCliente={nombreVisible(form)}
+            customerId={customerId}
+          />
+        )
       ) : (
         <TarjetaAsistente titulo={actual.etiqueta}>
           <p className="text-sm text-muted-foreground">
