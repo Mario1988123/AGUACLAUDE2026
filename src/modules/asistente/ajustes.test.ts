@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { esVisionApps, extraConVisionApps, visionAppsDesdeExtra } from "./ajustes";
+import { esVisionApps, extraConVisionApps, multiDireccionDesdeExtra, visionAppsDesdeExtra } from "./ajustes";
 
 describe("visionAppsDesdeExtra (falla cerrado)", () => {
   it("lee 'as' y 'default'", () => {
@@ -44,5 +44,26 @@ describe("esVisionApps", () => {
     expect(esVisionApps("default")).toBe(true);
     expect(esVisionApps("clasico")).toBe(false);
     expect(esVisionApps(undefined)).toBe(false);
+  });
+});
+
+describe("multiDireccionDesdeExtra (fase 14, falla cerrado)", () => {
+  it("apagado por defecto", () => {
+    for (const extra of [undefined, null, {}, [], "x", { vision_apps: "as" }, { vision_apps: "default" }]) {
+      expect(multiDireccionDesdeExtra(extra)).toBe(false);
+    }
+  });
+
+  it("solo el booleano true y con Visión apps en AS", () => {
+    expect(multiDireccionDesdeExtra({ vision_apps: "as", multi_direccion: true })).toBe(true);
+    expect(multiDireccionDesdeExtra({ vision_apps: "default", multi_direccion: true })).toBe(false);
+    expect(multiDireccionDesdeExtra({ multi_direccion: true })).toBe(false);
+    for (const v of ["true", 1, "si", {}, [true], null]) {
+      expect(multiDireccionDesdeExtra({ vision_apps: "as", multi_direccion: v })).toBe(false);
+    }
+  });
+
+  it("no lee la clave del diseño antiguo (asistente.multi_direccion)", () => {
+    expect(multiDireccionDesdeExtra({ vision_apps: "as", asistente: { multi_direccion: true } })).toBe(false);
   });
 });

@@ -6,6 +6,11 @@ import { fetchAllRows } from "@/shared/lib/supabase/fetch-all";
 import { datosRecorridoCliente } from "./recorrido-datos";
 import { pasoDeRecorrido } from "./recorrido";
 import { lineasDesdeItems, type LineaTarifa, type ProductoTarifa } from "./paso-tarifas";
+import {
+  leerDireccionesDeLineas,
+  leerMultiDireccion,
+  type DatosMultiDireccion,
+} from "./direcciones-entrega-servidor";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = any;
@@ -26,6 +31,8 @@ export type DatosPaso2 = {
   /** La propuesta que marca el recorrido, o null si todavía no hay. */
   propuesta: PropuestaPaso2 | null;
   diasValidez: number;
+  /** Fase 14: interruptor `multi_direccion` y direcciones de entrega del cliente. */
+  multi: DatosMultiDireccion;
 };
 
 /** Propuesta del recorrido: la viva sin contrato, la aceptada o la del contrato en curso. */
@@ -49,6 +56,8 @@ export async function leerPropuestaPaso2(
   db: Db,
   companyId: string,
   proposalId: string,
+  /** Fase 14: leer también la dirección de cada línea (solo con el interruptor). */
+  conDirecciones = false,
 ): Promise<PropuestaPaso2 | null> {
   const { data: p, error } = await db
     .from("proposals")
@@ -67,7 +76,13 @@ export async function leerPropuestaPaso2(
     .eq("proposal_id", proposalId)
     .order("display_order", { ascending: true });
   if (errItems) throw new Error(errItems.message);
-  return { ...(p as Omit<PropuestaPaso2, "lineas">), lineas: lineasDesdeItems(items ?? []) };
+  let filas = (items ?? []) as Array<Parameters<typeof lineasDesdeItems>[0][number]>;
+  if (conDirecciones) {
+    // Lectura aparte: sin la columna (migración sin aplicar) se sigue sin direcciones.
+    const dirs = await leerDireccionesDeLineas(db, proposalId);
+    if (dirs) filas = filas.map((f) => ({ ...f, installation_address_id: dirs.get(f.id) ?? null }));
+  }
+  return { ...(p as Omit<PropuestaPaso2, "lineas">), lineas: lineasDesdeItems(filas) };
 }
 
 /**
@@ -76,7 +91,7 @@ export async function leerPropuestaPaso2(
  * propuesta del recorrido y los días de validez de la empresa.
  */
 export async function leerDatosPaso2(db: Db, companyId: string, customerId: string): Promise<DatosPaso2> {
-  const [productos, categorias, filasCat, propuestaId, diasValidez] = await Promise.all([
+  const [productos, categorias, filasCat, propuestaId, diasValidez, multi] = await Promise.all([
     listProductsForProposal(),
     db.from("product_categories").select("id, name, sort_order").eq("company_id", companyId),
     fetchAllRows<{ id: string; category_id: string | null }>(
@@ -93,6 +108,7 @@ export async function leerDatosPaso2(db: Db, companyId: string, customerId: stri
     ),
     idPropuestaDelRecorrido(db, customerId),
     getDefaultProposalValidityDays().catch(() => 15),
+    leerMultiDireccion(db, companyId, customerId),
   ]);
   if (categorias.error) throw new Error(categorias.error.message);
 
@@ -111,6 +127,8 @@ export async function leerDatosPaso2(db: Db, companyId: string, customerId: stri
     };
   });
 
-  const propuesta = propuestaId ? await leerPropuestaPaso2(db, companyId, propuestaId) : null;
-  return { productos: conCategoria, propuesta, diasValidez };
+  const propuesta = propuestaId
+    ? await leerPropuestaPaso2(db, companyId, propuestaId, multi.multiDireccion)
+    : null;
+  return { productos: conCategoria, propuesta, diasValidez, multi };
 }

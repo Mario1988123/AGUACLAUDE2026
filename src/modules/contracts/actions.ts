@@ -10,6 +10,7 @@ import type { ContractDetail, ContractListItem } from "./types";
 import { notifyContractSigned } from "@/modules/notifications/notifier";
 import { autoScheduleMaintenanceForContract } from "@/modules/maintenance/auto-schedule";
 import { leerOrigenPack, relinkCopiedItems } from "@/shared/lib/packs/link-items";
+import { copiarDireccionesAlContrato } from "@/modules/proposals/direccion-lineas";
 import { esPackRole, lineaQueLlevaMantenimiento } from "@/shared/lib/packs/complemento";
 import { toActionError } from "@/shared/lib/actions/safe-error";
 import { siguienteReferencia } from "@/modules/scheduling/referencias";
@@ -562,6 +563,16 @@ async function crearContratoDesdePropuesta(
         origenPack,
       );
     }
+    // Fase 14 (varias direcciones): la dirección de cada línea de la propuesta
+    // pasa a contract_items.installation_address_id SOLO si la trae. Lectura
+    // aparte y defensiva: sin la columna o sin direcciones no escribe nada.
+    await copiarDireccionesAlContrato(
+      supabase,
+      session.company_id!,
+      p.id,
+      ps.map((it) => it.display_order),
+      insertedContractItems as Array<{ id: string; display_order: number | null }>,
+    );
 
     // Propagar flags de mantenimiento al CONTRATO (no se hizo en el insert
     // inicial porque ps se carga después). Agregamos: maintenance_included

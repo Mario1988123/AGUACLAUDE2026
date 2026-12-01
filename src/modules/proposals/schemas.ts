@@ -71,6 +71,12 @@ const proposalItemSchema = z.object({
    * Sin padre se ignora. Plan docs/PLAN_HORECA_COMPLEMENTO.md.
    */
   pack_role: z.enum(["extra", "complemento"]).nullable().optional().default(null),
+  /**
+   * Dirección donde se instala la línea (asistente, fase 14 «Varias
+   * direcciones»). Sin valor = la principal, como siempre. Lo clásico no la
+   * envía y entonces la clave no llega al insert (direccion-lineas.ts).
+   */
+  installation_address_id: z.string().uuid().nullable().optional(),
 });
 
 export const proposalCreateSchema = z

@@ -18,6 +18,7 @@ import {
   type PlanPropuesta,
 } from "@/modules/proposals/linea-por-defecto";
 import type { FaltaItem } from "./tipos";
+import { lineasParaGuardar } from "./direcciones-entrega";
 
 export type Modalidad = "contado" | "alquiler" | "renting" | "financiada";
 
@@ -73,6 +74,12 @@ export type LineaTarifa = LineaPorDefecto & {
   parent_index?: number | null;
   pack_role?: "extra" | "complemento" | null;
   nombre: string;
+  /**
+   * Fase 14 «Varias direcciones»: dónde se instala (null = la principal).
+   * Solo existe con el interruptor `multi_direccion` encendido; si no, la
+   * línea no lleva la clave y la propuesta se guarda como siempre.
+   */
+  installation_address_id?: string | null;
 };
 
 export type EstadoTarifas = {
@@ -208,7 +215,11 @@ export function anadirModelo(
   duracion: number | null,
   destinatario: DestinatarioPrecio,
 ): LineaTarifa[] {
-  const i = lineas.findIndex((l, idx) => l.product_id === producto.id && esSuelta(lineas, idx));
+  // Fase 14: solo suma a la línea que va a la principal; si la que hay ya va a
+  // otra dirección, se abre otra línea (así se reparten unidades entre direcciones).
+  const i = lineas.findIndex(
+    (l, idx) => l.product_id === producto.id && esSuelta(lineas, idx) && !l.installation_address_id,
+  );
   if (i >= 0) return cambiarUnidades(lineas, i, lineas[i]!.quantity + 1);
   return [...lineas, { ...emptyItem(producto.id, plan, producto.plans, duracion, destinatario), nombre: producto.name }];
 }
@@ -273,7 +284,13 @@ export function queFaltaPaso2(e: EstadoTarifas): FaltaItem[] {
  */
 export function entradaPropuesta(
   e: EstadoTarifas,
-  extra: { customerId: string; validityUntil: string | null; notes: string | null },
+  extra: {
+    customerId: string;
+    validityUntil: string | null;
+    notes: string | null;
+    /** Fase 14: sin el interruptor, las líneas nunca llevan dirección. */
+    multiDireccion?: boolean;
+  },
 ) {
   const plan = planDeModalidad(e.modalidad);
   if (!plan) throw new Error("Modalidad sin plan de propuesta");
@@ -283,7 +300,7 @@ export function entradaPropuesta(
     chosen_duration_months: plan === "cash" ? null : e.duracion,
     validity_until: extra.validityUntil || undefined,
     notes: extra.notes ?? "",
-    items: e.lineas.map(({ nombre: _nombre, ...l }) => l),
+    items: lineasParaGuardar(e.lineas, extra.multiDireccion ?? false).map(({ nombre: _nombre, ...l }) => l),
     auto_accept: false,
     financier_id: null,
     financier_payment_cents: null,
@@ -300,7 +317,12 @@ export function claveTarifas(e: EstadoTarifas): string {
   return JSON.stringify([
     plan,
     plan === "cash" ? null : e.duracion,
-    e.lineas.map((l) => [l.product_id, l.quantity, l.unit_price_cents, l.parent_index ?? null, l.pack_role ?? null]),
+    e.lineas.map((l) => {
+      const t: Array<string | number | null> = [l.product_id, l.quantity, l.unit_price_cents, l.parent_index ?? null, l.pack_role ?? null];
+      // Fase 14: la dirección solo entra en la huella si la hay (sin ella, la de siempre).
+      if (l.installation_address_id) t.push(l.installation_address_id);
+      return t;
+    }),
   ]);
 }
 
@@ -368,6 +390,8 @@ export function lineasDesdeItems(
     charge_first_payment_now: boolean | null;
     parent_item_id: string | null;
     pack_role: "extra" | "complemento" | null;
+    /** Solo llega si se leyó (interruptor `multi_direccion` encendido). */
+    installation_address_id?: string | null;
   }>,
 ): LineaTarifa[] {
   return items.map((it) => {
@@ -387,6 +411,7 @@ export function lineasDesdeItems(
       maintenance_periodicity_months: it.maintenance_periodicity_months ?? 12,
       deposit_cents: it.deposit_cents ?? null,
       charge_first_payment_now: it.charge_first_payment_now ?? false,
+      ...(it.installation_address_id !== undefined ? { installation_address_id: it.installation_address_id } : {}),
     };
   });
 }

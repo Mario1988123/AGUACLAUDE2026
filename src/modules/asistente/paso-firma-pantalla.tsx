@@ -23,6 +23,8 @@ import { BotonTipo, CLASE_CAMPO, Campo } from "./campos";
 import { ibanVisible } from "./paso-pago";
 import { evaluarPreFirma } from "./que-falta";
 import type { DatosPaso4 } from "./paso-firma-servidor";
+import { TarjetaReparto } from "./direcciones-entrega-ui";
+import { REPARTO_POR_DEFECTO, pideReparto, type RepartoInstalacion } from "./direcciones-entrega";
 import { DisponibilidadEditor } from "@/modules/free-trials/disponibilidad-editor";
 import type { Disponibilidad } from "@/modules/free-trials/disponibilidad";
 import {
@@ -409,6 +411,9 @@ export function PasoFirma({
   };
 }) {
   const p = datos.propuesta;
+  // Fase 14 (17.2): elección de instalaciones con equipos en varias
+  // direcciones. Solo con `multi_direccion`; hoy no se guarda (SIN HACER).
+  const [reparto, setReparto] = useState<RepartoInstalacion>(REPARTO_POR_DEFECTO);
   const plan = datos.contrato?.plan_type ?? p?.chosen_plan_type ?? null;
   const conCuotas = plan === "rental" || plan === "renting";
   // Como la ficha clásica: el mandato SEPA solo existe en alquiler (en renting
@@ -549,6 +554,17 @@ export function PasoFirma({
           <span className="text-lg font-bold tabular-nums text-foreground">{importe(total, plan)}</span>
         </div>
       </TarjetaAsistente>
+
+      {/* Fase 14: equipos en varias direcciones (solo con multi_direccion) */}
+      {pideReparto(datos.multi?.multiDireccion ?? false, lineas, datos.multi?.direcciones ?? []) && (
+        <TarjetaReparto
+          direcciones={datos.multi.direcciones}
+          lineas={lineas}
+          reparto={reparto}
+          onCambiar={setReparto}
+          bloqueado={fase === "firmado"}
+        />
+      )}
 
       {/* Resumen: pago */}
       <TarjetaAsistente titulo="Pago">

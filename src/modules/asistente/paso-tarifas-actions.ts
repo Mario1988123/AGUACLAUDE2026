@@ -8,7 +8,8 @@ import { requireSession } from "@/shared/lib/auth/session";
 import { createClient } from "@/shared/lib/supabase/server";
 import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { toActionError } from "@/shared/lib/actions/safe-error";
-import { asistenteActivo } from "./ajustes-servidor";
+import { asistenteActivo, multiDireccionDeEmpresa } from "./ajustes-servidor";
+import { lineasParaGuardar } from "./direcciones-entrega";
 
 export type EntradaPaso2 = {
   customerId: string;
@@ -46,7 +47,18 @@ export async function guardarPaso2AsistenteAction(e: EntradaPaso2): Promise<Resu
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const db = (await createClient()) as any;
-    const entrada = { ...e.propuesta, customer_id: e.customerId, lead_id: undefined, auto_accept: false };
+    const entrada: Record<string, unknown> = {
+      ...e.propuesta,
+      customer_id: e.customerId,
+      lead_id: undefined,
+      auto_accept: false,
+    };
+    // Fase 14: sin el interruptor `multi_direccion` (falla cerrado) ninguna
+    // línea lleva dirección, venga lo que venga del navegador.
+    if (Array.isArray(entrada.items)) {
+      const multi = await multiDireccionDeEmpresa(createAdminClient(), session.company_id);
+      entrada.items = lineasParaGuardar(entrada.items as Array<Record<string, unknown>>, multi);
+    }
 
     let proposalId = e.proposalId;
     if (proposalId) {

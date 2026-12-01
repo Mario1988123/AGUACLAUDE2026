@@ -321,3 +321,74 @@ describe("propuesta guardada", () => {
     expect(motivoSoloLectura({ ...p, status: "draft", lineas: conPack })).toBe("packs");
   });
 });
+
+describe("fase 14: dirección por línea (lo clásico no cambia)", () => {
+  const DIR_B = "00000000-0000-4000-8000-0000000000bb";
+  const base = (): EstadoTarifas => ({ modalidad: "contado", duracion: null, lineas: anadirModelo([], P2, "cash", null, null) });
+
+  it("sin dirección: la línea no lleva la clave y la huella es la de siempre", () => {
+    const e = base();
+    expect(e.lineas[0]).not.toHaveProperty("installation_address_id");
+    const entrada = entradaPropuesta(e, { customerId: "c", validityUntil: null, notes: null, multiDireccion: true });
+    expect(entrada.items[0]).not.toHaveProperty("installation_address_id");
+    expect(claveTarifas(e)).toBe(JSON.stringify(["cash", null, [["p2", 1, 50000, null, null]]]));
+  });
+
+  it("con dirección e interruptor encendido la manda; apagado, nunca", () => {
+    const e = base();
+    e.lineas = [{ ...e.lineas[0]!, installation_address_id: DIR_B }];
+    const on = entradaPropuesta(e, { customerId: "c", validityUntil: null, notes: null, multiDireccion: true });
+    expect(on.items[0]).toMatchObject({ installation_address_id: DIR_B });
+    const off = entradaPropuesta(e, { customerId: "c", validityUntil: null, notes: null });
+    expect(off.items[0]).not.toHaveProperty("installation_address_id");
+    // la línea a la principal (null) tampoco lleva la clave
+    const nula = { ...e, lineas: [{ ...e.lineas[0]!, installation_address_id: null }] };
+    expect(
+      entradaPropuesta(nula, { customerId: "c", validityUntil: null, notes: null, multiDireccion: true }).items[0],
+    ).not.toHaveProperty("installation_address_id");
+    // y pasa el esquema
+    const conUuid = { ...on, customer_id: "00000000-0000-4000-8000-000000000001", items: on.items.map((i) => ({ ...i, product_id: "00000000-0000-4000-8000-000000000002" })) };
+    const r = proposalCreateSchema.safeParse(conUuid);
+    expect(r.success).toBe(true);
+    if (r.success) expect(r.data.items[0]!.installation_address_id).toBe(DIR_B);
+  });
+
+  it("la dirección cambia la huella", () => {
+    const e = base();
+    const conDir = { ...e, lineas: [{ ...e.lineas[0]!, installation_address_id: DIR_B }] };
+    expect(claveTarifas(conDir)).not.toBe(claveTarifas(e));
+  });
+
+  it("añadir el mismo modelo con la línea en otra dirección abre línea nueva", () => {
+    const e = base();
+    const enB = [{ ...e.lineas[0]!, installation_address_id: DIR_B }];
+    const dos = anadirModelo(enB, P2, "cash", null, null);
+    expect(dos).toHaveLength(2);
+    expect(dos[1]).not.toHaveProperty("installation_address_id");
+    // y en la principal suma unidades, como siempre
+    expect(anadirModelo(e.lineas, P2, "cash", null, null)).toHaveLength(1);
+  });
+
+  it("lineasDesdeItems solo pone la clave si se leyó", () => {
+    const fila = {
+      id: "i1",
+      product_id: "p1",
+      product_name_snapshot: "X",
+      quantity: 1,
+      unit_price_cash_cents: 100,
+      installation_included: null,
+      installation_price_cents: null,
+      maintenance_included: null,
+      maintenance_until_date: null,
+      maintenance_price_cents: null,
+      maintenance_periodicity_months: null,
+      deposit_cents: null,
+      charge_first_payment_now: null,
+      parent_item_id: null,
+      pack_role: null,
+    };
+    expect(lineasDesdeItems([fila])[0]).not.toHaveProperty("installation_address_id");
+    expect(lineasDesdeItems([{ ...fila, installation_address_id: DIR_B }])[0]!.installation_address_id).toBe(DIR_B);
+    expect(lineasDesdeItems([{ ...fila, installation_address_id: null }])[0]!.installation_address_id).toBeNull();
+  });
+});

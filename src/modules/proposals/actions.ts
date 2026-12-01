@@ -8,6 +8,11 @@ import { requireSession } from "@/shared/lib/auth/session";
 import { proposalCreateSchema } from "./schemas";
 import { linkItemsByParentIndex } from "@/shared/lib/packs/link-items";
 import {
+  columnaDireccion,
+  heredarDireccionDelPrincipal,
+  validarDireccionesLineas,
+} from "./direccion-lineas";
+import {
   lineasConPrecio,
   normalizarLineasPack,
   sonComplementarios,
@@ -443,6 +448,9 @@ async function crearPropuesta(input: unknown): Promise<string> {
 
   const parsed = parseOrFriendly(proposalCreateSchema, input, "Propuesta");
   parsed.items = await prepararLineasPropuesta(session.company_id, parsed.items);
+  // Fase 14 (varias direcciones): sin direcciones en las líneas no hace nada.
+  parsed.items = heredarDireccionDelPrincipal(parsed.items);
+  await validarDireccionesLineas(createAdminClient(), session.company_id, parsed.customer_id, parsed.items);
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const supabase = (await createClient()) as any;
@@ -590,6 +598,8 @@ async function crearPropuesta(input: unknown): Promise<string> {
     deposit_cents: isRental ? it.deposit_cents : null,
     charge_first_payment_now: isRental ? it.charge_first_payment_now : false,
     display_order: i,
+    // Fase 14 (varias direcciones): la clave solo va si la línea trae dirección.
+    ...columnaDireccion(it),
   }));
   const { data: insertedItems, error: itemsErr } = await supabase
     .from("proposal_items")
@@ -746,6 +756,9 @@ async function actualizarPropuesta(proposalId: string, input: unknown): Promise<
   if (!session.company_id) throw new Error("Usuario sin empresa");
   const parsed = parseOrFriendly(proposalCreateSchema, input, "Propuesta");
   parsed.items = await prepararLineasPropuesta(session.company_id, parsed.items);
+  // Fase 14 (varias direcciones): sin direcciones en las líneas no hace nada.
+  parsed.items = heredarDireccionDelPrincipal(parsed.items);
+  await validarDireccionesLineas(createAdminClient(), session.company_id, parsed.customer_id, parsed.items);
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const supabase = (await createClient()) as any;
@@ -866,6 +879,7 @@ async function actualizarPropuesta(proposalId: string, input: unknown): Promise<
     deposit_cents: isRental ? it.deposit_cents : null,
     charge_first_payment_now: isRental ? it.charge_first_payment_now : false,
     display_order: i,
+    ...columnaDireccion(it),
   }));
   if (itemRows.length > 0) {
     const { data: insertedItems, error: itemsErr } = await admin

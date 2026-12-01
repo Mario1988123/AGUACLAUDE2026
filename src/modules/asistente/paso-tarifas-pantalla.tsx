@@ -9,6 +9,8 @@ import { planCoincide, type DestinatarioPrecio, type PlanPropuesta } from "@/mod
 import { TarjetaAsistente } from "./columna-derecha";
 import { CLASE_CAMPO } from "./campos";
 import type { RefsPaso2 } from "./use-paso-tarifas";
+import { SelectorDireccionLinea } from "./direcciones-entrega-ui";
+import { cambiarDireccionLinea, eligeDireccion, type DireccionEntrega } from "./direcciones-entrega";
 import {
   MAX_UNIDADES,
   MODALIDADES,
@@ -91,6 +93,7 @@ export function PasoTarifas({
   refs,
   soloLectura,
   propuestaId,
+  direcciones = [],
 }: {
   productos: ProductoTarifa[];
   destinatario: DestinatarioPrecio;
@@ -100,8 +103,14 @@ export function PasoTarifas({
   refs: RefsPaso2;
   soloLectura: MotivoLectura | null;
   propuestaId: string | null;
+  /**
+   * Fase 14: direcciones de entrega del cliente. Llega vacía con el
+   * interruptor `multi_direccion` apagado y entonces no se ve nada nuevo.
+   */
+  direcciones?: DireccionEntrega[];
 }) {
   const plan = planDeModalidad(estado.modalidad);
+  const conDirecciones = eligeDireccion(true, direcciones);
   const rentings = duracionesRenting(productos);
   const tipos = plan ? tiposDeEquipo(productos, plan, estado.duracion) : [];
   const [tipo, setTipo] = useState<string | null>(() => {
@@ -382,6 +391,15 @@ export function PasoTarifas({
                         Quitar
                       </button>
                     </div>
+                    {conDirecciones && l.parent_index == null ? (
+                      <SelectorDireccionLinea
+                        id={`se-instala-en-${i}`}
+                        nombre={l.nombre}
+                        direcciones={direcciones}
+                        valor={l.installation_address_id ?? null}
+                        onCambiar={(id) => setLineas((ls) => cambiarDireccionLinea(ls, i, id, direcciones))}
+                      />
+                    ) : null}
                   </li>
                 );
               })}

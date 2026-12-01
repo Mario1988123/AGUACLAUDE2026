@@ -109,6 +109,7 @@ export function usePasoTarifas({
         customerId,
         validityUntil: propuesta ? propuesta.validity_until : validezPorDefecto(datos.diasValidez),
         notes: propuesta?.notes ?? "",
+        multiDireccion: datos.multi?.multiDireccion ?? false,
       });
       const r = await guardarPaso2AsistenteAction({
         customerId,

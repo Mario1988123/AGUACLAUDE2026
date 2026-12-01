@@ -6,6 +6,7 @@ import type { SessionClaims } from "@/shared/lib/auth/session";
 import { datosRecorridoCliente } from "./recorrido-datos";
 import { pasoDeRecorrido } from "./recorrido";
 import { leerPropuestaPaso2, type PropuestaPaso2 } from "./paso-tarifas-servidor";
+import { leerMultiDireccion, type DatosMultiDireccion } from "./direcciones-entrega-servidor";
 import { cuentaDesdeFila } from "./paso-pago-servidor";
 import type { CuentaPago } from "./paso-pago";
 import type { ClientePaso1 } from "./paso-datos";
@@ -45,6 +46,8 @@ export type DatosPaso4 = {
   nombreComercial: string;
   /** Admin o director comercial: puede generar el mandato SEPA en la ficha del contrato. */
   puedeMandatoSepa: boolean;
+  /** Fase 14: interruptor `multi_direccion` y direcciones de entrega del cliente. */
+  multi: DatosMultiDireccion;
 };
 
 /**
@@ -125,13 +128,14 @@ export async function leerDatosPaso4(
   cliente: ClientePaso1,
 ): Promise<DatosPaso4> {
   const companyId = session.company_id!;
-  const [{ propuestaId, contratoId }, cuentas] = await Promise.all([
+  const [{ propuestaId, contratoId }, cuentas, multi] = await Promise.all([
     propuestaYContrato(db, cliente.id),
     listBankAccounts(cliente.id),
+    leerMultiDireccion(db, companyId, cliente.id),
   ]);
 
   const [propuesta, filaContrato, firmas, fotos, disponibilidad] = await Promise.all([
-    propuestaId ? leerPropuestaPaso2(db, companyId, propuestaId) : Promise.resolve(null),
+    propuestaId ? leerPropuestaPaso2(db, companyId, propuestaId, multi.multiDireccion) : Promise.resolve(null),
     contratoId
       ? db
           .from("contracts")
@@ -246,5 +250,6 @@ export async function leerDatosPaso4(
     nombreComercial: session.full_name ?? session.email ?? "Representante",
     puedeMandatoSepa:
       session.is_superadmin || roles.includes("company_admin") || roles.includes("commercial_director"),
+    multi,
   };
 }

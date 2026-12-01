@@ -1,6 +1,6 @@
 import "server-only";
 
-import { VISION_APPS_POR_DEFECTO, visionAppsDesdeExtra, type VisionApps } from "./ajustes";
+import { VISION_APPS_POR_DEFECTO, multiDireccionDesdeExtra, visionAppsDesdeExtra, type VisionApps } from "./ajustes";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Cliente = any;
@@ -36,4 +36,29 @@ export async function asistenteActivo(
   companyId: string | null | undefined,
 ): Promise<boolean> {
   return (await visionAppsDeEmpresa(cliente, companyId)) === "as";
+}
+
+/**
+ * ¿La empresa tiene encendido «Varias direcciones»? FALLA CERRADO: ante error
+ * de lectura, fila ausente o JSON raro devuelve false y se ve lo de siempre.
+ */
+export async function multiDireccionDeEmpresa(
+  cliente: Cliente,
+  companyId: string | null | undefined,
+): Promise<boolean> {
+  if (!companyId) return false;
+  try {
+    const { data, error } = await cliente
+      .from("company_settings")
+      .select("extra")
+      .eq("company_id", companyId)
+      .maybeSingle();
+    if (error) {
+      console.error("[multi-direccion]", error.message);
+      return false;
+    }
+    return multiDireccionDesdeExtra(data?.extra);
+  } catch {
+    return false;
+  }
 }
