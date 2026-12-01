@@ -23,6 +23,7 @@
 import { PROPOSAL_ACCEPTABLE_STATUSES } from "@/modules/proposals/price-floors";
 import { evaluarPreFirma, type ClientePreFirma, type DireccionPreFirma, type PlanFirma } from "./que-falta";
 import type { FaltaItem } from "./tipos";
+import type { Disponibilidad } from "@/modules/free-trials/disponibilidad";
 
 export type RolFirma = "customer" | "representative";
 
@@ -337,4 +338,23 @@ export function faseFirma(d: {
   const aceptables: readonly string[] = PROPOSAL_ACCEPTABLE_STATUSES;
   if (d.propuesta.status === "accepted" || aceptables.includes(d.propuesta.status)) return "por_firmar";
   return "sin_propuesta";
+}
+
+// ── Disponibilidad del cliente (fase 12, sección 17.1) ────────────────────
+// Igual que en las pruebas gratuitas: franjas por día. Es opcional y es una
+// preferencia (no obliga al agendar). Se guarda con
+// `guardarDisponibilidadContratoSafeAction` (contracts/disponibilidad-actions).
+
+/**
+ * Lo que hay que escribir en contracts.disponibilidad, o null si no se
+ * escribe nada: sin valor (solo se escribe cuando lo hay) o igual a lo que ya
+ * tiene el contrato.
+ */
+export function disponibilidadAGuardar(
+  actual: Disponibilidad | null,
+  guardada: Disponibilidad | null,
+): Disponibilidad | null {
+  if (!actual) return null;
+  if (guardada && JSON.stringify(actual) === JSON.stringify(guardada)) return null;
+  return actual;
 }

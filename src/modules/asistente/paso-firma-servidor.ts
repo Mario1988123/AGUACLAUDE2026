@@ -9,6 +9,7 @@ import { leerPropuestaPaso2, type PropuestaPaso2 } from "./paso-tarifas-servidor
 import { cuentaDesdeFila } from "./paso-pago-servidor";
 import type { CuentaPago } from "./paso-pago";
 import type { ClientePaso1 } from "./paso-datos";
+import { leerDisponibilidad, type Disponibilidad } from "@/modules/free-trials/disponibilidad";
 import { planFirma, type ContextoPreFirma, type FirmaGuardada, type Franja, type PreferenciaInstalacion } from "./paso-firma";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -21,6 +22,8 @@ export type ContratoPaso4 = {
   signed_at: string | null;
   plan_type: string | null;
   preferencia: PreferenciaInstalacion | null;
+  /** Días y franjas del cliente (contracts.disponibilidad); null sin indicar o sin la columna. */
+  disponibilidad: Disponibilidad | null;
   pagos: Array<{ id: string; concept: string; amount_cents: number; moment: string; status: string }>;
 };
 
@@ -43,6 +46,26 @@ export type DatosPaso4 = {
   /** Admin o director comercial: puede generar el mandato SEPA en la ficha del contrato. */
   puedeMandatoSepa: boolean;
 };
+
+/**
+ * contracts.disponibilidad en una lectura aparte: si la migración aún no
+ * está aplicada (despliegue no atómico), la columna no existe y el paso sigue
+ * funcionando sin ella.
+ */
+async function leerDisponibilidadContrato(db: Db, companyId: string, contratoId: string): Promise<Disponibilidad | null> {
+  try {
+    const { data, error } = await db
+      .from("contracts")
+      .select("disponibilidad")
+      .eq("id", contratoId)
+      .eq("company_id", companyId)
+      .maybeSingle();
+    if (error) return null;
+    return leerDisponibilidad((data as { disponibilidad?: unknown } | null)?.disponibilidad);
+  } catch {
+    return null;
+  }
+}
 
 /** Nombre del cliente tal como sale en el contrato. */
 export function nombreCliente(c: Pick<ClientePaso1, "party_kind" | "legal_name" | "trade_name" | "first_name" | "last_name">): string {
@@ -107,7 +130,7 @@ export async function leerDatosPaso4(
     listBankAccounts(cliente.id),
   ]);
 
-  const [propuesta, filaContrato, firmas, fotos] = await Promise.all([
+  const [propuesta, filaContrato, firmas, fotos, disponibilidad] = await Promise.all([
     propuestaId ? leerPropuestaPaso2(db, companyId, propuestaId) : Promise.resolve(null),
     contratoId
       ? db
@@ -130,6 +153,7 @@ export async function leerDatosPaso4(
           .eq("kind", "contract.id_card")
           .is("deleted_at", null)
       : Promise.resolve({ count: 0, error: null }),
+    contratoId ? leerDisponibilidadContrato(db, companyId, contratoId) : Promise.resolve(null),
   ]);
   if (filaContrato.error) throw new Error(filaContrato.error.message);
 
@@ -174,6 +198,7 @@ export async function leerDatosPaso4(
             fechas: c.preferred_install_dates ?? [],
           }
         : null,
+      disponibilidad,
       pagos: (pagos ?? []) as ContratoPaso4["pagos"],
     };
   }

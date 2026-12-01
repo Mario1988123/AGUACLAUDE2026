@@ -30,6 +30,9 @@ import { TechPrepCard } from "@/modules/installations/tech-prep-card";
 import { getTechPrepByContract } from "@/modules/installations/tech-prep-actions";
 import { SignaturesCard } from "@/modules/contracts/signature-pad";
 import { InstallPreference } from "@/modules/contracts/install-preference";
+import { DisponibilidadContratoFicha } from "@/modules/contracts/disponibilidad-contrato-ficha";
+import { puedeEditarDisponibilidadContrato } from "@/modules/contracts/disponibilidad-contrato";
+import { leerDisponibilidad } from "@/modules/free-trials/disponibilidad";
 import { ViewA4Button } from "@/modules/contracts/view-a4-button";
 import { ContractCompleteWizard } from "@/modules/contracts/complete-wizard";
 import { ChargeWithGoCardlessButton } from "@/modules/gocardless/charge-button";
@@ -142,6 +145,8 @@ export default async function ContractDetailPage({
     }
   }
   const installers = team;
+  // select("*"): sin la migración la columna no viene y no se pinta nada.
+  const disponibilidadContrato = leerDisponibilidad((contract as { disponibilidad?: unknown }).disponibilidad);
   const canEditClauses =
     session.is_superadmin ||
     session.roles.includes("company_admin") ||
@@ -785,6 +790,20 @@ export default async function ContractDetailPage({
             initialDates={c.preferred_install_dates ?? null}
             canEdit={canEditClauses || ["draft", "pending_data", "pending_signature"].includes(contract.status)}
           />
+          {/* Fase 12 (17.1): solo si el contrato tiene disponibilidad; si no, nada. */}
+          {disponibilidadContrato && (
+            <div className="mt-4 border-t pt-4">
+              <DisponibilidadContratoFicha
+                contractId={id}
+                inicial={disponibilidadContrato}
+                editable={puedeEditarDisponibilidadContrato({
+                  status: contract.status,
+                  roles: session.roles,
+                  is_superadmin: session.is_superadmin,
+                })}
+              />
+            </div>
+          )}
         </CardContent>
       </Card>
 

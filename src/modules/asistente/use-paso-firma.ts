@@ -2,9 +2,12 @@
 
 import { useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { aceptarYGenerarContratoAsistenteAction, firmarContratoAsistenteAction } from "./paso-firma-actions";
+import { guardarDisponibilidadContratoSafeAction } from "@/modules/contracts/disponibilidad-actions";
+import { validarDisponibilidad, type Disponibilidad } from "@/modules/free-trials/disponibilidad";
 import type { DatosPaso4 } from "./paso-firma-servidor";
 import {
   consentimientosAFirmar,
+  disponibilidadAGuardar,
   entradaPreferencia,
   estadoInicialFirma,
   faseFirma,
@@ -82,6 +85,12 @@ export function usePasoFirma({
   // resumen ya no debe avisar de «punto sin retorno» como si no lo estuviera.
   const [aceptadaAqui, setAceptadaAqui] = useState(false);
   const confirmacionRef = useRef<HTMLDivElement>(null);
+  // Disponibilidad del cliente (17.1): opcional, no bloquea; aparte del
+  // estado de firma para no tocar sus reglas. `dispGuardada` = lo que ya
+  // tiene el contrato (para no reescribirla si no cambió).
+  const [disponibilidad, setDisponibilidadBase] = useState<Disponibilidad | null>(firma?.contrato?.disponibilidad ?? null);
+  const [dispGuardada, setDispGuardada] = useState<Disponibilidad | null>(firma?.contrato?.disponibilidad ?? null);
+  const [avisoDisponibilidad, setAvisoDisponibilidad] = useState<string | null>(null);
 
   // Datos nuevos del servidor (cada vez que la página vuelve al paso 4).
   if (firma && firma !== datos) {
@@ -94,6 +103,9 @@ export function usePasoFirma({
       setContratoId(firma.contrato?.id ?? null);
       setFirmadoComo(null);
       setAceptadaAqui(false);
+      setDisponibilidadBase(firma.contrato?.disponibilidad ?? null);
+      setDispGuardada(firma.contrato?.disponibilidad ?? null);
+      setAvisoDisponibilidad(null);
       setIntentado(false);
       setConfirmando(false);
       setError(null);
@@ -104,6 +116,10 @@ export function usePasoFirma({
   const setEstado: Dispatch<SetStateAction<EstadoFirma>> = (v) => {
     setConfirmando(false);
     setEstadoBase(v);
+  };
+  const setDisponibilidad = (d: Disponibilidad | null) => {
+    setConfirmando(false);
+    setDisponibilidadBase(d);
   };
 
   const fase: FaseFirma = firmadoComo
@@ -117,6 +133,8 @@ export function usePasoFirma({
   const estadoContrato = firmadoComo ?? datos?.contrato?.status ?? null;
   const errores = datos ? validarFirma(estado, guardadas, datos.preFirma) : [];
   const errorDe = (c: CampoFirma) => (intentado ? (errores.find((e) => e.campo === c)?.texto ?? null) : null);
+  // Sin indicar no es error; indicada, tiene que estar bien (horas en orden…).
+  const errorDisp = validarDisponibilidad(disponibilidad);
   const faltas = datos && fase === "por_firmar" ? queFaltaPaso4(estado, guardadas, datos.preFirma) : [];
 
   function enfocar(c: CampoFirma) {
@@ -137,6 +155,12 @@ export function usePasoFirma({
     if (errores.length > 0) {
       setConfirmando(false);
       enfocar(errores[0]!.campo);
+      return false;
+    }
+    if (errorDisp) {
+      setConfirmando(false);
+      const el = document.getElementById("pf-disponibilidad");
+      el?.scrollIntoView({ block: "center", behavior: "smooth" });
       return false;
     }
     if (!confirmando) {
@@ -165,6 +189,23 @@ export function usePasoFirma({
         id = r.contract_id;
         setContratoId(id);
         onGuardado();
+      }
+
+      // Disponibilidad (opcional): solo se escribe si hay valor y cambió. Si
+      // falla (p. ej. la columna aún no existe), se avisa y se sigue firmando.
+      const disp = disponibilidadAGuardar(disponibilidad, dispGuardada);
+      if (disp) {
+        try {
+          const rd = await guardarDisponibilidadContratoSafeAction(id, disp);
+          if (rd.ok) {
+            setDispGuardada(disp);
+            setAvisoDisponibilidad(null);
+          } else {
+            setAvisoDisponibilidad(rd.error);
+          }
+        } catch {
+          setAvisoDisponibilidad("No se pudo guardar la disponibilidad. Se puede indicar después en la ficha del contrato.");
+        }
       }
 
       // Tramo 2: preferencia, firmas, comprobación, consentimientos y firma.
@@ -235,6 +276,11 @@ export function usePasoFirma({
     confirmando,
     cancelarConfirmacion: () => setConfirmando(false),
     confirmacionRef,
+    disponibilidad,
+    setDisponibilidad,
+    errorDisponibilidad: intentado ? errorDisp : null,
+    avisoDisponibilidad,
+    claveDisponibilidad: huella,
     guardando,
     error,
     firmar,

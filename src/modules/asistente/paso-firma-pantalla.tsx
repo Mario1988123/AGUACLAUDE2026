@@ -23,6 +23,8 @@ import { BotonTipo, CLASE_CAMPO, Campo } from "./campos";
 import { ibanVisible } from "./paso-pago";
 import { evaluarPreFirma } from "./que-falta";
 import type { DatosPaso4 } from "./paso-firma-servidor";
+import { DisponibilidadEditor } from "@/modules/free-trials/disponibilidad-editor";
+import type { Disponibilidad } from "@/modules/free-trials/disponibilidad";
 import {
   DIAS,
   FRANJAS,
@@ -343,6 +345,14 @@ function Aviso({ tono, icono, titulo, children }: { tono: "info" | "alerta" | "o
   );
 }
 
+function AvisoDisponibilidad({ texto }: { texto: string }) {
+  return (
+    <Aviso tono="alerta" icono={<AlertTriangle aria-hidden className="h-5 w-5" />} titulo="Disponibilidad sin guardar">
+      <p className="mt-0.5">{texto}</p>
+    </Aviso>
+  );
+}
+
 function EnlaceContrato({ id, texto = "Ver contrato" }: { id: string; texto?: string }) {
   return (
     <Link
@@ -374,6 +384,7 @@ export function PasoFirma({
   confirmando,
   onCancelarConfirmacion,
   confirmacionRef,
+  disponibilidad,
 }: {
   datos: DatosPaso4;
   estado: EstadoFirma;
@@ -386,6 +397,16 @@ export function PasoFirma({
   confirmando: boolean;
   onCancelarConfirmacion: () => void;
   confirmacionRef: RefObject<HTMLDivElement | null>;
+  /** Días y franjas del cliente (fase 12, 17.1): opcional, no bloquea. */
+  disponibilidad?: {
+    valor: Disponibilidad | null;
+    onChange: (d: Disponibilidad | null) => void;
+    error: string | null;
+    /** No se pudo guardar (p. ej. migración sin aplicar): se avisa, no se rompe. */
+    aviso: string | null;
+    /** Cambia cuando manda el servidor: vuelve a montar el editor. */
+    clave: string;
+  };
 }) {
   const p = datos.propuesta;
   const plan = datos.contrato?.plan_type ?? p?.chosen_plan_type ?? null;
@@ -432,6 +453,7 @@ export function PasoFirma({
           </p>
           <EnlaceContrato id={contratoId} />
         </Aviso>
+        {disponibilidad?.aviso && <AvisoDisponibilidad texto={disponibilidad.aviso} />}
         {pendienteIban && (
           <Aviso tono="alerta" icono={<AlertTriangle aria-hidden className="h-5 w-5" />} titulo="IBAN pendiente">
             <p className="mt-0.5">
@@ -639,6 +661,32 @@ export function PasoFirma({
           <p className="mt-2 text-sm text-muted-foreground">
             Tiene {estado.preferencia.fechas.length} fecha(s) concreta(s) apuntadas en el contrato: se conservan.
           </p>
+        )}
+        {disponibilidad && (
+          <div id="pf-disponibilidad" tabIndex={-1} className="mt-5 border-t pt-4 outline-none">
+            <p className="mb-1 text-sm font-medium text-foreground">
+              Disponibilidad del cliente <span className="font-normal text-muted-foreground">(opcional)</span>
+            </p>
+            <p className="mb-3 text-sm text-muted-foreground">
+              Días y franjas en que puede recibir la instalación, como en las pruebas gratuitas. Es una preferencia: se
+              puede cambiar después y no impide agendar otro día.
+            </p>
+            <DisponibilidadEditor
+              key={disponibilidad.clave}
+              inicial={disponibilidad.valor}
+              onChange={disponibilidad.onChange}
+            />
+            {disponibilidad.error && (
+              <p role="alert" className="mt-2 text-sm font-medium text-destructive">
+                {disponibilidad.error}
+              </p>
+            )}
+            {disponibilidad.aviso && (
+              <div className="mt-3">
+                <AvisoDisponibilidad texto={disponibilidad.aviso} />
+              </div>
+            )}
+          </div>
         )}
       </TarjetaAsistente>
 

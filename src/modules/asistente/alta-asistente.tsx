@@ -692,6 +692,13 @@ export function AltaAsistente({
               confirmando={t4.confirmando}
               onCancelarConfirmacion={t4.cancelarConfirmacion}
               confirmacionRef={t4.confirmacionRef}
+              disponibilidad={{
+                valor: t4.disponibilidad,
+                onChange: t4.setDisponibilidad,
+                error: t4.errorDisponibilidad,
+                aviso: t4.avisoDisponibilidad,
+                clave: t4.claveDisponibilidad,
+              }}
             />
           )}
         </>
