@@ -741,7 +741,7 @@ export async function createProposalReturningIdAction(
  * Estrategia: UPDATE proposals + DELETE+INSERT proposal_items. Mantiene
  * reference_code, customer_id, lead_id (no se editan).
  */
-export async function updateProposalAction(proposalId: string, input: unknown) {
+async function actualizarPropuesta(proposalId: string, input: unknown): Promise<void> {
   const session = await requireSession();
   if (!session.company_id) throw new Error("Usuario sin empresa");
   const parsed = parseOrFriendly(proposalCreateSchema, input, "Propuesta");
@@ -903,7 +903,29 @@ export async function updateProposalAction(proposalId: string, input: unknown) {
 
   revalidatePath("/propuestas");
   revalidatePath(`/propuestas/${proposalId}`);
+}
+
+/** Edición desde el formulario: actualiza y redirige a la ficha (comportamiento de siempre). */
+export async function updateProposalAction(proposalId: string, input: unknown) {
+  await actualizarPropuesta(proposalId, input);
   redirect(`/propuestas/${proposalId}` as never);
+}
+
+/**
+ * Edición que NO redirige, para quien actualiza una propuesta desde otro
+ * flujo (asistente AS, paso «Tarifas»). Misma validación, suelos de precio y
+ * estados editables que `updateProposalAction`; el error vuelve como dato.
+ */
+export async function updateProposalSinRedirigirSafeAction(
+  proposalId: string,
+  input: unknown,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    await actualizarPropuesta(proposalId, input);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: toActionError(e, "updateProposalSinRedirigir") };
+  }
 }
 
 /**

@@ -10,7 +10,7 @@ import { notify } from "@/shared/hooks/use-toast";
 import { createProposalSafeAction, updateProposalSafeAction } from "./actions";
 import { PERIODICITY_OPTIONS, PLAN_TYPE_LABEL } from "./schemas";
 import type { ProductForProposal } from "@/modules/products/actions";
-import { pickPrice } from "./pick-price";
+import { cuotaRentingParaDuracion, emptyItem } from "./linea-por-defecto";
 import {
   sonComplementarios,
   textoOfertaComplemento,
@@ -113,66 +113,6 @@ function sinMantenimiento(item: ItemRow): ItemRow {
 function eur(cents: number | null | undefined): string {
   if (cents == null) return "—";
   return new Intl.NumberFormat("es-ES", { style: "currency", currency: "EUR" }).format(cents / 100);
-}
-
-/**
- * Para alquiler: el mantenimiento se incluye por defecto (cláusula
- * habitual del contrato). El comercial puede desmarcarlo si el cliente no
- * lo quiere. Para cash/renting queda opcional como antes.
- */
-function rentalDefaultMaintenance(plan: PlanType, duration: number | null) {
-  if (plan !== "rental") return { included: false, untilDate: null as string | null };
-  const months = duration && duration > 0 ? duration : 12;
-  const d = new Date();
-  d.setMonth(d.getMonth() + months);
-  return { included: true, untilDate: d.toISOString().slice(0, 10) };
-}
-
-function emptyItem(
-  productId: string,
-  plan: PlanType,
-  plans: ProductForProposal["plans"],
-  duration: number | null,
-  destinatario: PartyOption | null,
-): ItemRow {
-  const planMatch = plans.find((p) => {
-    if (p.plan_type !== plan) return false;
-    if (plan === "renting" && duration) return p.duration_months === duration;
-    return true;
-  });
-  const maintDef = rentalDefaultMaintenance(plan, duration);
-  if (!planMatch) {
-    return {
-      product_id: productId,
-      quantity: 1,
-      unit_price_cents: 0,
-      installation_included: true,
-      installation_price_cents: null,
-      maintenance_included: maintDef.included,
-      maintenance_until_date: maintDef.untilDate,
-      maintenance_price_cents: null,
-      maintenance_periodicity_months: 12,
-      deposit_cents: null,
-      charge_first_payment_now: false,
-    };
-  }
-  // pickPrice elige individual vs business según destinatario.
-  const picked = pickPrice(planMatch, destinatario);
-  const cuota =
-    plan === "cash" ? picked.total_cents : picked.monthly_cents ?? 0;
-  return {
-    product_id: productId,
-    quantity: 1,
-    unit_price_cents: cuota,
-    installation_included: true,
-    installation_price_cents: null,
-    maintenance_included: maintDef.included,
-    maintenance_until_date: maintDef.untilDate,
-    maintenance_price_cents: null,
-    maintenance_periodicity_months: 12,
-    deposit_cents: null,
-    charge_first_payment_now: false,
-  };
 }
 
 export function ProposalCreateForm({
@@ -368,14 +308,10 @@ export function ProposalCreateForm({
         if (it.pack_role === "complemento") return it;
         const prod = products.find((p) => p.id === it.product_id);
         if (!prod) return it;
-        const plan = prod.plans.find(
-          (pl) =>
-            pl.plan_type === "renting" && pl.duration_months === newDuration,
-        );
-        if (!plan) return it;
-        const picked = pickPrice(plan, destinatario);
-        const newPrice = picked.monthly_cents ?? it.unit_price_cents;
-        return { ...it, unit_price_cents: newPrice };
+        return {
+          ...it,
+          unit_price_cents: cuotaRentingParaDuracion(prod.plans, newDuration, destinatario, it.unit_price_cents),
+        };
       }),
     );
   }
