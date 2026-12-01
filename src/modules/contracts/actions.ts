@@ -178,11 +178,15 @@ export async function getContractPayments(contractId: string) {
 }
 
 /**
- * Crea un contrato desde una propuesta aceptada.
- * Copia items, calcula pagos básicos (1 pago contado por total) y deja
- * el contrato en pending_data si faltan datos del cliente.
+ * Núcleo de «generar contrato desde propuesta»: crea el contrato y DEVUELVE
+ * su id en vez de redirigir. Si la propuesta ya tiene contrato (o otro clic
+ * lo acaba de crear), devuelve ese con `nuevo: false` y no crea otro.
+ * Lo usan `createContractFromProposal` (redirige, comportamiento de siempre)
+ * y `createContractFromProposalReturningIdAction` (asistente AS, fase 8).
  */
-export async function createContractFromProposal(proposalId: string) {
+async function crearContratoDesdePropuesta(
+  proposalId: string,
+): Promise<{ contractId: string; nuevo: boolean }> {
   const session = await requireSession();
   if (!session.company_id) throw new Error("Usuario sin empresa");
 
@@ -211,7 +215,7 @@ export async function createContractFromProposal(proposalId: string) {
     .maybeSingle();
   const existingId = (existing as { id: string } | null)?.id;
   if (existingId) {
-    redirect(`/contratos/${existingId}` as never);
+    return { contractId: existingId, nuevo: false };
   }
 
   // Intentamos primero con los campos del overhaul (chosen_plan_type/
@@ -450,7 +454,7 @@ export async function createContractFromProposal(proposalId: string) {
           .is("deleted_at", null)
           .limit(1)
           .maybeSingle();
-        if (ganador) redirect(`/contratos/${(ganador as { id: string }).id}` as never);
+        if (ganador) return { contractId: (ganador as { id: string }).id, nuevo: false };
       }
       throw cErr;
     } else {
@@ -725,7 +729,36 @@ export async function createContractFromProposal(proposalId: string) {
   } as never);
 
   revalidatePath("/contratos");
+  return { contractId, nuevo: true };
+}
+
+/**
+ * Crea un contrato desde una propuesta aceptada.
+ * Copia items, calcula pagos básicos (1 pago contado por total) y deja
+ * el contrato en pending_data si faltan datos del cliente.
+ *
+ * Redirige SIEMPRE a la ficha del contrato: al nuevo o, si la propuesta ya
+ * tenía uno, al existente (como antes de partirla en núcleo + envoltorio).
+ */
+export async function createContractFromProposal(proposalId: string) {
+  const { contractId } = await crearContratoDesdePropuesta(proposalId);
   redirect(`/contratos/${contractId}` as never);
+}
+
+/**
+ * Lo mismo que `createContractFromProposal` pero DEVUELVE el id en vez de
+ * redirigir (asistente AS, paso 4). Idempotente: si la propuesta ya tiene
+ * contrato devuelve ese con `nuevo: false`.
+ */
+export async function createContractFromProposalReturningIdAction(
+  proposalId: string,
+): Promise<{ ok: true; contract_id: string; nuevo: boolean } | { ok: false; error: string }> {
+  try {
+    const r = await crearContratoDesdePropuesta(proposalId);
+    return { ok: true, contract_id: r.contractId, nuevo: r.nuevo };
+  } catch (e) {
+    return { ok: false, error: toActionError(e, "createContractFromProposalReturningId") };
+  }
 }
 
 /**
