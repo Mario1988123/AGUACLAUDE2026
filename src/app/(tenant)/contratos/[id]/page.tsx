@@ -33,6 +33,9 @@ import { InstallPreference } from "@/modules/contracts/install-preference";
 import { DisponibilidadContratoFicha } from "@/modules/contracts/disponibilidad-contrato-ficha";
 import { puedeEditarDisponibilidadContrato } from "@/modules/contracts/disponibilidad-contrato";
 import { leerDisponibilidad } from "@/modules/free-trials/disponibilidad";
+import { leerFechaInicio, puedeEditarFechaInicioContrato } from "@/modules/contracts/fecha-inicio";
+import { FechaInicioContratoFicha } from "@/modules/contracts/fecha-inicio-ui";
+import { madridDateKey } from "@/shared/lib/format-date";
 import { ViewA4Button } from "@/modules/contracts/view-a4-button";
 import { ContractCompleteWizard } from "@/modules/contracts/complete-wizard";
 import { ChargeWithGoCardlessButton } from "@/modules/gocardless/charge-button";
@@ -147,6 +150,15 @@ export default async function ContractDetailPage({
   const installers = team;
   // select("*"): sin la migración la columna no viene y no se pinta nada.
   const disponibilidadContrato = leerDisponibilidad((contract as { disponibilidad?: unknown }).disponibilidad);
+  // Igual: sin la migración (o sin fecha guardada) no se pinta nada nuevo en la ficha.
+  const fechaInicioContrato = leerFechaInicio((contract as { fecha_inicio_acordada?: unknown }).fecha_inicio_acordada);
+  // Tras la migración la columna viene en el select("*") (aunque sea null).
+  const hayColumnaFechaInicio = "fecha_inicio_acordada" in (contract as object);
+  const puedeFechaInicio = puedeEditarFechaInicioContrato({
+    status: contract.status,
+    roles: session.roles,
+    is_superadmin: session.is_superadmin,
+  });
   const canEditClauses =
     session.is_superadmin ||
     session.roles.includes("company_admin") ||
@@ -344,6 +356,18 @@ export default async function ContractDetailPage({
             {contract.service_start_date &&
               ` · servicio desde ${new Date(contract.service_start_date).toLocaleDateString("es-ES")}`}
           </p>
+          {(fechaInicioContrato || (hayColumnaFechaInicio && puedeFechaInicio)) && (
+            <div className="mt-2">
+              <FechaInicioContratoFicha
+                contractId={contract.id}
+                inicial={fechaInicioContrato}
+                porDefecto={
+                  contract.signed_at ? madridDateKey(new Date(contract.signed_at)) : madridDateKey(new Date())
+                }
+                editable={puedeFechaInicio}
+              />
+            </div>
+          )}
         </div>
         <div className="flex items-center gap-3 flex-wrap">
           {!["signed", "active", "completed", "cancelled"].includes(contract.status) && (
@@ -369,6 +393,11 @@ export default async function ContractDetailPage({
             defaultCustomerTaxId={customerSnap.tax_id ?? null}
             canEdit={canEditClauses || ["draft", "pending_data", "pending_signature"].includes(contract.status)}
             canEditCollectedPayments={canEditCollectedPayments}
+            fechaInicio={
+              hayColumnaFechaInicio
+                ? { inicial: fechaInicioContrato, porDefecto: madridDateKey(new Date()), editable: puedeFechaInicio }
+                : undefined
+            }
             preview={{
               contractRef: contract.reference_code ?? "(sin código)",
               customerName,

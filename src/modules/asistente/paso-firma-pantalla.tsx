@@ -27,6 +27,7 @@ import { TarjetaReparto } from "./direcciones-entrega-ui";
 import { REPARTO_POR_DEFECTO, pideReparto, type RepartoInstalacion } from "./direcciones-entrega";
 import { DisponibilidadEditor } from "@/modules/free-trials/disponibilidad-editor";
 import type { Disponibilidad } from "@/modules/free-trials/disponibilidad";
+import { CampoFechaInicio } from "@/modules/contracts/fecha-inicio-ui";
 import {
   DIAS,
   FRANJAS,
@@ -355,6 +356,14 @@ function AvisoDisponibilidad({ texto }: { texto: string }) {
   );
 }
 
+function AvisoFechaInicio({ texto }: { texto: string }) {
+  return (
+    <Aviso tono="alerta" icono={<AlertTriangle aria-hidden className="h-5 w-5" />} titulo="Fecha de inicio sin guardar">
+      <p className="mt-0.5">{texto}</p>
+    </Aviso>
+  );
+}
+
 function EnlaceContrato({ id, texto = "Ver contrato" }: { id: string; texto?: string }) {
   return (
     <Link
@@ -387,6 +396,7 @@ export function PasoFirma({
   onCancelarConfirmacion,
   confirmacionRef,
   disponibilidad,
+  fechaInicio,
 }: {
   datos: DatosPaso4;
   estado: EstadoFirma;
@@ -408,6 +418,14 @@ export function PasoFirma({
     aviso: string | null;
     /** Cambia cuando manda el servidor: vuelve a montar el editor. */
     clave: string;
+  };
+  /** Fecha de inicio acordada (por defecto hoy) con la sugerencia de cobro debajo. */
+  fechaInicio?: {
+    valor: string;
+    onChange: (f: string) => void;
+    error: string | null;
+    /** No se pudo guardar (p. ej. migración sin aplicar): se avisa, no se rompe. */
+    aviso: string | null;
   };
 }) {
   const p = datos.propuesta;
@@ -459,6 +477,7 @@ export function PasoFirma({
           <EnlaceContrato id={contratoId} />
         </Aviso>
         {disponibilidad?.aviso && <AvisoDisponibilidad texto={disponibilidad.aviso} />}
+        {fechaInicio?.aviso && <AvisoFechaInicio texto={fechaInicio.aviso} />}
         {pendienteIban && (
           <Aviso tono="alerta" icono={<AlertTriangle aria-hidden className="h-5 w-5" />} titulo="IBAN pendiente">
             <p className="mt-0.5">
@@ -606,6 +625,29 @@ export function PasoFirma({
               </li>
             ))}
           </ul>
+        </TarjetaAsistente>
+      )}
+
+      {/* Fecha de inicio acordada: por defecto hoy; la sugerencia no se impone */}
+      {fechaInicio && (
+        <TarjetaAsistente titulo="Fecha de inicio">
+          <p className="mb-3 text-sm text-muted-foreground">
+            Por defecto, el día de la firma. Cámbiala si acordáis otra (p. ej. el día 1 del mes que viene). Queda en el
+            contrato para que administración facture.
+          </p>
+          <Campo id="pf-fecha_inicio" etiqueta="Día en que empieza el contrato" error={fechaInicio.error}>
+            <CampoFechaInicio
+              id="pf-fecha_inicio"
+              valor={fechaInicio.valor}
+              onChange={fechaInicio.onChange}
+              claseInput={cn(CLASE_CAMPO, "sm:max-w-xs")}
+            />
+          </Campo>
+          {fechaInicio.aviso && (
+            <div className="mt-3">
+              <AvisoFechaInicio texto={fechaInicio.aviso} />
+            </div>
+          )}
         </TarjetaAsistente>
       )}
 

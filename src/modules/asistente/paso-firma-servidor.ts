@@ -11,6 +11,8 @@ import { cuentaDesdeFila } from "./paso-pago-servidor";
 import type { CuentaPago } from "./paso-pago";
 import type { ClientePaso1 } from "./paso-datos";
 import { leerDisponibilidad, type Disponibilidad } from "@/modules/free-trials/disponibilidad";
+import { leerFechaInicio } from "@/modules/contracts/fecha-inicio";
+import { madridDateKey } from "@/shared/lib/format-date";
 import { planFirma, type ContextoPreFirma, type FirmaGuardada, type Franja, type PreferenciaInstalacion } from "./paso-firma";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -25,6 +27,8 @@ export type ContratoPaso4 = {
   preferencia: PreferenciaInstalacion | null;
   /** Días y franjas del cliente (contracts.disponibilidad); null sin indicar o sin la columna. */
   disponibilidad: Disponibilidad | null;
+  /** Fecha de inicio acordada (contracts.fecha_inicio_acordada); null sin indicar o sin la columna. */
+  fechaInicio: string | null;
   pagos: Array<{ id: string; concept: string; amount_cents: number; moment: string; status: string }>;
 };
 
@@ -48,6 +52,8 @@ export type DatosPaso4 = {
   puedeMandatoSepa: boolean;
   /** Fase 14: interruptor `multi_direccion` y direcciones de entrega del cliente. */
   multi: DatosMultiDireccion;
+  /** Hoy en Madrid (AAAA-MM-DD): fecha de inicio por defecto (el día de la firma). */
+  hoy: string;
 };
 
 /**
@@ -65,6 +71,25 @@ async function leerDisponibilidadContrato(db: Db, companyId: string, contratoId:
       .maybeSingle();
     if (error) return null;
     return leerDisponibilidad((data as { disponibilidad?: unknown } | null)?.disponibilidad);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * contracts.fecha_inicio_acordada en una lectura aparte, tolerante a que la
+ * migración aún no esté aplicada (igual que la disponibilidad).
+ */
+async function leerFechaInicioContrato(db: Db, companyId: string, contratoId: string): Promise<string | null> {
+  try {
+    const { data, error } = await db
+      .from("contracts")
+      .select("fecha_inicio_acordada")
+      .eq("id", contratoId)
+      .eq("company_id", companyId)
+      .maybeSingle();
+    if (error) return null;
+    return leerFechaInicio((data as { fecha_inicio_acordada?: unknown } | null)?.fecha_inicio_acordada);
   } catch {
     return null;
   }
@@ -134,7 +159,7 @@ export async function leerDatosPaso4(
     leerMultiDireccion(db, companyId, cliente.id),
   ]);
 
-  const [propuesta, filaContrato, firmas, fotos, disponibilidad] = await Promise.all([
+  const [propuesta, filaContrato, firmas, fotos, disponibilidad, fechaInicio] = await Promise.all([
     propuestaId ? leerPropuestaPaso2(db, companyId, propuestaId, multi.multiDireccion) : Promise.resolve(null),
     contratoId
       ? db
@@ -158,6 +183,7 @@ export async function leerDatosPaso4(
           .is("deleted_at", null)
       : Promise.resolve({ count: 0, error: null }),
     contratoId ? leerDisponibilidadContrato(db, companyId, contratoId) : Promise.resolve(null),
+    contratoId ? leerFechaInicioContrato(db, companyId, contratoId) : Promise.resolve(null),
   ]);
   if (filaContrato.error) throw new Error(filaContrato.error.message);
 
@@ -203,6 +229,7 @@ export async function leerDatosPaso4(
           }
         : null,
       disponibilidad,
+      fechaInicio,
       pagos: (pagos ?? []) as ContratoPaso4["pagos"],
     };
   }
@@ -251,5 +278,6 @@ export async function leerDatosPaso4(
     puedeMandatoSepa:
       session.is_superadmin || roles.includes("company_admin") || roles.includes("commercial_director"),
     multi,
+    hoy: madridDateKey(new Date()),
   };
 }

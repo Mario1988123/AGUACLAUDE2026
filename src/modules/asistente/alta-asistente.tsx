@@ -700,6 +700,12 @@ export function AltaAsistente({
                 aviso: t4.avisoDisponibilidad,
                 clave: t4.claveDisponibilidad,
               }}
+              fechaInicio={{
+                valor: t4.fechaInicio,
+                onChange: t4.setFechaInicio,
+                error: t4.errorFechaInicio,
+                aviso: t4.avisoFechaInicio,
+              }}
             />
           )}
         </>

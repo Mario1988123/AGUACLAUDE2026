@@ -8,6 +8,7 @@ import { InstallPreference } from "./install-preference";
 import { SignaturesCard } from "./signature-pad";
 import { CollectInline } from "./quick-collect-inline";
 import type { ContractSignature } from "./signatures-actions";
+import { FechaInicioClasico } from "./fecha-inicio-ui";
 
 interface PaymentRow {
   id: string;
@@ -66,6 +67,7 @@ export function ContractCompleteWizard({
   preview,
   canEdit,
   canEditCollectedPayments = false,
+  fechaInicio,
 }: {
   contractId: string;
   payments: PaymentRow[];
@@ -82,6 +84,8 @@ export function ContractCompleteWizard({
   preview: PreviewBag;
   canEdit: boolean;
   canEditCollectedPayments?: boolean;
+  /** Opcional y aditivo: sin él, el asistente se comporta como siempre. */
+  fechaInicio?: { inicial: string | null; porDefecto: string; editable: boolean };
 }) {
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
@@ -247,6 +251,14 @@ export function ContractCompleteWizard({
                     initialDates={initialPreference.dates}
                     canEdit={canEdit}
                   />
+                  {fechaInicio && (
+                    <FechaInicioClasico
+                      contractId={contractId}
+                      inicial={fechaInicio.inicial}
+                      porDefecto={fechaInicio.porDefecto}
+                      editable={fechaInicio.editable}
+                    />
+                  )}
                 </div>
               )}
 

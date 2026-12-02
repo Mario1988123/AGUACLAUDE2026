@@ -4,6 +4,8 @@ import { useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { aceptarYGenerarContratoAsistenteAction, firmarContratoAsistenteAction } from "./paso-firma-actions";
 import { guardarDisponibilidadContratoSafeAction } from "@/modules/contracts/disponibilidad-actions";
 import { validarDisponibilidad, type Disponibilidad } from "@/modules/free-trials/disponibilidad";
+import { guardarFechaInicioContratoSafeAction } from "@/modules/contracts/fecha-inicio-actions";
+import { fechaInicioAGuardar, leerFechaInicio } from "@/modules/contracts/fecha-inicio";
 import type { DatosPaso4 } from "./paso-firma-servidor";
 import {
   consentimientosAFirmar,
@@ -41,6 +43,11 @@ function inicial(d: DatosPaso4 | null): EstadoFirma {
     nombreComercial: d?.nombreComercial ?? "",
     preferencia: d?.contrato?.preferencia ?? null,
   });
+}
+
+/** La guardada en el contrato o, sin ella, hoy (el día de la firma). */
+function fechaInicioDe(d: DatosPaso4 | null): string {
+  return d?.contrato?.fechaInicio ?? d?.hoy ?? "";
 }
 
 export type ErrorFirma = { titulo: string; texto: string };
@@ -91,6 +98,11 @@ export function usePasoFirma({
   const [disponibilidad, setDisponibilidadBase] = useState<Disponibilidad | null>(firma?.contrato?.disponibilidad ?? null);
   const [dispGuardada, setDispGuardada] = useState<Disponibilidad | null>(firma?.contrato?.disponibilidad ?? null);
   const [avisoDisponibilidad, setAvisoDisponibilidad] = useState<string | null>(null);
+  // Fecha de inicio acordada: por defecto la de hoy (día de la firma); se
+  // guarda al firmar con una acción aparte y, si falla, se avisa sin bloquear.
+  const [fechaInicio, setFechaInicioBase] = useState<string>(() => fechaInicioDe(firma));
+  const [fechaGuardada, setFechaGuardada] = useState<string | null>(firma?.contrato?.fechaInicio ?? null);
+  const [avisoFechaInicio, setAvisoFechaInicio] = useState<string | null>(null);
 
   // Datos nuevos del servidor (cada vez que la página vuelve al paso 4).
   if (firma && firma !== datos) {
@@ -106,6 +118,9 @@ export function usePasoFirma({
       setDisponibilidadBase(firma.contrato?.disponibilidad ?? null);
       setDispGuardada(firma.contrato?.disponibilidad ?? null);
       setAvisoDisponibilidad(null);
+      setFechaInicioBase(fechaInicioDe(firma));
+      setFechaGuardada(firma.contrato?.fechaInicio ?? null);
+      setAvisoFechaInicio(null);
       setIntentado(false);
       setConfirmando(false);
       setError(null);
@@ -116,6 +131,10 @@ export function usePasoFirma({
   const setEstado: Dispatch<SetStateAction<EstadoFirma>> = (v) => {
     setConfirmando(false);
     setEstadoBase(v);
+  };
+  const setFechaInicio = (f: string) => {
+    setConfirmando(false);
+    setFechaInicioBase(f);
   };
   const setDisponibilidad = (d: Disponibilidad | null) => {
     setConfirmando(false);
@@ -135,13 +154,17 @@ export function usePasoFirma({
   const errorDe = (c: CampoFirma) => (intentado ? (errores.find((e) => e.campo === c)?.texto ?? null) : null);
   // Sin indicar no es error; indicada, tiene que estar bien (horas en orden…).
   const errorDisp = validarDisponibilidad(disponibilidad);
+  const errorFecha = leerFechaInicio(fechaInicio) ? null : "la fecha de inicio (elige un día válido)";
   const faltas = datos && fase === "por_firmar" ? queFaltaPaso4(estado, guardadas, datos.preFirma) : [];
 
-  function enfocar(c: CampoFirma) {
-    // Cada campo de la pantalla lleva el id `pf-<campo>`.
-    const el = document.getElementById(`pf-${c}`);
+  function enfocarId(domId: string) {
+    const el = document.getElementById(domId);
     el?.focus?.();
     el?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }
+  function enfocar(c: CampoFirma) {
+    // Cada campo de la pantalla lleva el id `pf-<campo>`.
+    enfocarId(`pf-${c}`);
   }
 
   /**
@@ -155,6 +178,11 @@ export function usePasoFirma({
     if (errores.length > 0) {
       setConfirmando(false);
       enfocar(errores[0]!.campo);
+      return false;
+    }
+    if (errorFecha) {
+      setConfirmando(false);
+      enfocarId("pf-fecha_inicio");
       return false;
     }
     if (errorDisp) {
@@ -205,6 +233,23 @@ export function usePasoFirma({
           }
         } catch {
           setAvisoDisponibilidad("No se pudo guardar la disponibilidad. Se puede indicar después en la ficha del contrato.");
+        }
+      }
+
+      // Fecha de inicio: solo se escribe si es válida y cambió. Si falla
+      // (p. ej. la columna aún no existe), se avisa y se sigue firmando.
+      const fecha = fechaInicioAGuardar(fechaInicio, fechaGuardada);
+      if (fecha) {
+        try {
+          const rf = await guardarFechaInicioContratoSafeAction(id, fecha);
+          if (rf.ok) {
+            setFechaGuardada(fecha);
+            setAvisoFechaInicio(null);
+          } else {
+            setAvisoFechaInicio(rf.error);
+          }
+        } catch {
+          setAvisoFechaInicio("No se pudo guardar la fecha de inicio. Se puede indicar después en la ficha del contrato.");
         }
       }
 
@@ -281,6 +326,10 @@ export function usePasoFirma({
     errorDisponibilidad: intentado ? errorDisp : null,
     avisoDisponibilidad,
     claveDisponibilidad: huella,
+    fechaInicio,
+    setFechaInicio,
+    errorFechaInicio: intentado ? errorFecha : null,
+    avisoFechaInicio,
     guardando,
     error,
     firmar,
