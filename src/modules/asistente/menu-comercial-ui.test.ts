@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 vi.mock("next/navigation", () => ({ usePathname: () => "/clientes/abc" }));
 
@@ -90,4 +92,32 @@ describe("«Más» = el menú completo del sidebar", () => {
     const sin = pintar([...ENTRADAS_MENU_COMERCIAL], {}, []);
     expect(sin).not.toContain("menu-mas-comercial");
   });
+});
+
+describe("paridad: MenuComercial sobre el MenuTactil genérico (fase 8 del parte)", () => {
+  // HTML capturado con el componente de antes de generalizarlo (2026-12-03).
+  const antes = JSON.parse(
+    readFileSync(join(__dirname, "__fixtures__", "menu-comercial-html.json"), "utf-8"),
+  ) as Record<string, string>;
+  const TODAS = MODULES.map((m) => m.key);
+  const casos: Record<string, Parameters<typeof MenuComercial>[0]> = {
+    completo: {
+      entradas: [...ENTRADAS_MENU_COMERCIAL],
+      avisos: { chat: 12, notifications: 3 },
+      modulos: menuCompletoComercial({ roles: ["sales_rep"], modulosActivos: TODAS, overrides: {} }),
+    },
+    sinMas: { entradas: [...ENTRADAS_MENU_COMERCIAL], avisos: { chat: 0 }, modulos: [] },
+    vacio: { entradas: [], avisos: undefined, modulos: undefined },
+    admin: {
+      entradas: ENTRADAS_MENU_COMERCIAL.slice(2),
+      avisos: { chat: 4 },
+      modulos: menuCompletoComercial({ roles: ["company_admin"], modulosActivos: TODAS, overrides: { chat: false } }),
+    },
+  };
+  for (const [nombre, props] of Object.entries(casos)) {
+    it(`mismo HTML que antes: ${nombre}`, () => {
+      expect(antes[nombre]).toBeTruthy();
+      expect(renderToStaticMarkup(createElement(MenuComercial, props))).toBe(antes[nombre]);
+    });
+  }
 });

@@ -23,6 +23,18 @@ import { CajonLateral } from "@/shared/components/cajon-lateral";
 import { SidebarGroup } from "@/shared/components/sidebar";
 import { entradaActiva, type EntradaMenuComercial, type IconoMenuComercial } from "./menu-comercial";
 
+/**
+ * Lo que necesita una baldosa del menú táctil. El del comercial y el del
+ * técnico (src/modules/parte/menu-tecnico.ts) cumplen esta forma.
+ */
+export interface EntradaMenuTactil {
+  clave: string;
+  etiqueta: string;
+  href: string;
+  /** Clave del contador de avisos (mismas claves que los badges del sidebar). */
+  aviso?: string;
+}
+
 const ICONOS: Record<IconoMenuComercial, LucideIcon> = {
   nuevo: FilePlus2,
   datos: Users,
@@ -47,7 +59,36 @@ function abreTeclado(el: EventTarget | null): boolean {
 }
 
 /**
- * Menú del comercial (fase 13, 17.9). Solo se monta con «Visión apps = AS» y
+ * Menú del comercial (fase 13, 17.9): el menú táctil con sus 8 entradas, sus
+ * iconos y «Nuevo contrato» en color. Mismo HTML que antes de generalizarlo
+ * (paridad en menu-comercial-ui.test.ts contra __fixtures__).
+ */
+export function MenuComercial({
+  entradas,
+  modulos,
+  avisos,
+}: {
+  entradas: EntradaMenuComercial[];
+  modulos?: ModuleEntry[];
+  avisos?: Partial<Record<string, number>>;
+}) {
+  return (
+    <MenuTactil
+      etiqueta="Menú del comercial"
+      entradas={entradas}
+      iconos={ICONOS}
+      destacada="nuevo"
+      modulos={modulos}
+      avisos={avisos}
+      idMas="menu-mas-comercial"
+      marcaMas="__menuMasComercial"
+    />
+  );
+}
+
+/**
+ * Menú táctil (fase 13, 17.9; el técnico lo reutiliza en la fase 8 del parte).
+ * Solo se monta con «Visión apps = AS» y
  * para el comercial (ver `usaMenuComercial`), y solo se VE en táctil (variante
  * CSS `tactil`, sin JS ni user-agent). Sustituye al BottomNav y al cajón:
  *
@@ -64,15 +105,30 @@ function abreTeclado(el: EventTarget | null): boolean {
  * CajonLateral; el botón «atrás» (Android/Capacitor) lo cierra gracias a una
  * entrada propia en el historial.
  */
-export function MenuComercial({
+export function MenuTactil<E extends EntradaMenuTactil>({
+  etiqueta,
   entradas,
+  iconos,
+  destacada,
   modulos = [],
   avisos,
+  idMas,
+  marcaMas,
 }: {
-  entradas: EntradaMenuComercial[];
+  /** Nombre accesible del <nav>. */
+  etiqueta: string;
+  entradas: E[];
+  /** Icono de cada clave de entrada. */
+  iconos: Record<E["clave"], LucideIcon>;
+  /** Clave de la entrada que va siempre en color (la acción principal). */
+  destacada?: E["clave"];
   /** Módulos que el usuario ve en el sidebar clásico (mismo filtro y orden). */
   modulos?: ModuleEntry[];
   avisos?: Partial<Record<string, number>>;
+  /** id del panel «Más» (aria-controls). */
+  idMas: string;
+  /** Marca de la entrada de historial del panel «Más». */
+  marcaMas: string;
 }) {
   const pathname = usePathname() ?? "";
   const [masAbierto, setMasAbierto] = useState(false);
@@ -80,22 +136,22 @@ export function MenuComercial({
   const abrirMas = useCallback(() => {
     // Entrada de historial propia: «atrás» cierra el panel en vez de salir.
     try {
-      window.history.pushState({ ...(window.history.state ?? {}), [MARCA_MAS]: true }, "");
+      window.history.pushState({ ...(window.history.state ?? {}), [marcaMas]: true }, "");
     } catch {
       /* sin historial: se cierra igual con Escape, el velo o la X */
     }
     setMasAbierto(true);
-  }, []);
+  }, [marcaMas]);
 
   /** Cierre por X, Escape o velo: se quita también la entrada del historial. */
   const cerrarMas = useCallback(() => {
     setMasAbierto(false);
     try {
-      if (window.history.state?.[MARCA_MAS]) window.history.back();
+      if (window.history.state?.[marcaMas]) window.history.back();
     } catch {
       /* no-op */
     }
-  }, []);
+  }, [marcaMas]);
 
   // «Atrás» con el panel abierto: el navegador ya quitó la entrada; solo se cierra.
   useEffect(() => {
@@ -135,7 +191,7 @@ export function MenuComercial({
   return (
     <>
     <nav
-      aria-label="Menú del comercial"
+      aria-label={etiqueta}
       className={cn(
         "hidden tactil:flex",
         // Móvil: barra fija abajo.
@@ -161,7 +217,7 @@ export function MenuComercial({
         style={{ scrollbarWidth: "none" }}
       >
         {entradas.map((e) => {
-          const Icono = ICONOS[e.clave];
+          const Icono: LucideIcon = iconos[e.clave as E["clave"]];
           const activa = entradaActiva(e.href, pathname);
           const aviso = e.aviso ? (avisos?.[e.aviso] ?? 0) : 0;
           return (
@@ -176,7 +232,7 @@ export function MenuComercial({
                   "md:min-h-[5.25rem] md:w-full md:min-w-0 md:gap-1.5 md:px-1 md:py-2",
                   activa
                     ? "text-primary md:bg-primary/10"
-                    : e.clave === "nuevo"
+                    : destacada !== undefined && e.clave === destacada
                       ? "text-primary"
                       : "text-muted-foreground md:text-foreground/80",
                 )}
@@ -202,7 +258,7 @@ export function MenuComercial({
               onClick={abrirMas}
               aria-haspopup="dialog"
               aria-expanded={masAbierto}
-              aria-controls={ID_MENU_MAS}
+              aria-controls={idMas}
               className={cn(
                 "relative flex min-h-11 min-w-[4.5rem] flex-col items-center justify-center gap-1 rounded-xl px-2 py-1.5 text-center text-muted-foreground transition-colors duration-100 active:bg-muted",
                 "md:min-h-[5.25rem] md:w-full md:min-w-0 md:gap-1.5 md:px-1 md:py-2 md:text-foreground/80",
@@ -219,6 +275,7 @@ export function MenuComercial({
           `hidden tactil:contents` del layout: fuera de táctil no existe. */}
       {modulos.length > 0 && (
         <MenuCompleto
+          id={idMas}
           abierto={masAbierto}
           alCerrar={cerrarMas}
           alElegir={() => setMasAbierto(false)}
@@ -231,11 +288,9 @@ export function MenuComercial({
   );
 }
 
-const MARCA_MAS = "__menuMasComercial";
-const ID_MENU_MAS = "menu-mas-comercial";
-
 /** El menú completo de siempre, con los grupos y enlaces del sidebar. */
 function MenuCompleto({
+  id,
   abierto,
   alCerrar,
   alElegir,
@@ -243,6 +298,7 @@ function MenuCompleto({
   avisos,
   pathname,
 }: {
+  id: string;
   abierto: boolean;
   alCerrar: () => void;
   alElegir: () => void;
@@ -252,7 +308,7 @@ function MenuCompleto({
 }) {
   return (
     <CajonLateral
-      id={ID_MENU_MAS}
+      id={id}
       abierto={abierto}
       alCerrar={alCerrar}
       etiqueta="Menú completo"

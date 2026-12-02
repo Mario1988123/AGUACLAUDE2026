@@ -4,12 +4,17 @@ import { headers } from "next/headers";
 import { requireSession, enforcePasswordChange } from "@/shared/lib/auth/session";
 import { entradasAsistenteActivas } from "@/modules/asistente/entradas-servidor";
 import { EntradaDoble } from "@/modules/asistente/entradas-ui";
-import {
-  entradasMenuComercial,
-  menuCompletoComercial,
-  usaMenuComercial,
-} from "@/modules/asistente/menu-comercial";
+import { entradasMenuComercial, menuCompletoComercial } from "@/modules/asistente/menu-comercial";
 import { MenuComercial } from "@/modules/asistente/menu-comercial-ui";
+import {
+  entradasMenuTecnico,
+  menuCompletoTecnico,
+  menuTactilDe,
+  usaMenuTecnico,
+} from "@/modules/parte/menu-tecnico";
+import { MenuTecnico } from "@/modules/parte/menu-tecnico-ui";
+import { parteTecnicoDeEmpresa } from "@/modules/asistente/ajustes-servidor";
+import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { MODULES, defaultBottomNavKeysForRoles } from "@/shared/lib/modules";
 import { modulosVisibles } from "@/shared/lib/modulos-visibles";
 import { createClient } from "@/shared/lib/supabase/server";
@@ -179,20 +184,33 @@ export default async function TenantLayout({ children }: { children: React.React
     href: m.href,
   }));
 
-  // Menú del comercial (fase 13, 17.9): con «Visión apps = AS» y solo para el
-  // comercial. En táctil sustituye al sidebar/cajón y al BottomNav (CSS). Con
-  // «Por defecto» es false y el marco se pinta exactamente como siempre.
-  const menuComercial = asistente && usaMenuComercial(session.roles);
+  // Menú táctil (nunca los dos): el del comercial (fase 13, 17.9) con «Visión
+  // apps = AS» para todos menos el técnico puro, y el del técnico (fase 8 del
+  // parte) con AS Y `extra.parte_tecnico` para el técnico puro. En táctil
+  // sustituye al sidebar/cajón y al BottomNav (CSS). Con las llaves apagadas
+  // es null y el marco se pinta exactamente como siempre. `parte_tecnico`
+  // solo se lee si hace falta; falla cerrado (error = apagado).
+  const parteTecnico =
+    asistente && usaMenuTecnico(session.roles)
+      ? await safe(parteTecnicoDeEmpresa(createAdminClient(), session.company_id), false)
+      : false;
+  const menuTactil = menuTactilDe({ asistente, parteTecnico, roles: session.roles });
 
   return (
     <div className="flex h-dvh overflow-hidden">
       <EntradaDoble
-        activo={menuComercial}
+        activo={menuTactil !== null}
         asistente={
-          menuComercial ? (
+          menuTactil === "comercial" ? (
             <MenuComercial
               entradas={entradasMenuComercial(contextoModulos)}
               modulos={menuCompletoComercial(contextoModulos)}
+              avisos={{ chat: chatUnread, notifications: unread }}
+            />
+          ) : menuTactil === "tecnico" ? (
+            <MenuTecnico
+              entradas={entradasMenuTecnico(contextoModulos)}
+              modulos={menuCompletoTecnico(contextoModulos)}
               avisos={{ chat: chatUnread, notifications: unread }}
             />
           ) : null
@@ -226,15 +244,15 @@ export default async function TenantLayout({ children }: { children: React.React
           showTimeClock={activeModuleKeys.includes("time_tracking")}
           showNewLead={!soloTecnico}
           asistente={asistente}
-          menuComercial={menuComercial}
+          menuTactil={menuTactil !== null}
         />
         <main className="marco-px flex-1 overflow-y-auto overscroll-contain bg-background py-3 [--marco-pad:0.75rem] sm:py-4 sm:[--marco-pad:1rem] lg:py-8 lg:[--marco-pad:2rem]">
           {children}
           <BottomNavSpacer />
         </main>
       </div>
-      {/* Con el menú del comercial, en táctil el BottomNav se oculta (CSS). */}
-      <EntradaDoble activo={menuComercial} asistente={null}>
+      {/* Con un menú táctil, en táctil el BottomNav se oculta (CSS). */}
+      <EntradaDoble activo={menuTactil !== null} asistente={null}>
       <BottomNav
         unreadCount={unread}
         availableItems={availableBottomNavItems}
