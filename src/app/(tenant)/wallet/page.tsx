@@ -435,7 +435,7 @@ export default async function WalletPage({
           ) : (
             <>
               {/* MÓVIL: cards apiladas */}
-              <div className="space-y-3 lg:hidden">
+              <div className="space-y-3 xl:hidden">
                 {entries.slice(0, PAGE_SIZE).map((e) => (
                   <div
                     key={e.id}
@@ -506,7 +506,7 @@ export default async function WalletPage({
               </div>
 
               {/* DESKTOP: tabla compacta */}
-              <div className="hidden lg:block overflow-x-auto">
+              <div className="hidden xl:block overflow-x-auto">
                 <table className="w-full min-w-[800px] text-sm">
                   <thead className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
                     <tr className="border-b">

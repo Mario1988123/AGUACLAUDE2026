@@ -228,7 +228,7 @@ export default async function ContratosPage({
       <ScrollToOnMount targetId="contratos-content" />
       <div id="contratos-content" className="scroll-mt-20" />
       {/* Mobile: cards apiladas */}
-      <ul className="space-y-2 md:hidden">
+      <ul className="space-y-2 xl:hidden">
         {contracts.length === 0 ? (
           <li className="rounded-lg border bg-card p-8 text-center text-sm text-muted-foreground">
             No hay contratos con esos filtros.
@@ -302,7 +302,7 @@ export default async function ContratosPage({
       </ul>
 
       {/* Desktop: tabla densa */}
-      <div className="hidden overflow-x-auto rounded-lg border bg-card md:block">
+      <div className="hidden overflow-x-auto rounded-lg border bg-card xl:block">
         <table className="w-full min-w-[720px] text-sm">
           <thead className="bg-muted/50 text-xs uppercase tracking-wide text-muted-foreground">
             <tr>

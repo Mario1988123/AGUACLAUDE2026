@@ -99,7 +99,7 @@ export function ContractAdminActions({
             disabled={pending || (ibanIsPending && hasIban)}
             variant="success"
             size="sm"
-            className="gap-2"
+            className="h-auto min-h-9 w-full gap-2 whitespace-normal py-2"
           >
             <CheckCircle2 className="h-4 w-4" />
             Promover a firmado

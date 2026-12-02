@@ -107,7 +107,7 @@ export function SelectableCustomersTable({ customers, team, canBulkReassign }: P
       ) : (
         <>
           {/* MÓVIL: cards apiladas */}
-          <div className="space-y-3 lg:hidden">
+          <div className="space-y-3 xl:hidden">
             {customers.map((c) => (
               <CustomerCard
                 key={c.id}
@@ -119,7 +119,7 @@ export function SelectableCustomersTable({ customers, team, canBulkReassign }: P
           </div>
 
           {/* DESKTOP: tabla */}
-          <div className="hidden lg:block overflow-x-auto rounded-lg border bg-card">
+          <div className="hidden xl:block overflow-x-auto rounded-lg border bg-card">
             <table className="w-full min-w-[800px] text-sm">
               <thead className="bg-muted/50 text-xs uppercase tracking-wide text-muted-foreground">
                 <tr>

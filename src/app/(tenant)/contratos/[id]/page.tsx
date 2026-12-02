@@ -492,7 +492,7 @@ export default async function ContractDetailPage({
               <p className="text-sm text-muted-foreground">Sin productos.</p>
             ) : (
               <div className="overflow-x-auto">
-              <table className="w-full min-w-[480px] text-sm">
+              <table className="w-full min-w-[300px] text-sm">
                 <thead className="text-xs uppercase tracking-wide text-muted-foreground">
                   <tr>
                     <th className="py-2 text-left">Producto</th>

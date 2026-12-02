@@ -448,8 +448,8 @@ export default async function CustomerDetailPage({
             secundarios={[{ href: hrefAsistentePrueba({ tipo: "customer", id }), texto: "🎁 Prueba gratuita" }]}
           />
         )}
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-          <div className="min-w-0 space-y-1">
+        <div className="flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
+          <div className="min-w-0 space-y-1 xl:flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="min-w-0 break-words text-2xl font-extrabold tracking-tight sm:text-3xl">
                 {displayName}
@@ -482,7 +482,7 @@ export default async function CustomerDetailPage({
               )}
             </div>
           </div>
-          <div className="flex flex-wrap gap-2 lg:shrink-0 lg:justify-end">
+          <div className="flex flex-wrap gap-2 xl:max-w-[60%] xl:justify-end">
             <Link
               href={`/propuestas/nueva?customer_id=${id}` as never}
               className="inline-flex h-10 items-center gap-2 rounded-xl bg-emerald-600 px-4 text-sm font-bold text-white shadow-sm hover:bg-emerald-700"
