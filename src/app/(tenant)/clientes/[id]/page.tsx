@@ -177,6 +177,10 @@ export default async function CustomerDetailPage({
       ]);
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const cust = customer as any;
+      // Parte nuevo (fase 7): vacío con la subllave apagada → sin prop, como siempre.
+      const motivos = pend.get(id) ?? [];
+      const { entradasParte } = await import("@/modules/parte/entradas-servidor");
+      const partes = await entradasParte(motivos.filter((m) => m.tipo === "instalacion").map((m) => m.id));
       return (
         <FichaClienteTecnico
           nombre={displayName}
@@ -195,7 +199,8 @@ export default async function CustomerDetailPage({
             notas: (d.notes as string | null) ?? null,
           }))}
           equipos={equipos}
-          motivos={pend.get(id) ?? []}
+          motivos={motivos}
+          entradasParte={partes.size > 0 ? Object.fromEntries(partes) : undefined}
         />
       );
     }

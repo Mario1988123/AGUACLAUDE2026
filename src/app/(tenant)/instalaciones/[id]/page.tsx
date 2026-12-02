@@ -34,6 +34,8 @@ import { DividirInstalacionButton } from "@/modules/installations/dividir-instal
 import type { EquipoParaDividir } from "@/modules/installations/dividir-servidor";
 import { InstallationConfirmSendButton } from "@/modules/installations/confirm-send-button";
 import { createClient } from "@/shared/lib/supabase/server";
+import { AccesoAsistente } from "@/modules/asistente/entradas-ui";
+import { entradasParte } from "@/modules/parte/entradas-servidor";
 
 export const dynamic = "force-dynamic";
 
@@ -444,12 +446,24 @@ export default async function InstallationDetailPage({
   // instalación y se muestran como modal emergente al cargar la ficha.
   const installationAlerts = await getInstallationAlerts(id).catch(() => []);
 
+  // Parte nuevo del técnico (fase 7): solo con las dos llaves de servidor e
+  // instalación normal abierta; si no, null y la ficha queda como siempre.
+  const entradaParte = (await entradasParte([i.id])).get(i.id) ?? null;
+
   return (
     <div className="space-y-6">
       {/* Modal emergente con avisos operativos (mismo patrón que ficha
           cliente). Si no hay nada que avisar, no renderiza nada. */}
       <InstallationAlertsModal installationId={id} alerts={installationAlerts} />
       <SubjectNotificationToast subjectType="installation" subjectId={id} />
+      {entradaParte && (
+        <AccesoAsistente
+          href={entradaParte.href}
+          titulo={entradaParte.verbo === "Empezar" ? "Empezar el parte" : entradaParte.verbo}
+          detalle="Parte paso a paso. El parte clásico sigue abajo."
+          etiqueta="Parte de instalación"
+        />
+      )}
       <div className="flex flex-wrap sm:flex-nowrap items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex items-center gap-3 flex-wrap">

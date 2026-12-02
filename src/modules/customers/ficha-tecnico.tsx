@@ -17,6 +17,7 @@ import type { CustomerEquipmentRow } from "./equipment-actions";
 import { ChipModeloEquipo } from "@/modules/equipos-modelo/chip-modelo";
 import { ChipMantIncluido } from "@/modules/mant-incluido/chip-mant";
 import { textoCondiciones } from "@/modules/mant-por-maquina/logica";
+import { EnlaceParteTrabajo, type EntradaParteUi } from "@/modules/parte/entradas-ui";
 
 export interface DireccionTecnico {
   id: string;
@@ -74,6 +75,7 @@ export function FichaClienteTecnico({
   direcciones,
   equipos,
   motivos,
+  entradasParte,
 }: {
   nombre: string;
   telefono: string | null;
@@ -83,6 +85,8 @@ export function FichaClienteTecnico({
   direcciones: DireccionTecnico[];
   equipos: CustomerEquipmentRow[];
   motivos: MotivoPendiente[];
+  /** Parte nuevo (fase 7): instalación → enlace y verbo. Sin pasar, como siempre. */
+  entradasParte?: Record<string, EntradaParteUi>;
 }) {
   const tel = telefono?.replace(/[^0-9+]/g, "") || null;
   const activos = equipos.filter((e) => e.is_active);
@@ -136,8 +140,12 @@ export function FichaClienteTecnico({
                 )}
               </div>
             ) : (
-              <Link
+              <EnlaceParteTrabajo
                 key={m.id}
+                entrada={m.tipo === "instalacion" ? entradasParte?.[m.id] : null}
+                detalle={`Instalación${m.fecha ? ` · ${formatDateES(m.fecha)}` : ""}${ESTADOS[m.estado] ? ` · ${ESTADOS[m.estado]}` : ""}`}
+              >
+              <Link
                 href={
                   (m.tipo === "mantenimiento"
                     ? `/mantenimientos/${m.id}`
@@ -157,6 +165,7 @@ export function FichaClienteTecnico({
                   {ESTADOS[m.estado] ? ` · ${ESTADOS[m.estado]}` : ""}
                 </span>
               </Link>
+              </EnlaceParteTrabajo>
             ),
           )}
         </CardContent>

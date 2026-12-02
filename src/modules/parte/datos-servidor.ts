@@ -12,6 +12,8 @@ import {
 import { getTechPrepForInstallation } from "@/modules/installations/tech-prep-actions";
 import { pagosDelAlcance } from "@/modules/contracts/instalaciones-por-direccion";
 import { almacenPrincipal } from "@/modules/warehouses/origen-stock";
+import { caminoMantenimiento, condicionesDeLinea, textoCondiciones } from "@/modules/mant-por-maquina/logica";
+import type { MaintenancePlan } from "@/modules/maintenance-plans/actions";
 import type { GpsInicio, PagoParte } from "./estado";
 
 /**
@@ -39,6 +41,17 @@ export type OrigenParte = {
   hay: Record<string, number>;
 };
 
+/**
+ * Bloque «Mantenimiento» del cierre (sección 5.8), según el contrato:
+ * por máquina (lista en lectura), de siempre con mantenimiento (los dos
+ * campos de hoy) o sin mantenimiento (la oferta de plan de hoy).
+ */
+export type MantParte =
+  | { tipo: "por_maquina"; lineas: Array<{ id: string; nombre: string; texto: string }> }
+  | { tipo: "por_contrato"; periodicidad: number; meses: number }
+  | { tipo: "oferta"; planes: MaintenancePlan[] }
+  | { tipo: "nada" };
+
 export type FirmaParte = { signer_role: string; context: string | null; signer_name: string; signed_at: string };
 
 export type DatosParte = {
@@ -62,7 +75,18 @@ export type DatosParte = {
   firmas: FirmaParte[];
   /** Pagos del alcance «esta» (varias direcciones) o todos. */
   pagos: PagoParte[];
+  /** Todos los pagos del contrato, con su línea (para el selector de alcance). */
+  pagosTodos: PagoParte[];
+  /** Líneas del contrato que van en esta instalación; null = no hay selector. */
+  lineasDeEsta: string[] | null;
+  /** Solo admin y director comercial editan un cobro ya cobrado (como hoy). */
+  puedeEditarCobros: boolean;
+  mantenimiento: MantParte;
+  customerId: string | null;
   notasOficina: string | null;
+  /** Para la clave del borrador local. */
+  companyId: string;
+  userId: string;
 };
 
 type Fila = Record<string, unknown>;
@@ -132,7 +156,10 @@ export async function leerDatosParte(id: string, session: SessionClaims): Promis
 
   // Pagos y contrato.
   let pagos: PagoParte[] = [];
+  let pagosTodos: PagoParte[] = [];
+  let lineasDeEsta: string[] | null = null;
   let contratoEstado: string | null = null;
+  let mantenimiento: MantParte = { tipo: "nada" };
   let customerId = (inst.customer_id as string | null) ?? null;
   let cliente = { nombre: "Cliente", nif: null as string | null, telefono: null as string | null, email: null as string | null };
   if (contratoId) {
@@ -149,9 +176,12 @@ export async function leerDatosParte(id: string, session: SessionClaims): Promis
         .order("display_order");
     }
     pagos = (rp.data ?? []) as PagoParte[];
+    pagosTodos = pagos;
     const { data: ct } = await sb
       .from("contracts")
-      .select("customer_id, customer_snapshot, status")
+      .select(
+        "customer_id, customer_snapshot, status, maintenance_included, plan_type, maintenance_periodicity_months, maintenance_months_included, duration_months",
+      )
       .eq("id", contratoId)
       .maybeSingle();
     if (ct) {
@@ -164,9 +194,18 @@ export async function leerDatosParte(id: string, session: SessionClaims): Promis
       const c = await cobroPorInstalacionDe(admin, { companyId, contractId: contratoId, installationId: id });
       if (c) {
         const conLinea = pagos.map((p) => ({ ...p, contract_item_id: c.lineaDePago[p.id] ?? null }));
+        pagosTodos = conLinea;
+        lineasDeEsta = c.lineasDeEsta;
         pagos = pagosDelAlcance(conLinea, new Set(c.lineasDeEsta), "esta");
       }
     }
+    mantenimiento = await leerMantenimiento(admin, {
+      companyId,
+      contratoId,
+      contrato: (ct as Fila | null) ?? null,
+      lineasDeEsta,
+      customerId,
+    });
   }
 
   // Contacto del cliente con admin + company_id (con RLS el técnico lo veía vacío).
@@ -255,8 +294,87 @@ export async function leerDatosParte(id: string, session: SessionClaims): Promis
       signed_at: s.signed_at,
     })),
     pagos,
+    pagosTodos,
+    lineasDeEsta,
+    puedeEditarCobros:
+      session.is_superadmin || session.roles.includes("company_admin") || session.roles.includes("commercial_director"),
+    mantenimiento,
+    customerId,
     notasOficina: prep.notes?.trim() ? prep.notes.trim() : null,
+    companyId,
+    userId: session.user_id,
   };
+}
+
+/**
+ * Qué enseña el bloque «Mantenimiento» del cierre. Mismas reglas que el parte
+ * clásico (`installation-wizard.tsx`, paso 6 y ventana de periodicidad), con
+ * la diferencia de la sección 5.8: un contrato por máquina NO pregunta nada
+ * (evita D5), solo enseña las condiciones de cada línea.
+ */
+async function leerMantenimiento(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  admin: any,
+  o: {
+    companyId: string;
+    contratoId: string;
+    contrato: Fila | null;
+    lineasDeEsta: string[] | null;
+    customerId: string | null;
+  },
+): Promise<MantParte> {
+  const ct = o.contrato;
+  if (!ct) return { tipo: "nada" };
+  try {
+    const { leerLineasMantContrato } = await import("@/modules/mant-por-maquina/datos");
+    const lineas = await leerLineasMantContrato(admin, o.contratoId);
+    if (lineas && caminoMantenimiento(lineas) === "por_maquina") {
+      const deEsta = o.lineasDeEsta ? lineas.filter((l) => o.lineasDeEsta!.includes(l.id)) : lineas;
+      const { data: nombres } = await admin
+        .from("contract_items")
+        .select("id, product_name_snapshot")
+        .eq("contract_id", o.contratoId)
+        .eq("company_id", o.companyId);
+      const nombre = new Map<string, string>(
+        ((nombres ?? []) as Array<{ id: string; product_name_snapshot: string | null }>).map((r) => [
+          r.id,
+          r.product_name_snapshot ?? "Equipo",
+        ]),
+      );
+      return {
+        tipo: "por_maquina",
+        lineas: deEsta.map((l) => ({
+          id: l.id,
+          nombre: nombre.get(l.id) ?? "Equipo",
+          texto: textoCondiciones(condicionesDeLinea(l)) ?? "Sin condiciones de mantenimiento",
+        })),
+      };
+    }
+  } catch (e) {
+    console.error("[parte] mantenimiento por máquina:", e);
+  }
+
+  const num = (v: unknown) => (v == null || !Number.isFinite(Number(v)) ? null : Number(v));
+  if (ct.maintenance_included) {
+    // Mismos valores por defecto que la ventana del clásico.
+    return {
+      tipo: "por_contrato",
+      periodicidad: num(ct.maintenance_periodicity_months) ?? 6,
+      meses: num(ct.maintenance_months_included) ?? num(ct.duration_months) ?? 12,
+    };
+  }
+
+  // Sin mantenimiento: la oferta de plan con las condiciones de hoy (no en
+  // alquiler activo; hace falta cliente y algún plan).
+  const alquilerActivo = ct.plan_type === "rental" && ct.status !== "completed" && ct.status !== "cancelled";
+  if (alquilerActivo || !o.customerId) return { tipo: "nada" };
+  try {
+    const { listMaintenancePlans } = await import("@/modules/maintenance-plans/actions");
+    const planes = await listMaintenancePlans();
+    return planes.length > 0 ? { tipo: "oferta", planes } : { tipo: "nada" };
+  } catch {
+    return { tipo: "nada" };
+  }
 }
 
 /**

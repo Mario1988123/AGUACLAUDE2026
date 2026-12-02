@@ -31,6 +31,7 @@ export function Armazon({
   children,
   textoClasico,
   accionesCabecera,
+  unidadFaltan,
 }: {
   migas: string;
   titulo: string;
@@ -55,7 +56,11 @@ export function Armazon({
   /** Hueco a la derecha de la segunda fila (Pausa, Incidencia…). Sin pasar,
    *  la segunda fila queda exactamente como antes. */
   accionesCabecera?: ReactNode;
+  /** Palabra de «Faltan N …» en singular y plural; sin pasar, «dato» y
+   *  «datos» (el parte pasa «cosa» y «cosas»). */
+  unidadFaltan?: [string, string];
 }) {
+  const [uno, varios] = unidadFaltan ?? ["dato", "datos"];
   return (
     <div
       className={cn(
@@ -95,7 +100,7 @@ export function Armazon({
               <>
                 <AlertCircle aria-hidden className="h-4 w-4 text-amber-600" />
                 <span className="text-foreground">
-                  {faltan === 1 ? "Falta 1 dato" : `Faltan ${faltan} datos`}
+                  {faltan === 1 ? `Falta 1 ${uno}` : `Faltan ${faltan} ${varios}`}
                 </span>
               </>
             ) : (

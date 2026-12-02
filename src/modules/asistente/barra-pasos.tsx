@@ -26,14 +26,33 @@ export function BarraPasos({
   const lista = useRef<HTMLOListElement>(null);
 
   // Deja el paso actual a la vista moviendo solo la barra (no la página).
+  // La barra ancla al principio de cada paso (snap-start): si el
+  // desplazamiento no cae en un anclaje, el navegador lo recoloca y el paso
+  // actual se quedaba cortado a la derecha (visto a 390 px). Por eso se
+  // desplaza siempre a un anclaje: el primero que deja el paso actual entero
+  // a la vista, para enseñar también los anteriores que quepan.
   useEffect(() => {
     const ol = lista.current;
-    const boton = ol?.querySelector<HTMLElement>('[aria-current="step"]');
-    if (!ol || !boton) return;
-    const izq = boton.offsetLeft - ol.offsetLeft;
-    const der = izq + boton.offsetWidth;
-    if (izq < ol.scrollLeft) ol.scrollLeft = Math.max(0, izq - 12);
-    else if (der > ol.scrollLeft + ol.clientWidth) ol.scrollLeft = der - ol.clientWidth + 12;
+    if (!ol) return;
+    const colocar = () => {
+      const items = Array.from(ol.children) as HTMLElement[];
+      const i = items.findIndex((li) => li.querySelector('[aria-current="step"]'));
+      if (i < 0) return;
+      const caja = ol.getBoundingClientRect();
+      const actualLi = items[i]!.getBoundingClientRect();
+      if (actualLi.left >= caja.left && actualLi.right <= caja.right) return;
+      for (let k = 0; k <= i; k++) {
+        const desde = items[k]!.getBoundingClientRect().left - caja.left;
+        if (actualLi.right - desde <= caja.right - 12 || k === i) {
+          ol.scrollLeft += desde;
+          return;
+        }
+      }
+    };
+    colocar();
+    // Tras pintar (fuentes y anchos ya puestos), otra vez.
+    const id = requestAnimationFrame(colocar);
+    return () => cancelAnimationFrame(id);
   }, [actual]);
 
   return (

@@ -30,9 +30,6 @@ export const PASOS_PARTE: PasoAsistente[] = [
   { id: 6, etiqueta: "Cierre" },
 ];
 
-/** Pasos que esta tanda pinta; del 4 en adelante, «Sigue en el parte clásico». */
-export const ULTIMO_PASO_HECHO_AQUI = 3;
-
 export type PagoParte = {
   id: string;
   concept: string;
@@ -331,4 +328,60 @@ export function lineaOrigen(o: {
     texto: `En ${donde} ${o.hay === 0 ? "no queda ninguno" : o.hay === 1 ? "solo queda 1" : `solo quedan ${o.hay}`}. Al cerrar te preguntará de dónde lo has cogido.`,
     falta: true,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Paso 4 · Cobro: tres grupos y el total de hoy (sección 5.6, Regla del Total)
+// ---------------------------------------------------------------------------
+
+export type GruposCobro<T extends PagoParte = PagoParte> = {
+  /** Pendientes que se cobran en la visita (o que hay que gestionar). */
+  hoy: T[];
+  /** Pendientes domiciliados: los cobra administración por el banco. */
+  domiciliado: T[];
+  /** Dejados para la oficina en un cierre anterior. */
+  oficina: T[];
+  /** Ya cobrados o validados (lectura). */
+  cobrado: T[];
+  /** Suma de «A cobrar hoy», en céntimos. */
+  totalHoyCents: number;
+};
+
+/**
+ * Reparte los pagos del alcance en los grupos del paso de cobro. Misma
+ * lectura que `CollectInline` (`esPagoDomiciliado`: pendiente + direct_debit)
+ * y que el cierre (`cobrar_en_oficina`). No decide nada de negocio: solo
+ * dónde se pinta cada pago.
+ */
+export function gruposCobro<T extends PagoParte>(pagos: T[]): GruposCobro<T> {
+  const g: GruposCobro<T> = { hoy: [], domiciliado: [], oficina: [], cobrado: [], totalHoyCents: 0 };
+  for (const p of pagos) {
+    if (p.status !== "pending") g.cobrado.push(p);
+    else if (p.method === "direct_debit") g.domiciliado.push(p);
+    else if (p.cobrar_en_oficina) g.oficina.push(p);
+    else {
+      g.hoy.push(p);
+      g.totalHoyCents += Math.max(0, p.amount_cents);
+    }
+  }
+  return g;
+}
+
+// ---------------------------------------------------------------------------
+// Entradas (fase 7): el verbo real del botón (Regla del Verbo)
+// ---------------------------------------------------------------------------
+
+/**
+ * «Empezar», «Seguir · paso 4 Cobro» o «Reanudar». `paso` es el que daría
+ * `pasoDeParte` (solo hace falta si está en curso). Null si la instalación no
+ * se puede abrir en el parte nuevo (cerrada, cancelada, parada…).
+ */
+export function verboEntrada(status: string, paso: number | null): string | null {
+  if (status === "scheduled") return "Empezar";
+  if (status === "paused") return "Reanudar";
+  if (status === "in_progress") {
+    const p = PASOS_PARTE.find((x) => x.id === paso);
+    return p ? `Seguir · paso ${p.id} ${p.etiqueta}` : "Seguir";
+  }
+  return null;
 }

@@ -45,14 +45,17 @@ export function AccesoAsistente({
   titulo,
   detalle,
   secundarios = [],
+  etiqueta = "Asistente de venta",
 }: {
   href: string;
   titulo: string;
   detalle: string;
   secundarios?: Array<{ href: string; texto: string }>;
+  /** Nombre accesible del bloque (el parte del técnico pasa el suyo). */
+  etiqueta?: string;
 }) {
   return (
-    <nav aria-label="Asistente de venta" className="hidden flex-col gap-2 tactil:flex sm:flex-row">
+    <nav aria-label={etiqueta} className="hidden flex-col gap-2 tactil:flex sm:flex-row">
       <Link
         href={href as never}
         prefetch={false}
