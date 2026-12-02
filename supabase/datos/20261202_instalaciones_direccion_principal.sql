@@ -21,10 +21,6 @@ with destino as (
   select i.id,
          coalesce(
            (select a.id from public.addresses a
-             where a.id = c.installation_address_id
-               and a.customer_id = i.customer_id
-               and a.deleted_at is null),
-           (select a.id from public.addresses a
              where a.customer_id = i.customer_id
                and a.company_id = i.company_id
                and a.deleted_at is null

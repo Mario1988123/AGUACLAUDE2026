@@ -34,16 +34,21 @@ export async function direccionPorDefectoDeContrato(
   admin: any,
   p: { companyId: string; contractId: string; customerId: string | null },
 ): Promise<string | null> {
-  const { data: contrato } = await admin
+  // OJO: `contracts` NO tiene installation_address_id (comprobado en
+  // producción el 2026-12-02; solo proposal_items, contract_items y
+  // free_trials). Pedirla hacía fallar la consulta en silencio y, sin
+  // cliente, la instalación nacía sin dirección. Se lee solo el cliente.
+  const { data: contrato, error } = await admin
     .from("contracts")
-    .select("installation_address_id, customer_id")
+    .select("customer_id")
     .eq("id", p.contractId)
     .eq("company_id", p.companyId)
     .maybeSingle();
-  const c = contrato as { installation_address_id: string | null; customer_id: string | null } | null;
+  if (error) console.error("[direccionPorDefectoDeContrato]", error.message);
+  const c = contrato as { customer_id: string | null } | null;
   const direcciones = await direccionesDelCliente(admin, p.companyId, p.customerId ?? c?.customer_id ?? null);
   return elegirDireccionInstalacion({
-    direccionContratoId: c?.installation_address_id ?? null,
+    direccionContratoId: null,
     direcciones,
   });
 }
