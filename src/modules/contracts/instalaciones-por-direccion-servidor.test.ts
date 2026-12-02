@@ -163,7 +163,7 @@ describe("crearInstalacionesPorDireccion: el caso de siempre no cambia", () => {
   });
 
   it("con el interruptor apagado no hace nada aunque el contrato diga 'por_direccion'", async () => {
-    const b = escenario({ reparto: "por_direccion", ajustes: [{ company_id: "co", extra: { vision_apps: "as" } }] });
+    const b = escenario({ reparto: "por_direccion", ajustes: [{ company_id: "co", extra: { vision_apps: "as", multi_direccion: false } }] });
     expect(await llamar(b.db)).toBe(false);
     expect(b.inserts).toHaveLength(0);
   });

@@ -50,14 +50,12 @@ export function extraConVisionApps(extra: unknown, vision: VisionApps): Record<s
 
 /**
  * Interruptor «Varias direcciones» (fase 14, secciones 5.6, 10 y 17.2):
- * `company_settings.extra.multi_direccion`. Va APAGADO para todas las
- * empresas y no tiene pantalla: se enciende con SQL (solo después de
- * comprobar en producción la columna proposal_items.installation_address_id).
- *
- * FALLA CERRADO: solo cuenta como encendido el booleano `true` y además con
- * «Visión apps» en AS (sin asistente no hay dónde elegir direcciones).
+ * `company_settings.extra.multi_direccion`. ENCENDIDO por defecto en todas
+ * las empresas (decisión de Mario, 2026-12-02); solo se apaga con el booleano
+ * `false` explícito. Exige además «Visión apps» en AS (sin asistente no hay
+ * dónde elegir direcciones). Un contrato con una sola dirección sigue igual.
  */
 export function multiDireccionDesdeExtra(extra: unknown): boolean {
   if (visionAppsDesdeExtra(extra) !== "as") return false;
-  return (extra as Record<string, unknown>).multi_direccion === true;
+  return (extra as Record<string, unknown>).multi_direccion !== false;
 }
