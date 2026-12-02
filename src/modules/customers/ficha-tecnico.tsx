@@ -16,6 +16,7 @@ import type { MotivoPendiente } from "@/shared/lib/auth/role-scope";
 import type { CustomerEquipmentRow } from "./equipment-actions";
 import { ChipModeloEquipo } from "@/modules/equipos-modelo/chip-modelo";
 import { ChipMantIncluido } from "@/modules/mant-incluido/chip-mant";
+import { textoCondiciones } from "@/modules/mant-por-maquina/logica";
 
 export interface DireccionTecnico {
   id: string;
@@ -238,6 +239,9 @@ export function FichaClienteTecnico({
                 <div className="my-1">
                   <ChipMantIncluido mant={e.mant} />
                 </div>
+              )}
+              {e.mant_maquina && e.modelo?.tipo !== "horeca" && (
+                <p className="text-muted-foreground">{textoCondiciones(e.mant_maquina)}</p>
               )}
               <p className="text-muted-foreground">
                 {e.serial_number ? `N.º serie ${e.serial_number}` : "Sin n.º de serie"}

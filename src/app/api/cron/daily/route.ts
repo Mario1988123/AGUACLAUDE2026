@@ -24,6 +24,7 @@ import {
   sumarMesesClave,
   sumarMesesMadrid,
 } from "@/modules/scheduling/fechas-madrid";
+import { caminoDeContrato } from "@/modules/mant-por-maquina/datos";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -1193,6 +1194,10 @@ export async function GET(req: NextRequest) {
         .in("status", ["scheduled", "in_progress", "preprogrammed", "needs_callback"])
         .gte("scheduled_at", todayDate2);
       if ((count ?? 0) > 0) continue;
+      // Mantenimiento por máquina (2026-12-02): esos contratos ya programan
+      // la serie de cada máquina (4a-bis) con sus propias condiciones; aquí
+      // se crearía una visita sin máquina fuera de ellas. Solo los de siempre.
+      if ((await caminoDeContrato(admin, c.id)) !== "por_contrato") continue;
       // Crear próximo job a 6 meses del último completado (o desde service_start_date).
       const { data: last } = await admin
         .from("maintenance_jobs")

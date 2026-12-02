@@ -23,6 +23,8 @@ import {
   type EstadoCobro,
 } from "@/modules/mant-incluido/bloque-cobro";
 import { centimosAEuros, totalConIva } from "@/modules/mant-incluido/logica";
+import { BloqueDecisionCobro } from "@/modules/mant-por-maquina/bloque-decision";
+import type { DecisionCierre } from "@/modules/mant-por-maquina/logica";
 
 interface ProductOpt {
   id: string;
@@ -47,7 +49,9 @@ export function MaintenanceCompleteForm({
   maintenancePlans,
   identificacionPendiente = false,
   pedirAlcance = false,
-  cobro = null,
+  cobro: cobroBase = null,
+  decisionCobro = null,
+  motivoVisita = null,
 }: {
   maintenanceId: string;
   products: ProductOpt[];
@@ -59,6 +63,11 @@ export function MaintenanceCompleteForm({
   /** Cobro de la visita (mantenimientos incluidos). Null = no se cobra o
    *  migración sin aplicar: el formulario queda como siempre. */
   cobro?: ConfigCobroCierre | null;
+  /** Visita extra «pendiente de decidir»: cobro si se cobra / si es garantía.
+   *  Null = visita normal (el formulario queda como siempre). */
+  decisionCobro?: { siSeCobra: ConfigCobroCierre | null; siGarantia: ConfigCobroCierre | null } | null;
+  /** Motivo de la visita extra (se enseña junto a la decisión). */
+  motivoVisita?: string | null;
   /** Planes de mantenimiento disponibles — usados si la visita actual
    *  es la última del contrato y el técnico quiere ofrecer renovación. */
   maintenancePlans?: MaintenancePlanOpt[];
@@ -68,6 +77,16 @@ export function MaintenanceCompleteForm({
   const [alcance, setAlcance] = useState<"solo_filtros" | "filtros_membrana" | null>(null);
   const [alcanceMotivo, setAlcanceMotivo] = useState("");
   const faltaAlcance = pedirAlcance && !alcance;
+  // Visita extra: hasta que se elige «Se cobra» / «Garantía» no hay cobro.
+  const [decision, setDecision] = useState<DecisionCierre | null>(null);
+  const faltaDecision = !!decisionCobro && !decision;
+  const cobro = decisionCobro
+    ? decision === "cobrar"
+      ? decisionCobro.siSeCobra
+      : decision === "garantia"
+        ? decisionCobro.siGarantia
+        : null
+    : cobroBase;
   const [estadoCobro, setEstadoCobro] = useState<EstadoCobro>(COBRO_INICIAL);
   const errCobro = errorCobro(cobro, alcance, estadoCobro);
   // Cambiar la tarifa recalcula el importe prerrellenado (sigue siendo editable).
@@ -113,6 +132,7 @@ export function MaintenanceCompleteForm({
             ? { alcance }
             : {}),
         ...(hayQueCobrar(cobro, alcance) ? { cobro: cobroParaEnviar(estadoCobro) } : {}),
+        ...(decisionCobro && decision ? { decision_cobro: decision } : {}),
       });
       if (!res.ok) {
         notify.error("No se pudo completar", res.error);
@@ -173,6 +193,10 @@ export function MaintenanceCompleteForm({
 
   return (
     <div className="space-y-4">
+      {decisionCobro && (
+        <BloqueDecisionCobro valor={decision} onChange={setDecision} motivo={motivoVisita} />
+      )}
+
       {pedirAlcance && (
         <div className="space-y-2">
           <Label className="text-sm font-bold uppercase tracking-wide">
@@ -287,18 +311,20 @@ export function MaintenanceCompleteForm({
         />
       </div>
 
-      {(identificacionPendiente || faltaAlcance || errCobro) && (
+      {(identificacionPendiente || faltaDecision || faltaAlcance || errCobro) && (
         <p className="text-center text-sm font-semibold text-amber-700">
           {identificacionPendiente
             ? "Identifica el equipo para poder cerrar"
-            : faltaAlcance
+            : faltaDecision
+              ? "Elige si la visita se cobra o entra en garantía"
+              : faltaAlcance
               ? "Elige si cambias solo filtros o filtros + membrana"
               : errCobro}
         </p>
       )}
       <Button
         onClick={submit}
-        disabled={pending || identificacionPendiente || faltaAlcance || !!errCobro}
+        disabled={pending || identificacionPendiente || faltaDecision || faltaAlcance || !!errCobro}
         size="lg"
         className="w-full"
       >

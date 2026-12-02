@@ -2,6 +2,7 @@ import "server-only";
 import { createAdminClient } from "@/shared/lib/supabase/admin";
 import type { SessionClaims } from "@/shared/lib/auth/session";
 import { cargarMantVisita, type MantVisita } from "./datos";
+import type { DecisionCierre } from "@/modules/mant-por-maquina/logica";
 import {
   ETIQUETA_TARIFA,
   diferenciaMembrana,
@@ -59,8 +60,10 @@ export async function prepararCobroCierre(
   customerId: string,
   tarifa: Tarifa | null | undefined,
   cobro: CobroEntrada | null | undefined,
+  /** Visita extra «pendiente de decidir»: lo que se elige al cerrarla. */
+  decisionCobro?: DecisionCierre | null,
 ): Promise<PreparadoCobro> {
-  const visita = await cargarMantVisita(companyId, jobId);
+  const visita = await cargarMantVisita(companyId, jobId, decisionCobro ?? null);
   if (!visita) return { plan: { tipo: "nada" }, visita };
   const ef = visita.pagoEfectivo;
   const r = visita.resumen;

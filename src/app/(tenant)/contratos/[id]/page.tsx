@@ -115,6 +115,11 @@ export default async function ContractDetailPage({
     "@/modules/contracts/instalaciones-por-direccion-servidor"
   );
   const dirPorLinea = await direccionesDeLineasContrato(await createClient(), id);
+  // Mantenimiento por máquina (2026-12-02): condiciones de cada línea; null =
+  // contrato de siempre (se ve como hasta ahora).
+  const { condicionesDeLineasContrato } = await import("@/modules/mant-por-maquina/datos");
+  const { textoCondiciones } = await import("@/modules/mant-por-maquina/logica");
+  const mantPorLinea = await condicionesDeLineasContrato(await createClient(), id);
   // Scope check: nivel 2/3 solo puede ver contratos de su scope. Si
   // alguien escribe el ID en la URL y el contrato no pertenece a sus
   // visibleUserIds (created_by ó assigned_user_id), 404.
@@ -504,6 +509,11 @@ export default async function ContractDetailPage({
                         {dirPorLinea?.get(it.id) && (
                           <span className="block text-xs text-muted-foreground">
                             Se instala en: {dirPorLinea.get(it.id)}
+                          </span>
+                        )}
+                        {mantPorLinea?.get(it.id) && (
+                          <span className="block text-xs text-muted-foreground">
+                            {textoCondiciones(mantPorLinea.get(it.id) ?? null)}
                           </span>
                         )}
                       </td>

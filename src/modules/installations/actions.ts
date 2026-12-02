@@ -1959,6 +1959,8 @@ export async function completeInstallation(input: unknown) {
       (a, b) => (a.parent_item_id ? 1 : 0) - (b.parent_item_id ? 1 : 0),
     );
     const eqIdByItem = new Map<string, string>(); // installation_item.id -> 1er equipo creado
+    // Mantenimiento por máquina: equipos creados por línea (display_order).
+    const maquinasCreadas: Array<{ displayOrder: number | null; equipoIds: string[] }> = [];
     for (const it of ordered) {
       const qty = Math.max(1, it.quantity ?? 1);
       const parentEqId = it.parent_item_id ? eqIdByItem.get(it.parent_item_id) ?? null : null;
@@ -2013,6 +2015,7 @@ export async function completeInstallation(input: unknown) {
       if (!ins.error) {
         const created = (ins.data ?? []) as Array<{ id: string }>;
         if (created[0]) eqIdByItem.set(it.id, created[0].id);
+        maquinasCreadas.push({ displayOrder: it.display_order ?? null, equipoIds: created.map((c) => c.id) });
       } else {
         console.error("[completeInstallation] customer_equipment insert:", ins.error.message);
         await recordInstallDataIssue(
@@ -2028,6 +2031,22 @@ export async function completeInstallation(input: unknown) {
             error: ins.error.message,
           },
         );
+      }
+    }
+
+    // Mantenimiento por máquina (2026-12-02): cada máquina recibe las
+    // condiciones de su línea del contrato. Solo en contratos «por máquina»;
+    // fail-soft (la programación usa la línea como respaldo).
+    if (i.contract_id && maquinasCreadas.length > 0) {
+      try {
+        const { copiarCondicionesAMaquinas } = await import("@/modules/mant-por-maquina/datos");
+        await copiarCondicionesAMaquinas(admin, {
+          companyId: session.company_id!,
+          contractId: i.contract_id,
+          maquinas: maquinasCreadas,
+        });
+      } catch (e) {
+        console.error("[completeInstallation] condiciones de mantenimiento:", e);
       }
     }
   }
@@ -2047,6 +2066,27 @@ export async function completeInstallation(input: unknown) {
     );
     yaActivadoPorOtra = await otraInstalacionCompletada(admin, i.contract_id, parsed.id);
   }
+  // Mantenimiento por máquina: la serie de cada máquina se ancla al inicio
+  // del contrato (service_start_date). En estos contratos, si otra
+  // instalación normal ya está completada (con o sin reparto por dirección),
+  // esta no mueve la fecha de inicio: moverla desplazaría el calendario de
+  // las máquinas ya instaladas y crearía visitas duplicadas.
+  let porMaquina = false;
+  if (i.contract_id) {
+    const { caminoDeContrato } = await import("@/modules/mant-por-maquina/datos");
+    porMaquina = (await caminoDeContrato(admin, i.contract_id)) === "por_maquina";
+    if (porMaquina && !yaActivadoPorOtra) {
+      const { instalacionesDelContrato } = await import(
+        "@/modules/contracts/instalaciones-por-direccion-servidor"
+      );
+      const { hayOtraInstalacionCompletada } = await import(
+        "@/modules/contracts/instalaciones-por-direccion"
+      );
+      const filas = await instalacionesDelContrato(admin, i.contract_id);
+      yaActivadoPorOtra = filas ? hayOtraInstalacionCompletada(filas, parsed.id) : false;
+    }
+  }
+  let mantProgramado = false;
   if (i.contract_id && !yaActivadoPorOtra) {
     const todayIso = now.toISOString().slice(0, 10);
     const startIso = parsed.service_start_date ?? todayIso;
@@ -2066,6 +2106,17 @@ export async function completeInstallation(input: unknown) {
       ((updated ?? []) as Array<{ id: string; status: string }>).some((r) => r.status === "active");
     if (wasActivatedNow) {
       await autoScheduleMaintenanceForContract(i.contract_id);
+      mantProgramado = true;
+    }
+  }
+  // Mantenimiento por máquina: CADA instalación programa las máquinas que
+  // acaba de dejar (también la 2ª de un contrato por dirección), anclado al
+  // inicio del contrato. Idempotente: las ya programadas no se repiten.
+  if (i.contract_id && porMaquina && !mantProgramado) {
+    try {
+      await autoScheduleMaintenanceForContract(i.contract_id);
+    } catch (e) {
+      console.error("[completeInstallation] mantenimiento por máquina:", e);
     }
   }
 

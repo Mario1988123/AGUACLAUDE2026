@@ -19,6 +19,15 @@ import {
   tipoSinMantenimiento,
   type EquipoCandidatoMant,
 } from "@/shared/lib/packs/complemento";
+import {
+  condicionesDeMaquina,
+  planSerieMaquinas,
+  totalVisitasCobertura,
+  type MaquinaMantCols,
+  type MaquinaSerie,
+  type VisitaExistenteMaquina,
+} from "@/modules/mant-por-maquina/logica";
+import { caminoDeContrato, leerLineasMantContrato } from "@/modules/mant-por-maquina/datos";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = any;
@@ -142,6 +151,116 @@ export async function equipoSinMantenimientoPropio(
   }
 }
 
+const ESTADOS_VIVOS_O_HECHOS = [
+  "preprogrammed",
+  "needs_callback",
+  "scheduled",
+  "in_progress",
+  "completed",
+  "cancelled",
+  "rescheduled",
+];
+
+/**
+ * Camino «por máquina» (contratos nuevos, 2026-12-02): cada máquina del
+ * contrato con mantenimiento incluido tiene su serie, anclada a
+ * service_start_date del contrato, sin visitas anteriores a su instalación.
+ * Horeca y extras del pack no llevan serie propia. Duplicados: por máquina,
+ * ±7 días con la fecha actual u original. Si no se pueden leer las visitas
+ * existentes, no se crea nada.
+ */
+async function programarPorMaquina(
+  a: Admin,
+  c: { id: string; company_id: string; customer_id: string; service_start_date: string | null },
+  mesesContrato: number,
+  monthsAhead: number,
+): Promise<number> {
+  const { data: inst, error: instErr } = await a
+    .from("installations")
+    .select("id")
+    .eq("company_id", c.company_id)
+    .eq("contract_id", c.id);
+  if (instErr) return 0;
+  const instIds = ((inst ?? []) as Array<{ id: string }>).map((i) => i.id);
+  if (instIds.length === 0) return 0;
+
+  const { data: eqs, error: eqErr } = await a
+    .from("customer_equipment")
+    .select(
+      "id, product_id, installed_at, contract_item_id, mant_incluido_contrato, mant_periodicidad_meses, mant_meses_incluidos, mant_hasta, mant_precio_contrato_cents",
+    )
+    .eq("company_id", c.company_id)
+    .eq("is_active", true)
+    .in("installation_id", instIds);
+  if (eqErr) return 0;
+  type FilaEq = MaquinaMantCols & {
+    id: string;
+    product_id: string | null;
+    installed_at: string | null;
+    contract_item_id: string | null;
+  };
+  const filas = (eqs ?? []) as FilaEq[];
+  if (filas.length === 0) return 0;
+
+  // Tipo y rol en el pack (Horeca y extras sin serie propia).
+  const candidatos = await aCandidatos(
+    c.company_id,
+    await leerEquiposMant(a, (q) => q.eq("company_id", c.company_id).in("id", filas.map((f) => f.id))),
+  );
+  const candPorId = new Map(candidatos.map((k) => [k.id, k]));
+  const lineas = await leerLineasMantContrato(a, c.id);
+  const lineaPorId = new Map((lineas ?? []).map((l) => [l.id, l]));
+
+  const maquinas: MaquinaSerie[] = filas.map((f) => {
+    const k = candPorId.get(f.id);
+    const esExtra =
+      k?.pack_role === "extra" || (k?.parent_equipment_id != null && k?.pack_role !== "complemento");
+    return {
+      id: f.id,
+      installedAt: f.installed_at,
+      condiciones: condicionesDeMaquina(f, f.contract_item_id ? lineaPorId.get(f.contract_item_id) : null),
+      sinMantenimiento: tipoSinMantenimiento(k?.tipo) || esExtra,
+    };
+  });
+
+  const { data: existing, error: errExisting } = await a
+    .from("maintenance_jobs")
+    .select("customer_equipment_id, scheduled_at, original_scheduled_at")
+    .eq("company_id", c.company_id)
+    .in("customer_equipment_id", filas.map((f) => f.id))
+    .in("status", ESTADOS_VIVOS_O_HECHOS);
+  if (errExisting) return 0;
+
+  const ahora = new Date();
+  const plan = planSerieMaquinas({
+    ancla: new Date(c.service_start_date!),
+    ahora,
+    hasta: sumarMesesMadrid(ahora, monthsAhead),
+    maquinas,
+    existentes: (existing ?? []) as VisitaExistenteMaquina[],
+    mesesPorDefecto: mesesContrato,
+  });
+  if (plan.length === 0) return 0;
+
+  const jobs = plan.map((p) => ({
+    company_id: c.company_id,
+    customer_id: c.customer_id,
+    customer_equipment_id: p.equipoId,
+    contract_id: c.id,
+    kind: "contracted",
+    status: "preprogrammed" as const,
+    scheduled_at: p.fecha.toISOString(),
+    original_scheduled_at: p.fecha.toISOString(),
+    is_charged: false,
+  }));
+  const { error } = await a.from("maintenance_jobs").insert(jobs);
+  if (error) {
+    console.error("[auto-schedule] serie por máquina:", error.message);
+    return 0;
+  }
+  return jobs.length;
+}
+
 /**
  * Garantiza que un contrato con mantenimiento incluido tiene preprogrammed
  * (en estado `preprogrammed`) los mantenimientos que caen en los próximos
@@ -196,7 +315,15 @@ export async function ensureMaintenanceWindow(
     service_start_date: string | null;
     created_at: string;
   };
-  if (!c.maintenance_included || !c.maintenance_periodicity_months) return 0;
+  if (!c.maintenance_included) return 0;
+
+  // Mantenimiento por máquina (2026-12-02): los contratos creados con
+  // condiciones por línea programan la serie de CADA máquina; los de siempre,
+  // la serie del contrato como hasta ahora. Nunca las dos en el mismo
+  // contrato. Si no se pudo saber el camino, no se crea nada en esta pasada.
+  const camino = await caminoDeContrato(a, c.id);
+  if (camino === "desconocido") return 0;
+  if (camino === "por_contrato" && !c.maintenance_periodicity_months) return 0;
 
   // No regenerar mantenimientos si el cliente está dado de baja / inactivo
   // (flujo "Borrar cliente": dejó de querer nuestro servicio). Sin este freno,
@@ -215,11 +342,16 @@ export async function ensureMaintenanceWindow(
   }
 
   const totalMonths = c.maintenance_months_included ?? c.duration_months ?? 12;
-  const periodicity = c.maintenance_periodicity_months;
+
+  if (camino === "por_maquina") {
+    if (!c.service_start_date) return 0;
+    return programarPorMaquina(a, c, totalMonths, monthsAhead);
+  }
+
+  const periodicity = c.maintenance_periodicity_months!;
 
   // Calcular cuántas visitas tiene el contrato en total (regla cobertura).
-  let totalJobs = Math.floor(totalMonths / periodicity);
-  if (totalMonths % periodicity === 0 && totalJobs > 0) totalJobs -= 1;
+  const totalJobs = totalVisitasCobertura(totalMonths, periodicity);
   if (totalJobs <= 0) return 0;
 
   // [decide] Sin fecha de inicio de servicio no se programa nada. Antes se

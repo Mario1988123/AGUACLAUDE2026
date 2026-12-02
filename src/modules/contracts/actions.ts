@@ -13,6 +13,7 @@ import { leerOrigenPack, relinkCopiedItems } from "@/shared/lib/packs/link-items
 import { copiarDireccionesAlContrato } from "@/modules/proposals/direccion-lineas";
 import { columnaLineaPago } from "./instalaciones-por-direccion";
 import { esPackRole, lineaQueLlevaMantenimiento } from "@/shared/lib/packs/complemento";
+import { columnasLineaContrato } from "@/modules/mant-por-maquina/logica";
 import { toActionError } from "@/shared/lib/actions/safe-error";
 import { siguienteReferencia } from "@/modules/scheduling/referencias";
 import { mesMadrid } from "@/modules/scheduling/fechas-madrid";
@@ -478,6 +479,9 @@ async function crearContratoDesdePropuesta(
   // Mismo patrón defensivo que arriba: si la migración 20260503340000 no
   // está aplicada en BD, retry con columnas básicas.
   let items: unknown[] | null = null;
+  // true si la propuesta no trae columnas de mantenimiento (BD muy antigua):
+  // entonces las líneas del contrato tampoco llevan condiciones por máquina.
+  let propuestaSinMant = false;
   {
     const r = await supabase
       .from("proposal_items")
@@ -496,6 +500,7 @@ async function crearContratoDesdePropuesta(
         .eq("proposal_id", p.id)
         .order("display_order");
       // Hidratar con valores por defecto (instalación incluida, sin mantenimiento)
+      propuestaSinMant = true;
       items = ((r2.data ?? []) as Array<Record<string, unknown>>).map((it) => ({
         ...it,
         installation_included: true,
@@ -549,10 +554,33 @@ async function crearContratoDesdePropuesta(
       unit_price_cents: it.unit_price_cash_cents ?? 0,
       display_order: idx,
     }));
-    const { data: insertedContractItems, error: itemsInsErr } = await supabase
+    // Mantenimiento por máquina (2026-12-02): cada línea lleva sus
+    // condiciones de mantenimiento en el MISMO insert (todas o ninguna). Sin
+    // la migración, se reintenta sin ellas y el contrato sigue el camino de
+    // siempre (por contrato). La copia al contrato de más abajo se mantiene.
+    const ahoraMant = new Date();
+    const rowsConMant = propuestaSinMant
+      ? rows
+      : rows.map((r, idx) => ({
+          ...r,
+          ...columnasLineaContrato(ps[idx]!, ahoraMant, durationMonths ?? null),
+        }));
+    let insItems = await supabase
       .from("contract_items")
-      .insert(rows as never)
+      .insert(rowsConMant as never)
       .select("id, display_order");
+    if (
+      insItems.error &&
+      /maintenance_|42703|schema cache|Could not find/i.test(
+        `${insItems.error.code ?? ""} ${insItems.error.message ?? ""}`,
+      )
+    ) {
+      insItems = await supabase
+        .from("contract_items")
+        .insert(rows as never)
+        .select("id, display_order");
+    }
+    const { data: insertedContractItems, error: itemsInsErr } = insItems;
     if (itemsInsErr) {
       await deshacerContrato(`líneas del contrato (${itemsInsErr.message})`);
     }

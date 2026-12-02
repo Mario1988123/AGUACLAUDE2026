@@ -28,6 +28,12 @@ import { cargarMantVisita } from "@/modules/mant-incluido/datos";
 import { BannerCobroVisita } from "@/modules/mant-incluido/banner-visita";
 import { BotonPagoOficina } from "@/modules/mant-incluido/boton-pago-oficina";
 import type { ConfigCobroCierre } from "@/modules/mant-incluido/bloque-cobro";
+import { pagoEfectivo, type PagoEstado } from "@/modules/mant-incluido/logica";
+import {
+  ETIQUETA_DECISION,
+  esDecisionCobro,
+  type DecisionCobro,
+} from "@/modules/mant-por-maquina/logica";
 import { esOficinaMant } from "@/shared/lib/auth/role-scope";
 
 export const dynamic = "force-dynamic";
@@ -156,9 +162,12 @@ export default async function MaintenanceDetailPage({
     solo_filtros: mantVisita?.resumen?.aplicado.solo_filtros.cents ?? null,
     filtros_membrana: mantVisita?.resumen?.aplicado.filtros_membrana.cents ?? null,
   };
-  const cobroCierre: ConfigCobroCierre | null =
+  // Configuración del bloque de cobro según el estado de pago efectivo.
+  // Visita extra «pendiente de decidir»: se calculan las dos (si se cobra /
+  // si es garantía) y el formulario enseña la que elija el técnico.
+  const configCobro = (efectivo: PagoEstado | null): ConfigCobroCierre | null =>
     mantVisita && job.status === "in_progress"
-      ? mantVisita.pagoEfectivo === "pendiente"
+      ? efectivo === "pendiente"
         ? {
             modo: "cobrar",
             precios: preciosVisita,
@@ -166,7 +175,7 @@ export default async function MaintenanceDetailPage({
             pagadoTarifa: null,
             pagadoCents: null,
           }
-        : mantVisita.pagoEfectivo === "pagado_oficina" && preciosVisita.filtros_membrana != null
+        : efectivo === "pagado_oficina" && preciosVisita.filtros_membrana != null
           ? {
               modo: "oficina",
               precios: preciosVisita,
@@ -176,6 +185,33 @@ export default async function MaintenanceDetailPage({
             }
           : null
       : null;
+  const cobroCierre = configCobro(mantVisita?.pagoEfectivo ?? null);
+  // Visita extra: decisión y motivo (sin el módulo de cobro, lectura directa).
+  let decisionVisita: DecisionCobro | null = mantVisita?.decisionCobro ?? null;
+  let motivoVisita: string | null = mantVisita?.motivo ?? null;
+  if (!mantVisita) {
+    try {
+      const { data, error } = await supabase
+        .from("maintenance_jobs")
+        .select("cobro_decision, motivo")
+        .eq("id", id)
+        .maybeSingle();
+      const d = data as { cobro_decision?: unknown; motivo?: string | null } | null;
+      if (!error && d) {
+        decisionVisita = esDecisionCobro(d.cobro_decision) ? d.cobro_decision : null;
+        motivoVisita = d.motivo ?? null;
+      }
+    } catch {
+      /* columnas aún no disponibles */
+    }
+  }
+  const decisionPendiente = decisionVisita === "pendiente_decidir";
+  const cobroSiSeCobra = mantVisita
+    ? configCobro(pagoEfectivo(mantVisita.pagoGuardado, true, false))
+    : null;
+  const cobroSiGarantia = mantVisita
+    ? configCobro(pagoEfectivo(mantVisita.pagoGuardado, false, false))
+    : null;
   const puedeMarcarPagado = esOficinaMant(session);
   const modoPagoOficina: "marcar" | "quitar" | null = !mantVisita || !puedeMarcarPagado
     ? null
@@ -446,6 +482,16 @@ export default async function MaintenanceDetailPage({
                     }).format((job.charge_cents ?? 0) / 100)
                   : "Incluido en contrato"}
               </div>
+              {motivoVisita && (
+                <div>
+                  <strong>Motivo:</strong> {motivoVisita}
+                </div>
+              )}
+              {decisionVisita && (
+                <div>
+                  <strong>Visita extra:</strong> {ETIQUETA_DECISION[decisionVisita]}
+                </div>
+              )}
               {job.notes && (
                 <div>
                   <strong>Notas:</strong> {job.notes}
@@ -488,6 +534,12 @@ export default async function MaintenanceDetailPage({
                 identificacionPendiente={hayModelo && identificacionPendiente}
                 pedirAlcance={hayModelo && !identificacionPendiente && tipoEquipo === "osmosis"}
                 cobro={cobroCierre}
+                decisionCobro={
+                  decisionPendiente
+                    ? { siSeCobra: cobroSiSeCobra, siGarantia: cobroSiGarantia }
+                    : null
+                }
+                motivoVisita={motivoVisita}
                 products={products.map((p) => ({ id: p.id, name: p.name }))}
                 maintenancePlans={maintenancePlans.map((p) => ({
                   id: p.id,

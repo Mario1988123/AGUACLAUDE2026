@@ -779,6 +779,12 @@ export default async function CustomerDetailPage({
               puedeIdentificar={puedeIdentificarModelo}
               puedeCorregir={puedeCorregirModelo}
               puedeSustituir={puedeIdentificarModelo}
+              puedeVisitaExtra={
+                session.is_superadmin ||
+                session.roles.includes("company_admin") ||
+                session.roles.includes("technical_director") ||
+                session.roles.includes("commercial_director")
+              }
               addresses={addresses.map((a) => ({
                 id: a.id,
                 label: [

@@ -14,6 +14,11 @@ import { computeMaintenanceJobAlerts } from "./alerts";
 import { toActionError } from "@/shared/lib/actions/safe-error";
 import { cargarEquiposConModelo, modeloEquipoDisponible } from "@/modules/equipos-modelo/datos";
 import { alcanceObligatorio } from "@/modules/equipos-modelo/logica";
+import {
+  decisionAlCerrar,
+  esDecisionCobro,
+  type DecisionCobro,
+} from "@/modules/mant-por-maquina/logica";
 
 export interface MaintenanceRow {
   id: string;
@@ -565,6 +570,11 @@ export async function createMaintenanceAction(input: unknown) {
     notes: parsed.notes || null,
     created_by: session.user_id,
   };
+  // Visita extra: motivo y decisión de cobro (columnas de 20261202130000).
+  const extraVisita: Record<string, unknown> = {};
+  if (parsed.motivo) extraVisita.motivo = parsed.motivo;
+  if (parsed.cobro_decision) extraVisita.cobro_decision = parsed.cobro_decision;
+  Object.assign(payload, extraVisita);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let created: any = null;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -573,6 +583,11 @@ export async function createMaintenanceAction(input: unknown) {
     const r = await supabase.from("maintenance_jobs").insert(payload).select("id").single();
     created = r.data;
     error = r.error;
+  }
+  // Visita extra sin la migración aplicada: no se crea a medias (se perdería
+  // la decisión de cobro); se avisa.
+  if (error && Object.keys(extraVisita).length > 0 && /motivo|cobro_decision/i.test(error.message ?? "")) {
+    throw new Error("La visita extra aún no está disponible (falta aplicar la migración)");
   }
   // Defensa: si address_id aún no está en el cache del esquema, reintentar sin
   // ella (no bloquear el alta del mantenimiento por la migración).
@@ -678,6 +693,31 @@ export async function completeMaintenanceAction(input: unknown) {
       extraCierre.alcance_motivo = parsed.alcance_motivo?.trim() || null;
     }
   }
+  // Visita extra (2026-12-02): si estaba «pendiente de decidir», al cerrarla
+  // se elige si se cobra o entra en garantía (error legible si no llega).
+  // Lectura aparte y tolerante: sin la migración, null y todo como siempre.
+  let decisionGuardada: DecisionCobro | null = null;
+  {
+    const r = await supabase
+      .from("maintenance_jobs")
+      .select("cobro_decision")
+      .eq("id", parsed.id)
+      .eq("company_id", session.company_id)
+      .maybeSingle();
+    const v = (r.data as { cobro_decision?: unknown } | null)?.cobro_decision;
+    if (!r.error && esDecisionCobro(v)) decisionGuardada = v;
+  }
+  const decisionCierre = decisionAlCerrar(decisionGuardada, parsed.decision_cobro ?? null);
+  if (decisionCierre && decisionCierre !== decisionGuardada) {
+    extraCierre.cobro_decision = decisionCierre;
+  }
+  if (decisionCierre === "garantia") {
+    extraCierre.is_charged = false;
+    extraCierre.charge_cents = null;
+  } else if (decisionCierre === "cobrar") {
+    // El importe y el cobro los gestiona el bloque de cobro de siempre.
+    extraCierre.is_charged = true;
+  }
   // Mantenimientos incluidos (plan 2026-11-12, §2.1): si la visita se cobra,
   // validar tarifa y cobro ANTES de cerrarla. Sin migración no hace nada.
   const { prepararCobroCierre, aplicarCobroCierre } = await import("@/modules/mant-incluido/cobro");
@@ -687,6 +727,7 @@ export async function completeMaintenanceAction(input: unknown) {
     (prev as { customer_id: string }).customer_id,
     parsed.alcance ?? null,
     parsed.cobro ?? null,
+    decisionCierre,
   );
   const startTs = (prev as { started_at: string | null } | null)?.started_at;
   const durationSec = startTs

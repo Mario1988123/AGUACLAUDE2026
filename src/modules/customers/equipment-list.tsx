@@ -23,6 +23,8 @@ import { HojaMantIncluido } from "@/modules/mant-incluido/hoja-mant-incluido";
 import { etiquetaParteDelPack } from "@/shared/lib/packs/complemento";
 import { tipoEfectivoProducto } from "@/modules/equipos-modelo/logica";
 import { BotonSustituirParte } from "./boton-sustituir-parte";
+import { BotonVisitaExtra } from "@/modules/mant-por-maquina/boton-visita-extra";
+import { textoCondiciones } from "@/modules/mant-por-maquina/logica";
 
 /** Modelos del mismo tipo que la parte que se sustituye (y el actual). */
 function opcionesSustitucion(
@@ -69,6 +71,7 @@ export function CustomerEquipmentList({
   puedeIdentificar = false,
   puedeCorregir = false,
   puedeSustituir = false,
+  puedeVisitaExtra = false,
 }: {
   equipment: CustomerEquipmentRow[];
   customerId?: string;
@@ -93,6 +96,8 @@ export function CustomerEquipmentList({
   puedeCorregir?: boolean;
   /** Admin / dir. técnico: sustituir una parte de un pack con complemento. */
   puedeSustituir?: boolean;
+  /** Oficina: dar de alta una visita extra (preventivo / correctivo) por máquina. */
+  puedeVisitaExtra?: boolean;
 }) {
   if (equipment.length === 0) {
     return (
@@ -192,6 +197,12 @@ export function CustomerEquipmentList({
                       <HojaMantIncluido equipoId={e.id} equipoNombre={name} mant={e.mant} />
                     )}
                   </div>
+                )}
+                {!sinMantPropio && e.mant_maquina && (
+                  <p className="flex items-start gap-1 text-xs font-medium text-foreground/80">
+                    <Wrench className="mt-0.5 h-3 w-3 shrink-0 text-primary" />
+                    <span>{textoCondiciones(e.mant_maquina)}</span>
+                  </p>
                 )}
                 {e.serial_number && (
                   <div className="text-xs text-muted-foreground">S/N: {e.serial_number}</div>
@@ -303,6 +314,9 @@ export function CustomerEquipmentList({
                     productIdActual={e.product_id}
                     opciones={opcionesSustitucion(hojaModelo, e.modelo?.tipo ?? null, e.product_id)}
                   />
+                )}
+                {puedeVisitaExtra && customerId && e.is_active && !sinMantPropio && (
+                  <BotonVisitaExtra customerId={customerId} equipoId={e.id} equipoNombre={name} />
                 )}
                 {e.installation_id && (
                   <Link

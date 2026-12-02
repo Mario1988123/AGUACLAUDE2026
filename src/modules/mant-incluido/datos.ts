@@ -3,6 +3,12 @@ import { cache } from "react";
 import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { fetchAllRows } from "@/shared/lib/supabase/fetch-all";
 import { claveDiaMadrid } from "@/modules/scheduling/fechas-madrid";
+import {
+  esDecisionCobro,
+  seCobraConDecision,
+  type DecisionCierre,
+  type DecisionCobro,
+} from "@/modules/mant-por-maquina/logica";
 import { cargarCatalogoModelo } from "@/modules/equipos-modelo/datos";
 import { tipoEfectivoProducto, type TipoEquipo } from "@/modules/equipos-modelo/logica";
 import {
@@ -331,13 +337,46 @@ export interface MantVisita {
   } | null;
   cobrado: { metodo: string | null; cents: number | null; at: string | null } | null;
   noCobradoMotivo: string | null;
+  /** Visita extra: decisión de cobro (null = visita normal o sin migración). */
+  decisionCobro: DecisionCobro | null;
+  /** Visita extra: motivo. */
+  motivo: string | null;
+}
+
+/**
+ * Visita extra (migración 20261202130000): decisión de cobro y motivo, en una
+ * lectura aparte para que, sin la migración, todo siga como siempre.
+ */
+async function leerDecisionVisita(
+  admin: Admin,
+  companyId: string,
+  jobId: string,
+): Promise<{ decision: DecisionCobro | null; motivo: string | null }> {
+  try {
+    const { data, error } = await admin
+      .from("maintenance_jobs")
+      .select("cobro_decision, motivo")
+      .eq("company_id", companyId)
+      .eq("id", jobId)
+      .maybeSingle();
+    if (error || !data) return { decision: null, motivo: null };
+    const d = data as { cobro_decision: unknown; motivo: string | null };
+    return { decision: esDecisionCobro(d.cobro_decision) ? d.cobro_decision : null, motivo: d.motivo ?? null };
+  } catch {
+    return { decision: null, motivo: null };
+  }
 }
 
 const COLS_VISITA =
   "id, customer_equipment_id, scheduled_at, completed_at, status, pago_estado, alcance, importe_base_cents, importe_pendiente_cents, pagado_marcado_at, pagado_oficina_tarifa, pagado_oficina_cents, pagado_oficina_metodo, cobrado_metodo, cobrado_cents, cobrado_at, no_cobrado_motivo";
 
 /** Estado de cobro de una visita. Null si la migración no está aplicada. */
-export async function cargarMantVisita(companyId: string, jobId: string): Promise<MantVisita | null> {
+export async function cargarMantVisita(
+  companyId: string,
+  jobId: string,
+  /** Al cerrar una visita extra «pendiente de decidir»: lo que se elige ahora. */
+  decisionForzada?: DecisionCierre | null,
+): Promise<MantVisita | null> {
   if (!(await mantIncluidoDisponible())) return null;
   const admin = createAdminClient() as Admin;
   const { data, error } = await admin
@@ -354,14 +393,19 @@ export async function cargarMantVisita(companyId: string, jobId: string): Promis
     (j.completed_at as string | null) ?? (j.scheduled_at as string | null) ?? new Date().toISOString();
   const resumen = eqId ? ((await cargarMantEquipos(companyId, [eqId], { [eqId]: fecha })).get(eqId) ?? null) : null;
   const guardado = ((j.pago_estado as string | null) ?? "incluido") as PagoEstado;
+  // Visita extra: lo decidido (se cobra / garantía) manda sobre k > N.
+  const extra = await leerDecisionVisita(admin, companyId, jobId);
+  const decision: DecisionCobro | null = decisionForzada ?? extra.decision;
   return {
     resumen,
     pagoGuardado: guardado,
     pagoEfectivo: pagoEfectivo(
       guardado,
-      !!resumen?.seCobra,
+      seCobraConDecision(decision, !!resumen?.seCobra),
       j.status === "completed" || j.status === "cancelled",
     ),
+    decisionCobro: decision,
+    motivo: extra.motivo,
     alcance: (j.alcance as Tarifa | null) ?? null,
     importeBaseCents: (j.importe_base_cents as number | null) ?? null,
     importePendienteCents: (j.importe_pendiente_cents as number | null) ?? null,

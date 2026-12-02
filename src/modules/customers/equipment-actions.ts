@@ -16,6 +16,8 @@ import {
 } from "./alta-equipo-logica";
 import { cargarEquiposConModelo, modeloEquipoDisponible } from "@/modules/equipos-modelo/datos";
 import { cargarMantEquipos, type ResumenMant } from "@/modules/mant-incluido/datos";
+import { cargarCondicionesMaquinas } from "@/modules/mant-por-maquina/datos";
+import type { CondicionesMant } from "@/modules/mant-por-maquina/logica";
 
 export interface CustomerEquipmentRow {
   id: string;
@@ -52,6 +54,9 @@ export interface CustomerEquipmentRow {
   /** Mantenimientos incluidos / «EMPEZAR A PAGAR» (plan 2026-11-12). Null si
    *  la migración no está aplicada. */
   mant: ResumenMant | null;
+  /** Mantenimiento por máquina (contratos nuevos, 2026-12-02): condiciones
+   *  propias de la máquina. Null = sin condiciones propias o sin migración. */
+  mant_maquina: CondicionesMant | null;
 }
 
 export async function listCustomerEquipment(customerId: string): Promise<CustomerEquipmentRow[]> {
@@ -281,6 +286,9 @@ export async function listCustomerEquipment(customerId: string): Promise<Custome
     }
   }
 
+  // Mantenimiento por máquina (tolerante: sin migración, mapa vacío).
+  const condPorEq = await cargarCondicionesMaquinas(supabase, ids);
+
   return rows.map((r) => ({
     id: r.id,
     customer_id: r.customer_id,
@@ -306,6 +314,7 @@ export async function listCustomerEquipment(customerId: string): Promise<Custome
     pack_role: rolByEq[r.id] ?? null,
     modelo: modeloPorEq.get(r.id) ?? null,
     mant: mantPorEq.get(r.id) ?? null,
+    mant_maquina: condPorEq.get(r.id) ?? null,
   }));
 }
 
