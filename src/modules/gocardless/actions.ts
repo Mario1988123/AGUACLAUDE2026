@@ -17,6 +17,8 @@ import {
 } from "./client";
 import { toActionError } from "@/shared/lib/actions/safe-error";
 import { claveIdempotenciaCobro, ESTADOS_GC_VIVOS } from "./estados";
+import { motivoBloqueoCargoGc } from "./guardas-doble-cobro";
+import { apunteWalletDelCargo } from "./wallet-del-cargo";
 import { pendienteFactura } from "@/modules/invoices/importes";
 
 interface SettingsRow {
@@ -540,13 +542,14 @@ async function _createPayment(input: {
   if (input.contract_payment_id) {
     const { data: cp } = await admin
       .from("contract_payments")
-      .select("id, status")
+      .select("id, status, sepa_batch_id")
       .eq("id", input.contract_payment_id)
       .eq("company_id", session.company_id)
       .maybeSingle();
     if (!cp) throw new Error("Pago del contrato no encontrado");
-    const st = (cp as { status: string }).status;
-    if (st !== "pending") throw new Error(`Ese pago no está pendiente (estado: ${st})`);
+    // Guarda 4 de doble cobro (A0): pendiente y fuera de una remesa SEPA.
+    const bloqueo = motivoBloqueoCargoGc(cp as { status: string; sepa_batch_id: string | null });
+    if (bloqueo) throw new Error(bloqueo);
   }
   if (input.invoice_id || input.contract_payment_id) {
     let q = admin
@@ -604,31 +607,19 @@ async function _createPayment(input: {
     if (ya) return { ok: true, payment_db_id: (ya as { id: string }).id };
   }
 
-  // Crea wallet_entry pendiente (se validará al recibir webhook payment.confirmed)
-  const { data: walletEntry, error: weErr } = await admin
-    .from("wallet_entries")
-    .insert({
-      company_id: mandate.company_id,
-      customer_id: mandate.customer_id,
-      contract_id: input.contract_id ?? null,
-      contract_payment_id: input.contract_payment_id ?? null,
-      // C3: el cobro queda atado a su factura → al confirmarse se aplica a ella.
-      invoice_id: input.invoice_id ?? null,
-      concept: input.description,
-      amount_cents: input.amount_cents,
-      method: "direct_debit",
-      status: "pending",
-      collected_by_user_id: session.user_id,
-      collected_at: new Date().toISOString(),
-      notes: "GoCardless · pendiente confirmación bancaria",
-    })
-    .select("id")
-    .single();
-  if (weErr) {
-    // El cargo YA existe en GoCardless: se registra igualmente el pago para
-    // que el webhook lo encuentre; el wallet se podrá rehacer a mano.
-    console.error("[gocardless create payment] wallet_entry falló:", weErr);
-  }
+  // Apunte de wallet pendiente (se validará al recibir webhook payment.confirmed).
+  // Guarda 6 (A0): reutiliza el apunte vivo del pago en vez de crear otro.
+  const walletEntryId = await apunteWalletDelCargo(admin, {
+    companyId: mandate.company_id,
+    customerId: mandate.customer_id,
+    contractId: input.contract_id ?? null,
+    contractPaymentId: input.contract_payment_id ?? null,
+    invoiceId: input.invoice_id ?? null,
+    concepto: input.description,
+    importeCents: input.amount_cents,
+    userId: session.user_id,
+    ahora: new Date().toISOString(),
+  });
 
   const { data: dbPay, error } = await admin
     .from("gocardless_payments")
@@ -639,7 +630,7 @@ async function _createPayment(input: {
       contract_id: input.contract_id ?? null,
       invoice_id: input.invoice_id ?? null,
       contract_payment_id: input.contract_payment_id ?? null,
-      wallet_entry_id: (walletEntry as { id: string } | null)?.id ?? null,
+      wallet_entry_id: walletEntryId,
       gocardless_payment_id: payment.id,
       amount_cents: input.amount_cents,
       currency: payment.currency,

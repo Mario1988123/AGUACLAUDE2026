@@ -1850,6 +1850,22 @@ export async function cancelContractAction(
       .eq("contract_id", id)
       .eq("company_id", session.company_id)
       .eq("status", "pending_settlement");
+    // A0: cargos de GoCardless en curso. El CRM no los cancela en GoCardless
+    // (sería mover dinero desde aquí); se avisa al admin para que lo haga.
+    let cargosGcVivos = 0;
+    try {
+      const { ESTADOS_GC_VIVOS } = await import("@/modules/gocardless/estados");
+      const { count, error } = await admin
+        .from("gocardless_payments")
+        .select("id", { count: "exact", head: true })
+        .eq("contract_id", id)
+        .eq("company_id", session.company_id)
+        .in("status", [...ESTADOS_GC_VIVOS]);
+      if (error) console.error("[cancelContract] lectura de cargos GoCardless falló:", error.message);
+      cargosGcVivos = count ?? 0;
+    } catch (e) {
+      console.error("[cancelContract] lectura de cargos GoCardless falló:", e);
+    }
 
     const r = await admin
       .from("contracts")
@@ -1876,7 +1892,7 @@ export async function cancelContractAction(
       if (rsErr) console.error("[cancelContract] cancelar firmas remotas falló:", rsErr.message);
     }
 
-    if (enRemesa > 0 || (efectivoEnMano ?? 0) > 0) {
+    if (enRemesa > 0 || (efectivoEnMano ?? 0) > 0 || cargosGcVivos > 0) {
       try {
         const { notifyByRoles } = await import("@/modules/notifications/notifier");
         await notifyByRoles(session.company_id, ["company_admin"], {
@@ -1889,6 +1905,9 @@ export async function cancelContractAction(
               : null,
             (efectivoEnMano ?? 0) > 0
               ? `${efectivoEnMano} cobro(s) en efectivo pendientes de liquidar: devuélvelos o liquídalos a mano.`
+              : null,
+            cargosGcVivos > 0
+              ? `${cargosGcVivos} cargo(s) de GoCardless en curso: cancélalos en el panel de GoCardless o el cliente pagará igualmente.`
               : null,
           ]
             .filter(Boolean)
@@ -2262,7 +2281,7 @@ export async function collectContractPaymentAction(
 
   const { data: pay } = await admin
     .from("contract_payments")
-    .select("id, contract_id, concept, amount_cents, method, status, wallet_entry_id, company_id, moment")
+    .select("id, contract_id, concept, amount_cents, method, status, wallet_entry_id, company_id, moment, sepa_batch_id")
     .eq("id", paymentId)
     .single();
   if (!pay) throw new Error("Pago no encontrado");
@@ -2276,6 +2295,7 @@ export async function collectContractPaymentAction(
     wallet_entry_id: string | null;
     company_id: string;
     moment: string | null;
+    sepa_batch_id: string | null;
   };
   // Reglas de quién puede cambiar:
   //  - pending → cualquiera (el comercial está cobrando por primera vez)
@@ -2293,6 +2313,15 @@ export async function collectContractPaymentAction(
   if (p.company_id !== session.company_id) {
     throw new Error("Pago de otra empresa");
   }
+  // Guarda 1 de doble cobro (A0): un pago metido en una remesa SEPA o con un
+  // cargo de GoCardless vivo ya lo está cobrando el banco; cobrarlo (o
+  // posponerlo) a mano lo cobraría dos veces.
+  const guardas = await import("@/modules/gocardless/guardas-doble-cobro");
+  const bloqueo = guardas.motivoBloqueoCobroManual(
+    p,
+    await guardas.contarCargosGcVivos(admin, session.company_id, p.id),
+  );
+  if (bloqueo) throw new Error(bloqueo);
   // Permitimos editar incluso si ya está cobrado/validado (caso "me he
   // equivocado de método o de momento"). Si había wallet_entry asociado
   // y se cambia el método/momento, lo actualizamos.
@@ -2313,7 +2342,17 @@ export async function collectContractPaymentAction(
     };
     if (newMethod) updates.method = newMethod;
     if (options?.notes !== undefined) updates.notes = options.notes;
-    await admin.from("contract_payments").update(updates).eq("id", p.id);
+    // Guarda 2 (A0): condicional al estado leído y fuera de remesa.
+    const tocadas = guardas.filasTocadas(
+      await admin
+        .from("contract_payments")
+        .update(updates)
+        .eq("id", p.id)
+        .eq("status", p.status)
+        .is("sepa_batch_id", null)
+        .select("id"),
+    );
+    if (tocadas === 0) throw new Error(guardas.MENSAJE_PAGO_CAMBIADO);
     if (p.wallet_entry_id) {
       await admin
         .from("wallet_entries")
@@ -2343,6 +2382,34 @@ export async function collectContractPaymentAction(
   // Efectivo necesita liquidación posterior (pending_settlement);
   // tarjeta/bizum/transferencia ya están en banco → collected.
   const walletStatus = effectiveMethod === "cash" ? "pending_settlement" : "collected";
+  const cobradoEn = new Date().toISOString();
+
+  // Guarda 2 (A0): primero se «reserva» el pago con un update condicional al
+  // estado leído y fuera de remesa; si no toca ninguna fila, otro lo cambió
+  // y no se toca el wallet. Lo que queda escrito al final es lo mismo que
+  // antes (el enlace al wallet se pone justo después).
+  const cpUpdates: Record<string, unknown> = {
+    status: p.status === "validated" ? "validated" : "collected_pending_validation",
+    method: effectiveMethod,
+    // Preservamos el moment original del pago: si era "on_installation"
+    // (cobro programado para la instalación) debe seguir siéndolo aunque
+    // el comercial lo cobre "in situ" desde el wizard de instalación.
+    // Solo si el moment es null (legacy) caemos a on_signature.
+    moment: p.moment ?? "on_signature",
+    collected_at: cobradoEn,
+    collected_by_user_id: session.user_id,
+  };
+  if (options?.notes !== undefined) cpUpdates.notes = options.notes;
+  const reservadas = guardas.filasTocadas(
+    await admin
+      .from("contract_payments")
+      .update(cpUpdates)
+      .eq("id", p.id)
+      .eq("status", p.status)
+      .is("sepa_batch_id", null)
+      .select("id"),
+  );
+  if (reservadas === 0) throw new Error(guardas.MENSAJE_PAGO_CAMBIADO);
 
   let walletEntryId = p.wallet_entry_id;
   if (!walletEntryId) {
@@ -2398,20 +2465,7 @@ export async function collectContractPaymentAction(
     walletEntryId = (created as { id: string } | null)?.id ?? null;
   }
 
-  const cpUpdates: Record<string, unknown> = {
-    status: p.status === "validated" ? "validated" : "collected_pending_validation",
-    method: effectiveMethod,
-    // Preservamos el moment original del pago: si era "on_installation"
-    // (cobro programado para la instalación) debe seguir siéndolo aunque
-    // el comercial lo cobre "in situ" desde el wizard de instalación.
-    // Solo si el moment es null (legacy) caemos a on_signature.
-    moment: p.moment ?? "on_signature",
-    wallet_entry_id: walletEntryId,
-    collected_at: new Date().toISOString(),
-    collected_by_user_id: session.user_id,
-  };
-  if (options?.notes !== undefined) cpUpdates.notes = options.notes;
-  await admin.from("contract_payments").update(cpUpdates).eq("id", p.id);
+  await admin.from("contract_payments").update({ wallet_entry_id: walletEntryId }).eq("id", p.id);
 
   await admin.from("events").insert({
     company_id: session.company_id,

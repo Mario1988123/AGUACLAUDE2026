@@ -156,7 +156,14 @@ export async function generateSepaXmlForPendingDebits(): Promise<SepaXmlResult> 
       concept: string;
       contracts: { customer_id: string };
     };
-    const pays = (paysRaw ?? []) as CP[];
+    // Guarda 3 de doble cobro (A0): fuera los pagos con un cargo de
+    // GoCardless vivo; ese dinero ya lo está pidiendo GoCardless.
+    const { idsConCargoGcVivo, sinCargoGcVivo } = await import("@/modules/gocardless/guardas-doble-cobro");
+    const todos = (paysRaw ?? []) as CP[];
+    const pays = sinCargoGcVivo(
+      todos,
+      await idsConCargoGcVivo(admin, session.company_id, todos.map((p) => p.id)),
+    );
     if (pays.length === 0) {
       return {
         ok: false,
