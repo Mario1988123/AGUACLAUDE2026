@@ -6,7 +6,7 @@ import { join } from "node:path";
 // (server.url). No hay bundle local salvo la pantalla de respaldo de www/.
 // Ver docs/PLAN_APP_MOVIL.md (Fase 2) y movil/LEEME.md.
 
-const VERSION_APP = "1.1.0";
+const VERSION_APP = "1.1.1";
 
 // Marca "HMPush/1" en el User-Agent: le dice a la web que ESTA compilacion
 // lleva push nativo y que puede llamar a PushNotifications.register().
