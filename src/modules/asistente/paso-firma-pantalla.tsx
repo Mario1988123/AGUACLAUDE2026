@@ -72,19 +72,23 @@ function Dato({ etiqueta, children }: { etiqueta: string; children: ReactNode })
   );
 }
 
-/** Lienzo de firma táctil. Lo dibujado se guarda como imagen (data URL). */
-function PadFirma({
+/** Lienzo de firma táctil. Lo dibujado se guarda como imagen (data URL).
+ *  Lo usa también el parte nuevo del técnico (modo cliente), con `alto`. */
+export function PadFirma({
   id,
   valor,
   onCambio,
   error,
   etiqueta,
+  alto = "h-44",
 }: {
   id: string;
   valor: string | null;
   onCambio: (v: string | null) => void;
   error: string | null;
   etiqueta: string;
+  /** Clase de alto del lienzo; por defecto la de siempre (h-44). */
+  alto?: string;
 }) {
   const ref = useRef<HTMLCanvasElement | null>(null);
   const dibujando = useRef(false);
@@ -137,14 +141,14 @@ function PadFirma({
       >
         {imagen ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={imagen} alt={`${etiqueta} (dibujada)`} className="h-44 w-full object-contain" />
+          <img src={imagen} alt={`${etiqueta} (dibujada)`} className={`${alto} w-full object-contain`} />
         ) : (
           <canvas
             id={id}
             ref={ref}
             tabIndex={-1}
             aria-label={`${etiqueta}: dibuja con el dedo dentro del recuadro`}
-            className="block h-44 w-full touch-none focus-visible:outline-none"
+            className={`block ${alto} w-full touch-none focus-visible:outline-none`}
             onPointerDown={empezar}
             onPointerMove={mover}
             onPointerUp={terminar}

@@ -1,6 +1,12 @@
 import "server-only";
 
-import { VISION_APPS_POR_DEFECTO, multiDireccionDesdeExtra, visionAppsDesdeExtra, type VisionApps } from "./ajustes";
+import {
+  VISION_APPS_POR_DEFECTO,
+  multiDireccionDesdeExtra,
+  parteTecnicoDesdeExtra,
+  visionAppsDesdeExtra,
+  type VisionApps,
+} from "./ajustes";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Cliente = any;
@@ -58,6 +64,32 @@ export async function multiDireccionDeEmpresa(
       return false;
     }
     return multiDireccionDesdeExtra(data?.extra);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * ¿La empresa tiene encendido el parte nuevo del técnico? FALLA CERRADO: ante
+ * error de lectura, fila ausente o JSON raro devuelve false y se ve el parte
+ * clásico.
+ */
+export async function parteTecnicoDeEmpresa(
+  cliente: Cliente,
+  companyId: string | null | undefined,
+): Promise<boolean> {
+  if (!companyId) return false;
+  try {
+    const { data, error } = await cliente
+      .from("company_settings")
+      .select("extra")
+      .eq("company_id", companyId)
+      .maybeSingle();
+    if (error) {
+      console.error("[parte-tecnico]", error.message);
+      return false;
+    }
+    return parteTecnicoDesdeExtra(data?.extra);
   } catch {
     return false;
   }

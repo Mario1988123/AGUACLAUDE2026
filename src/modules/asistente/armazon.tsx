@@ -29,11 +29,13 @@ export function Armazon({
   pie,
   pasoKey,
   children,
+  textoClasico,
+  accionesCabecera,
 }: {
   migas: string;
   titulo: string;
-  /** «Guardado 12:41», «Sin guardar todavía»… */
-  estadoGuardado: string;
+  /** «Guardado 12:41», «Sin guardar todavía»… (el parte pasa el cronómetro). */
+  estadoGuardado: ReactNode;
   /** Cuántos datos faltan; 0 = todo listo. */
   faltan: number;
   modo?: ModoAlta;
@@ -48,6 +50,11 @@ export function Armazon({
   /** Cambia en cada paso para lanzar la transición de entrada. */
   pasoKey: string | number;
   children: ReactNode;
+  /** Texto del enlace clásico; sin pasar, «Abrir formulario clásico». */
+  textoClasico?: string;
+  /** Hueco a la derecha de la segunda fila (Pausa, Incidencia…). Sin pasar,
+   *  la segunda fila queda exactamente como antes. */
+  accionesCabecera?: ReactNode;
 }) {
   return (
     <div
@@ -69,7 +76,7 @@ export function Armazon({
                 prefetch={false}
                 className="text-foreground text-xs font-medium underline underline-offset-2"
               >
-                Abrir formulario clásico
+                {textoClasico ?? "Abrir formulario clásico"}
               </Link>
             </p>
           </div>
@@ -99,6 +106,7 @@ export function Armazon({
             )}
           </p>
           {modo && onModo && <SelectorModo modo={modo} onModo={onModo} />}
+          {accionesCabecera}
         </div>
       </header>
 

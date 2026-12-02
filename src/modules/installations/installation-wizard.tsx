@@ -294,6 +294,10 @@ export function InstallationWizard(props: Props) {
   }
 
   // === GATING DE PASOS (obligatorios en orden) ===
+  // COPIA en el parte nuevo: src/modules/parte/estado.ts (hechosParte). Si
+  // cambias una regla de este bloque, cámbiala allí: estado-paridad.test.ts
+  // evalúa este bloque tal cual (desde `const initialStateSig` hasta
+  // `function tryGoTo`) y falla si dejan de dar lo mismo.
   // 1. Parte iniciado (status=in_progress/paused/completed).
   // 2. Estado inicial guardado (toggles + firma si daño/agujero).
   // 3. Cobros: opcional — el comercial puede cobrar luego en oficina.
@@ -679,6 +683,9 @@ export function InstallationWizard(props: Props) {
     });
   }
 
+  // COPIA de este bloqueo y de los del paso 1 (incidencia, sin agendar,
+  // ventana ±24h) en el parte nuevo: src/modules/parte/estado.ts
+  // (bloqueosInicio). Si cambias uno aquí, cámbialo allí.
   // Bloqueador: si el contrato no está firmado, el instalador NO puede
   // abrir el parte. Tiene que pasar el iPad al cliente para que firme
   // primero (decisión usuario 2026-05-08).

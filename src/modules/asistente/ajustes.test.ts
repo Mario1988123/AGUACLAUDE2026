@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { esVisionApps, extraConVisionApps, multiDireccionDesdeExtra, visionAppsDesdeExtra } from "./ajustes";
+import {
+  esVisionApps,
+  extraConVisionApps,
+  multiDireccionDesdeExtra,
+  parteTecnicoDesdeExtra,
+  visionAppsDesdeExtra,
+} from "./ajustes";
 
 describe("visionAppsDesdeExtra (falla cerrado)", () => {
   it("lee 'as' y 'default'", () => {
@@ -58,5 +64,21 @@ describe("multiDireccionDesdeExtra (encendido por defecto desde 02-12)", () => {
     expect(multiDireccionDesdeExtra({ vision_apps: "as" })).toBe(true);
     expect(multiDireccionDesdeExtra({ vision_apps: "as", multi_direccion: true })).toBe(true);
     expect(multiDireccionDesdeExtra({ vision_apps: "as", multi_direccion: false })).toBe(false);
+  });
+});
+
+describe("parteTecnicoDesdeExtra (apagado por defecto, solo true explícito)", () => {
+  it("sin Visión apps en AS, apagado aunque diga true", () => {
+    for (const extra of [undefined, null, {}, [], "x", { vision_apps: "default", parte_tecnico: true }, { parte_tecnico: true }]) {
+      expect(parteTecnicoDesdeExtra(extra)).toBe(false);
+    }
+  });
+
+  it("con AS, solo el booleano true lo enciende", () => {
+    expect(parteTecnicoDesdeExtra({ vision_apps: "as" })).toBe(false);
+    expect(parteTecnicoDesdeExtra({ vision_apps: "as", parte_tecnico: false })).toBe(false);
+    expect(parteTecnicoDesdeExtra({ vision_apps: "as", parte_tecnico: "true" })).toBe(false);
+    expect(parteTecnicoDesdeExtra({ vision_apps: "as", parte_tecnico: 1 })).toBe(false);
+    expect(parteTecnicoDesdeExtra({ vision_apps: "as", parte_tecnico: true })).toBe(true);
   });
 });

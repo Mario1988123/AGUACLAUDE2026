@@ -59,3 +59,14 @@ export function multiDireccionDesdeExtra(extra: unknown): boolean {
   if (visionAppsDesdeExtra(extra) !== "as") return false;
   return (extra as Record<string, unknown>).multi_direccion !== false;
 }
+
+/**
+ * Interruptor «Parte nuevo del técnico» (docs/DISENO_INSTALACIONES_MOVIL.md,
+ * sección 8.1): `company_settings.extra.parte_tecnico`. APAGADO por defecto:
+ * solo cuenta el booleano `true` explícito, y exige además «Visión apps» en
+ * AS. Sirve para retirar el parte nuevo sin apagar el asistente de venta.
+ */
+export function parteTecnicoDesdeExtra(extra: unknown): boolean {
+  if (visionAppsDesdeExtra(extra) !== "as") return false;
+  return (extra as Record<string, unknown>).parte_tecnico === true;
+}
