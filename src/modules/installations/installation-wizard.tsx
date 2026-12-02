@@ -46,6 +46,7 @@ import {
   type InstallationSignature,
 } from "./client-actions";
 import { CollectInline } from "@/modules/contracts/quick-collect-inline";
+import { cobroGestionado } from "./cobros-gestionados";
 import { MaintenancePlanPicker } from "@/modules/maintenance-plans/plan-picker";
 import type { MaintenancePlan } from "@/modules/maintenance-plans/actions";
 import { ajustarLienzoFirma, borrarLienzo } from "@/shared/lib/lienzo-firma";
@@ -287,17 +288,10 @@ export function InstallationWizard(props: Props) {
     status === "in_progress" || status === "paused" || status === "completed";
   const step2Done =
     !(hasPreviousDamage || needsCountertopDrilling) || Boolean(initialStateSig);
-  // Cobros obligatorios: cada contract_payment debe estar gestionado.
-  // Aceptamos:
-  //   - status != "pending" (cobrado / validado / pago "ahora")
-  //   - O moment === "on_installation" (diferido a este momento o
-  //     marcado como "en oficina" — vía at_office reusa este moment).
+  // Cobros obligatorios: cada contract_payment debe estar gestionado
+  // (cobroGestionado: cobrado, al instalar o domiciliado).
   // En retiradas (uninstall) no hay cobros que gestionar — saltamos paso 3.
-  const step3Done = isUninstall
-    ? true
-    : payments.every(
-        (p) => p.status !== "pending" || p.moment === "on_installation",
-      );
+  const step3Done = isUninstall ? true : payments.every(cobroGestionado);
   // En retiradas exigimos al menos 1 foto (cómo queda el sitio tras
   // retirar el equipo). En instalaciones, 1 equipo + 1 conexión.
   const step4Done = isUninstall
@@ -1019,7 +1013,11 @@ export function InstallationWizard(props: Props) {
                               </div>
                             </div>
                             <Badge variant={p.status === "validated" ? "success" : "secondary"}>
-                              {p.status === "pending" ? "Pendiente" : "Cobrado"}
+                              {p.status !== "pending"
+                                ? "Cobrado"
+                                : p.method === "direct_debit"
+                                  ? "Domiciliado"
+                                  : "Pendiente"}
                             </Badge>
                           </div>
                           <div className="mt-3">

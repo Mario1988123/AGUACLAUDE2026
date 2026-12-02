@@ -11,10 +11,12 @@ import {
   CheckCircle2,
   Pencil,
   Briefcase,
+  Landmark,
 } from "lucide-react";
 import { Button } from "@/shared/ui/button";
 import { notify } from "@/shared/hooks/use-toast";
 import { collectContractPaymentSafeAction } from "./actions";
+import { TEXTO_DOMICILIADO_INLINE, esPagoDomiciliado, metodoInicialInline } from "./cobro-inline-logica";
 
 // "now" = se cobra ahora (firma o instalación).
 // "at_office" = se pospone (puede ser en la instalación posterior, en
@@ -56,11 +58,12 @@ export function CollectInline({
   canEditAfterCollect?: boolean;
 }) {
   const isEdit = status !== "pending";
+  // Domiciliado (guarda 7): lo cobra administración; si el cliente prefiere
+  // pagar en mano, se cobra «ahora» y deja de estar domiciliado.
+  const domiciliado = esPagoDomiciliado(status, defaultMethod);
   const [open, setOpen] = useState(false);
   const [when, setWhen] = useState<When>("now");
-  const [method, setMethod] = useState<Method>(
-    (defaultMethod as Method | undefined) ?? "cash",
-  );
+  const [method, setMethod] = useState<Method>(metodoInicialInline(defaultMethod));
   const [pending, startTransition] = useTransition();
   const [lastError, setLastError] = useState<string | null>(null);
   const router = useRouter();
@@ -99,6 +102,19 @@ export function CollectInline({
     });
   }
 
+  if (!open && domiciliado) {
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-muted/40 p-2">
+        <span className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+          <Landmark className="h-4 w-4 shrink-0" /> {TEXTO_DOMICILIADO_INLINE}
+        </span>
+        <Button size="sm" variant="outline" onClick={() => setOpen(true)} disabled={pending}>
+          <Coins className="h-3 w-3" /> Cobrar en mano
+        </Button>
+      </div>
+    );
+  }
+
   if (!open) {
     return (
       <Button size="sm" variant="outline" onClick={() => setOpen(true)} disabled={pending}>
@@ -122,6 +138,12 @@ export function CollectInline({
           Importe: <strong className="tabular-nums text-foreground">{amountLabel}</strong>
         </div>
       )}
+      {domiciliado && (
+        <p className="rounded-lg border border-border bg-card p-2 text-[11px] text-foreground">
+          Estaba domiciliado. Al cobrarlo en mano deja de estarlo y administración ya no lo pasará por el banco.
+        </p>
+      )}
+      {!domiciliado && (
       <div>
         <p className="mb-1.5 text-xs font-bold uppercase tracking-wide text-muted-foreground">
           ¿Cuándo?
@@ -151,6 +173,7 @@ export function CollectInline({
           </button>
         </div>
       </div>
+      )}
       {when === "at_office" && (
         <p className="rounded-lg border border-blue-200 bg-blue-50 p-2 text-[11px] text-blue-800">
           ℹ El cobro queda como pendiente. Se podrá materializar más adelante

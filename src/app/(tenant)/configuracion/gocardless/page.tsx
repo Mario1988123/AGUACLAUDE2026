@@ -4,7 +4,8 @@ import { GoCardlessSettingsForm } from "@/modules/gocardless/settings-form";
 import { Badge } from "@/shared/ui/badge";
 import { BackButton } from "@/shared/components/back-button";
 import { requireSession } from "@/shared/lib/auth/session";
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle, ChevronRight } from "lucide-react";
+import Link from "next/link";
 
 export const dynamic = "force-dynamic";
 
@@ -49,6 +50,22 @@ export default async function GoCardlessConfigPage() {
           <GoCardlessSettingsForm initial={settings} />
         </CardContent>
       </Card>
+
+      {settings.enabled && (
+        <Link
+          href={"/configuracion/gocardless/domiciliados" as never}
+          prefetch={false}
+          className="flex min-h-14 items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3 hover:border-primary/40"
+        >
+          <span>
+            <span className="block font-semibold">Domiciliados por cobrar</span>
+            <span className="block text-sm text-muted-foreground">
+              Pagos iniciales domiciliados: lanzar el cargo y ver los que no tienen autorización firmada.
+            </span>
+          </span>
+          <ChevronRight className="h-5 w-5 shrink-0 text-muted-foreground" />
+        </Link>
+      )}
 
       <Card>
         <CardHeader>

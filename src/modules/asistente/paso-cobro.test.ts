@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
-  DOMICILIACION_INICIAL_ACTIVA,
   NOTA_POSPUESTO,
+  TEXTO_DOMICILIADO,
+  aplicarDecision,
+  esDomiciliado,
+  estaPendiente,
+  quiereDomiciliar,
   decisionInicial,
   decisionesIniciales,
   entradaCobro,
@@ -111,9 +115,12 @@ describe("validarCobro", () => {
   it("ignora lo ya cobrado", () => {
     expect(validarCobro([pago({ status: "collected_pending_validation" })], {})).toEqual([]);
   });
-  it("la domiciliación no pasa mientras esté desactivada", () => {
-    expect(DOMICILIACION_INICIAL_ACTIVA).toBe(false);
-    expect(validarCobro([pago()], { p1: { cuando: "now", metodo: "direct_debit" } })[0]?.campo).toBe("metodo");
+  it("la domiciliación no pasa si la empresa no tiene GoCardless", () => {
+    expect(validarCobro([pago()], { p1: { cuando: null, metodo: "direct_debit" } })[0]?.campo).toBe("metodo");
+    expect(validarCobro([pago()], { p1: { cuando: null, metodo: "direct_debit" } }, false)[0]?.campo).toBe("metodo");
+  });
+  it("con GoCardless activo, domiciliar basta (sin «cuándo»)", () => {
+    expect(validarCobro([pago()], { p1: { cuando: null, metodo: "direct_debit" } }, true)).toEqual([]);
   });
 });
 
@@ -177,6 +184,57 @@ describe("textos y totales", () => {
     ];
     expect(
       totalesCobro(lista, { p1: { cuando: "now", metodo: "cash" }, p2: { cuando: "on_installation", metodo: null } }),
-    ).toEqual({ ahora: 1000, alInstalar: 2000, yaCobrado: 500 });
+    ).toEqual({ ahora: 1000, alInstalar: 2000, domiciliado: 0, yaCobrado: 500 });
+  });
+  it("lo domiciliado (registrado o elegido) suma aparte, no como cobrado", () => {
+    const lista = [
+      pago({ amount_cents: 1000, method: "direct_debit" }),
+      pago({ id: "p2", amount_cents: 2000 }),
+      pago({ id: "p3", amount_cents: 500, status: "validated", method: "direct_debit" }),
+    ];
+    expect(totalesCobro(lista, { p2: { cuando: null, metodo: "direct_debit" } })).toEqual({
+      ahora: 0,
+      alInstalar: 0,
+      domiciliado: 3000,
+      yaCobrado: 500,
+    });
+  });
+});
+
+describe("domiciliación del pago inicial", () => {
+  const dom = pago({ method: "direct_debit" });
+  it("un pago pendiente con direct_debit está domiciliado y ya gestionado", () => {
+    expect(esDomiciliado(dom)).toBe(true);
+    expect(estaPendiente(dom)).toBe(false);
+    expect(porDecidir(dom)).toBe(false);
+    expect(ventaTerminada([dom])).toBe(true);
+    expect(esDomiciliado(pago({ method: "direct_debit", status: "validated" }))).toBe(false);
+  });
+  it("cobrado en mano deja de estar domiciliado", () => {
+    expect(esDomiciliado(pago({ method: "cash", status: "collected_pending_validation" }))).toBe(false);
+  });
+  it("se enseña como «Domiciliado · lo cobra administración»", () => {
+    expect(textoEstadoPago(dom)).toBe(TEXTO_DOMICILIADO);
+  });
+  it("quiereDomiciliar solo para lo pendiente sin gestionar", () => {
+    expect(quiereDomiciliar(pago(), { cuando: null, metodo: "direct_debit" })).toBe(true);
+    expect(quiereDomiciliar(dom, { cuando: null, metodo: "direct_debit" })).toBe(false);
+    expect(quiereDomiciliar(pago(), { cuando: "now", metodo: "cash" })).toBe(false);
+    expect(entradaCobro(pago(), { cuando: null, metodo: "direct_debit" })).toBeNull();
+  });
+  it("domiciliación y «cuándo» se excluyen", () => {
+    expect(aplicarDecision({ cuando: "now", metodo: "cash" }, { metodo: "direct_debit" })).toEqual({
+      cuando: null,
+      metodo: "direct_debit",
+    });
+    expect(aplicarDecision({ cuando: null, metodo: "direct_debit" }, { cuando: "now" })).toEqual({ cuando: "now", metodo: null });
+    expect(aplicarDecision({ cuando: "now", metodo: null }, { metodo: "card" })).toEqual({ cuando: "now", metodo: "card" });
+    expect(aplicarDecision({ cuando: "now", metodo: "card" }, { cuando: "on_installation" })).toEqual({
+      cuando: "on_installation",
+      metodo: "card",
+    });
+  });
+  it("texto de la confirmación", () => {
+    expect(textoDecision(pago(), { cuando: null, metodo: "direct_debit" })).toMatch(/administración/);
   });
 });

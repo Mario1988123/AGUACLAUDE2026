@@ -3,6 +3,9 @@ import "server-only";
 import { datosRecorridoCliente } from "./recorrido-datos";
 import { pasoDeRecorrido } from "./recorrido";
 import { pagosIniciales, ventaTerminada, type PagoInicial } from "./paso-cobro";
+import { createAdminClient } from "@/shared/lib/supabase/admin";
+import { DOMICILIACION_NO_DISPONIBLE, type EstadoDomiciliacion } from "./domiciliacion";
+import { leerEstadoDomiciliacion } from "./domiciliacion-servidor";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = any;
@@ -22,6 +25,8 @@ export type DatosPaso5 = {
   pagos: PagoInicial[];
   /** No queda nada «a la firma» por decidir (lo mismo que da «fin» en el recorrido). */
   terminada: boolean;
+  /** GoCardless activo en la empresa y estado de la autorización del cliente. */
+  domiciliacion: EstadoDomiciliacion;
 };
 
 /**
@@ -33,7 +38,7 @@ export async function leerDatosPaso5(db: Db, companyId: string, customerId: stri
   const recorrido = await datosRecorridoCliente(customerId, db);
   const p = recorrido ? pasoDeRecorrido(recorrido) : null;
   const contratoId = p && (p.paso === 5 || p.paso === "fin") ? p.contratoId : null;
-  if (!contratoId) return { contrato: null, pagos: [], terminada: false };
+  if (!contratoId) return { contrato: null, pagos: [], terminada: false, domiciliacion: DOMICILIACION_NO_DISPONIBLE };
 
   const [fila, filasPagos] = await Promise.all([
     db
@@ -52,8 +57,14 @@ export async function leerDatosPaso5(db: Db, companyId: string, customerId: stri
   if (fila.error) throw new Error(fila.error.message);
   if (filasPagos.error) throw new Error(filasPagos.error.message);
   const contrato = fila.data as ContratoPaso5 | null;
-  if (!contrato) return { contrato: null, pagos: [], terminada: false };
+  if (!contrato) return { contrato: null, pagos: [], terminada: false, domiciliacion: DOMICILIACION_NO_DISPONIBLE };
 
   const pagos = pagosIniciales((filasPagos.data ?? []) as PagoInicial[]);
-  return { contrato, pagos, terminada: ventaTerminada(pagos) };
+  // El cliente ya se ha leído con la RLS del usuario (recorrido); GoCardless,
+  // con admin, filtrado por empresa y cliente y solo columnas sin secretos.
+  const domiciliacion = await leerEstadoDomiciliacion(createAdminClient(), companyId, customerId).catch((e) => {
+    console.error("[asistente paso 5] estado de domiciliación:", e);
+    return DOMICILIACION_NO_DISPONIBLE;
+  });
+  return { contrato, pagos, terminada: ventaTerminada(pagos), domiciliacion };
 }

@@ -725,6 +725,7 @@ export function AltaAsistente({
             onCancelarConfirmacion={t5.cancelarConfirmacion}
             confirmacionRef={t5.confirmacionRef}
             nombreCliente={nombreVisible(form)}
+            telefono={form.telefono || null}
             customerId={customerId}
           />
         )

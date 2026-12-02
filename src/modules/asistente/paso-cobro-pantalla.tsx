@@ -21,13 +21,15 @@ import { cn } from "@/shared/lib/utils";
 import { TarjetaAsistente } from "./columna-derecha";
 import { BotonTipo } from "./campos";
 import type { DatosPaso5 } from "./paso-cobro-servidor";
+import { TarjetaMandato } from "./tarjeta-mandato";
+import { TEXTO_SIN_GOCARDLESS, type EstadoDomiciliacion } from "./domiciliacion";
 import {
-  DOMICILIACION_INICIAL_ACTIVA,
   METODOS_COBRO,
   NOTA_DOMICILIACION,
   TEXTO_CUANDO,
   TEXTO_FORMA,
   decisionInicial,
+  esDomiciliado,
   estaPendiente,
   textoDecision,
   textoEstadoPago,
@@ -98,14 +100,17 @@ function Enlace({ href, icono, children, principal }: { href: string; icono: Rea
 function VentaTerminada({
   datos,
   nombreCliente,
+  telefono,
   customerId,
 }: {
   datos: DatosPaso5;
   nombreCliente: string;
+  telefono: string | null;
   customerId: string;
 }) {
   const c = datos.contrato!;
-  const cobrado = datos.pagos.filter((p) => !estaPendiente(p));
+  const domiciliados = datos.pagos.filter(esDomiciliado);
+  const cobrado = datos.pagos.filter((p) => !estaPendiente(p) && !esDomiciliado(p));
   const pendiente = datos.pagos.filter(estaPendiente);
   const suma = (l: PagoInicial[]) => l.reduce((s, p) => s + p.amount_cents, 0);
   return (
@@ -137,7 +142,7 @@ function VentaTerminada({
                 </li>
               ))}
             </ul>
-            <dl className="mt-3 grid grid-cols-2 gap-3 border-t border-border pt-3">
+            <dl className={cn("mt-3 grid gap-3 border-t border-border pt-3", domiciliados.length > 0 ? "grid-cols-3" : "grid-cols-2")}>
               <div>
                 <dt className="text-sm text-muted-foreground">Cobrado</dt>
                 <dd className="text-lg font-semibold tabular-nums text-foreground">{euros(suma(cobrado))}</dd>
@@ -146,10 +151,32 @@ function VentaTerminada({
                 <dt className="text-sm text-muted-foreground">Pendiente (al instalar)</dt>
                 <dd className="text-lg font-semibold tabular-nums text-foreground">{euros(suma(pendiente))}</dd>
               </div>
+              {domiciliados.length > 0 && (
+                <div>
+                  <dt className="text-sm text-muted-foreground">Domiciliado</dt>
+                  <dd className="text-lg font-semibold tabular-nums text-foreground">{euros(suma(domiciliados))}</dd>
+                </div>
+              )}
             </dl>
+            {domiciliados.length > 0 && (
+              <p className="mt-3 flex items-center gap-1.5 text-sm text-muted-foreground">
+                <Landmark aria-hidden className="h-4 w-4 shrink-0" />
+                {domiciliados.length === 1 ? "1 pago domiciliado" : `${domiciliados.length} pagos domiciliados`} · autorización{" "}
+                {datos.domiciliacion.mandato.estado === "firmado" ? "firmada" : "pendiente"}
+              </p>
+            )}
           </>
         )}
       </TarjetaAsistente>
+
+      {domiciliados.length > 0 && datos.domiciliacion.disponible && (
+        <TarjetaMandato
+          customerId={customerId}
+          mandatoInicial={datos.domiciliacion.mandato}
+          nombreCliente={nombreCliente}
+          telefono={telefono}
+        />
+      )}
 
       <div className="grid gap-2 sm:grid-cols-3">
         <Enlace href={`/contratos/${c.id}`} icono={<FileText aria-hidden className="h-5 w-5" />}>
@@ -173,16 +200,19 @@ function ConceptoPendiente({
   decidir,
   errorDe,
   errorServidor,
+  domiciliacionActiva,
 }: {
   pago: PagoInicial;
   decision: Decision;
   decidir: (cambio: Partial<Decision>) => void;
   errorDe: (c: CampoCobro) => string | null;
   errorServidor: string | null;
+  domiciliacionActiva: boolean;
 }) {
   const errCuando = errorDe("cuando");
   const errMetodo = errorDe("metodo");
   const alInstalar = decision.cuando === "on_installation";
+  const domiciliado = decision.metodo === "direct_debit";
   return (
     <TarjetaAsistente className={cn((errCuando || errMetodo || errorServidor) && "border-destructive")}>
       <div className="mb-3 flex items-start justify-between gap-3">
@@ -234,19 +264,33 @@ function ConceptoPendiente({
             {TEXTO_FORMA[m]}
           </BotonTipo>
         ))}
-        <button
-          type="button"
-          role="radio"
-          aria-checked={false}
-          aria-disabled={!DOMICILIACION_INICIAL_ACTIVA}
-          aria-describedby="pc-nota-domiciliacion"
-          onClick={() => (DOMICILIACION_INICIAL_ACTIVA ? decidir({ metodo: "direct_debit" }) : undefined)}
-          className="col-span-full flex min-h-14 min-w-0 cursor-not-allowed items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-muted/40 px-3 text-base font-medium text-muted-foreground"
-        >
-          {ICONO_FORMA.direct_debit}
-          <span className="truncate">Domiciliación</span>
-          <span className="shrink-0 text-xs font-normal">· no disponible</span>
-        </button>
+        {domiciliacionActiva ? (
+          <BotonTipo
+            marcado={domiciliado}
+            onClick={() => decidir(domiciliado ? { metodo: null } : { metodo: "direct_debit" })}
+            icono={ICONO_FORMA.direct_debit}
+            className="col-span-full"
+          >
+            Domiciliación
+          </BotonTipo>
+        ) : (
+          <button
+            type="button"
+            role="radio"
+            aria-checked={false}
+            aria-disabled
+            aria-describedby={`pc-sin-gc-${pago.id}`}
+            className="col-span-full flex min-h-14 min-w-0 cursor-not-allowed flex-col items-center justify-center rounded-xl border border-dashed border-border bg-muted/40 px-3 py-1.5 text-base font-medium text-muted-foreground"
+          >
+            <span className="flex min-w-0 items-center gap-2">
+              {ICONO_FORMA.direct_debit}
+              <span className="truncate">Domiciliación</span>
+            </span>
+            <span id={`pc-sin-gc-${pago.id}`} className="text-xs font-normal">
+              {TEXTO_SIN_GOCARDLESS}
+            </span>
+          </button>
+        )}
       </div>
       {errMetodo && (
         <p className="mt-1.5 flex items-center gap-1.5 text-sm font-medium text-destructive">
@@ -254,8 +298,8 @@ function ConceptoPendiente({
           Falta: {errMetodo}
         </p>
       )}
-      {decision.cuando && (decision.cuando === "on_installation" || decision.metodo) && (
-        <p className="mt-3 text-sm text-muted-foreground">{textoDecision(pago, decision)}</p>
+      {(domiciliado || (decision.cuando && (decision.cuando === "on_installation" || decision.metodo))) && (
+        <p className="mt-3 text-sm text-muted-foreground">{domiciliado ? NOTA_DOMICILIACION : textoDecision(pago, decision)}</p>
       )}
       {errorServidor && (
         <p role="alert" className="mt-3 rounded-xl border-2 border-destructive bg-destructive/10 p-3 text-sm text-foreground">
@@ -284,6 +328,7 @@ export function PasoCobro({
   onCancelarConfirmacion,
   confirmacionRef,
   nombreCliente,
+  telefono,
   customerId,
 }: {
   datos: DatosPaso5;
@@ -297,6 +342,7 @@ export function PasoCobro({
   onCancelarConfirmacion: () => void;
   confirmacionRef: RefObject<HTMLDivElement | null>;
   nombreCliente: string;
+  telefono: string | null;
   customerId: string;
 }) {
   if (!datos.contrato) {
@@ -306,12 +352,17 @@ export function PasoCobro({
       </Aviso>
     );
   }
-  if (terminada) return <VentaTerminada datos={datos} nombreCliente={nombreCliente} customerId={customerId} />;
+  if (terminada) {
+    return <VentaTerminada datos={datos} nombreCliente={nombreCliente} telefono={telefono} customerId={customerId} />;
+  }
 
   const pendientes = datos.pagos.filter((p) => estaPendiente(p) && !registrados.has(p.id));
   const gestionados = datos.pagos.filter((p) => !estaPendiente(p) || registrados.has(p.id));
   const totales = totalesCobro(pendientes, decisiones);
   const c = datos.contrato;
+  const dom: EstadoDomiciliacion = datos.domiciliacion;
+  const hayDomiciliado =
+    datos.pagos.some(esDomiciliado) || pendientes.some((p) => (decisiones[p.id] ?? decisionInicial(p)).metodo === "direct_debit");
 
   return (
     <div className="space-y-4">
@@ -329,6 +380,7 @@ export function PasoCobro({
           decidir={(cambio) => decidir(p.id, cambio)}
           errorDe={(campo) => errorDe(p.id, campo)}
           errorServidor={erroresServidor[p.id] ?? null}
+          domiciliacionActiva={dom.disponible}
         />
       ))}
 
@@ -341,7 +393,11 @@ export function PasoCobro({
                   <p className="break-words text-[15px] font-medium text-foreground">{p.concept}</p>
                   <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
                     <CheckCircle2 aria-hidden className="h-4 w-4 shrink-0 text-success" />
-                    {registrados.has(p.id) ? "Registrado ahora" : textoEstadoPago(p)}
+                    {registrados.has(p.id)
+                      ? decisiones[p.id]?.metodo === "direct_debit"
+                        ? "Domiciliado ahora"
+                        : "Registrado ahora"
+                      : textoEstadoPago(p)}
                   </p>
                 </div>
                 <span className="shrink-0 text-[15px] font-semibold tabular-nums text-foreground">{euros(p.amount_cents)}</span>
@@ -351,15 +407,18 @@ export function PasoCobro({
         </TarjetaAsistente>
       )}
 
-      <Aviso tono="info" icono={<Landmark aria-hidden className="h-5 w-5" />} titulo="Domiciliación">
-        <p id="pc-nota-domiciliacion" className="mt-0.5">
-          {NOTA_DOMICILIACION}
-        </p>
-      </Aviso>
+      {hayDomiciliado && dom.disponible && (
+        <TarjetaMandato
+          customerId={customerId}
+          mandatoInicial={dom.mandato}
+          nombreCliente={nombreCliente}
+          telefono={telefono}
+        />
+      )}
 
       {pendientes.length > 0 && (
         <TarjetaAsistente titulo="Total">
-          <dl className="grid grid-cols-2 gap-3">
+          <dl className={cn("grid gap-3", totales.domiciliado > 0 ? "grid-cols-3" : "grid-cols-2")}>
             <div>
               <dt className="text-sm text-muted-foreground">Se cobra ahora</dt>
               <dd className="text-xl font-semibold tabular-nums text-foreground">{euros(totales.ahora)}</dd>
@@ -368,6 +427,12 @@ export function PasoCobro({
               <dt className="text-sm text-muted-foreground">Al instalar</dt>
               <dd className="text-xl font-semibold tabular-nums text-foreground">{euros(totales.alInstalar)}</dd>
             </div>
+            {totales.domiciliado > 0 && (
+              <div>
+                <dt className="text-sm text-muted-foreground">Domiciliado</dt>
+                <dd className="text-xl font-semibold tabular-nums text-foreground">{euros(totales.domiciliado)}</dd>
+              </div>
+            )}
           </dl>
         </TarjetaAsistente>
       )}

@@ -47,6 +47,14 @@ export const PUBLIC_PATHS: readonly string[] = [
   // imagen de vista previa /p/og/[empresa]. La credencial es el código (60
   // bits) y la página comprueba caducidad y revocación antes de enseñar nada.
   "/p/",
+  // Firma de la autorización de domiciliación en GoCardless (asistente AS,
+  // A2): el cliente firma desde SU móvil, sin sesión. El callback solo
+  // completa el flujo si el `session_token` (48 hex aleatorios, guardado en
+  // gocardless_redirect_flows) coincide; sin él, error y nada más. Antes
+  // exigía sesión y el mandato solo se recuperaba con «Sincronizar».
+  // La página de «gracias» no lee ningún dato.
+  "/api/gocardless/callback",
+  "/domiciliacion-firmada",
 ];
 
 /** ¿Se puede abrir esta ruta sin sesión? Comparación por prefijo. */

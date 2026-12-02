@@ -57,7 +57,8 @@ export async function datosRecorridoCliente(
     source_proposal_id: string | null;
   }>;
 
-  // Pagos iniciales «a la firma» sin cobrar, por contrato.
+  // Pagos iniciales «a la firma» sin cobrar ni domiciliar, por contrato
+  // (lo domiciliado ya está gestionado: `porDecidir` de paso-cobro.ts).
   const pendientes = new Map<string, number>();
   const idsContratos = filasContratos.map((c) => c.id);
   if (idsContratos.length > 0) {
@@ -66,7 +67,8 @@ export async function datosRecorridoCliente(
       .select("contract_id")
       .in("contract_id", idsContratos)
       .eq("moment", "on_signature")
-      .eq("status", "pending");
+      .eq("status", "pending")
+      .neq("method", "direct_debit");
     if (error) throw new Error(error.message);
     for (const p of (pagos ?? []) as Array<{ contract_id: string }>) {
       pendientes.set(p.contract_id, (pendientes.get(p.contract_id) ?? 0) + 1);

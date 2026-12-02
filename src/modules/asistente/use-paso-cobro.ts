@@ -1,13 +1,15 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { cobrarPagoInicialAsistenteAction } from "./paso-cobro-actions";
+import { cobrarPagoInicialAsistenteAction, domiciliarPagoInicialAsistenteAction } from "./paso-cobro-actions";
 import type { DatosPaso5 } from "./paso-cobro-servidor";
 import {
+  aplicarDecision,
   decisionInicial,
   decisionesIniciales,
   entradaCobro,
   queFaltaPaso5,
+  quiereDomiciliar,
   validarCobro,
   type CampoCobro,
   type Decision,
@@ -63,18 +65,19 @@ export function usePasoCobro({
 
   // Lo registrado aquí cuenta como gestionado aunque el servidor no haya releído aún.
   const pagos = (datos?.pagos ?? []).filter((p) => !hechos.has(p.id));
-  const errores = validarCobro(pagos, decisiones);
+  const domiciliacionActiva = Boolean(datos?.domiciliacion.disponible);
+  const errores = validarCobro(pagos, decisiones, domiciliacionActiva);
   const errorDe = (pagoId: string, c: CampoCobro) =>
     intentado ? (errores.find((e) => e.pagoId === pagoId && e.campo === c)?.texto ?? null) : null;
   const terminada = Boolean(datos?.contrato) && (terminadaAqui || Boolean(datos?.terminada));
-  const faltas = datos?.contrato && !terminada ? queFaltaPaso5(pagos, decisiones) : [];
+  const faltas = datos?.contrato && !terminada ? queFaltaPaso5(pagos, decisiones, domiciliacionActiva) : [];
 
   function decidir(pagoId: string, cambio: Partial<Decision>) {
     setConfirmando(false);
     setDecisionesBase((d) => {
       const pago = datos?.pagos.find((p) => p.id === pagoId);
       const actual = d[pagoId] ?? (pago ? decisionInicial(pago) : { cuando: null, metodo: null });
-      return { ...d, [pagoId]: { ...actual, ...cambio } };
+      return { ...d, [pagoId]: aplicarDecision(actual, cambio) };
     });
   }
 
@@ -113,15 +116,14 @@ export function usePasoCobro({
     try {
       for (const p of pagos) {
         const d = decisiones[p.id] ?? decisionInicial(p);
-        const entrada = entradaCobro(p, d);
-        if (!entrada) continue;
+        const domiciliar = quiereDomiciliar(p, d);
+        const entrada = domiciliar ? null : entradaCobro(p, d);
+        if (!domiciliar && !entrada) continue;
         try {
-          const r = await cobrarPagoInicialAsistenteAction({
-            customerId,
-            contractId: datos.contrato.id,
-            paymentId: p.id,
-            entrada,
-          });
+          const base = { customerId, contractId: datos.contrato.id, paymentId: p.id };
+          const r = domiciliar
+            ? await domiciliarPagoInicialAsistenteAction(base)
+            : await cobrarPagoInicialAsistenteAction({ ...base, entrada: entrada! });
           if (r.ok) nuevos.add(p.id);
           else fallos[p.id] = r.error;
         } catch (e) {

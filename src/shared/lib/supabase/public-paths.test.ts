@@ -17,6 +17,8 @@ describe("isPublicPath (auditoría 2026-10-01 I19)", () => {
       "/portal/salir",
       "/p/k7m2q4abcdef",
       "/p/k7m2q4abcdef/pdf",
+      "/api/gocardless/callback",
+      "/domiciliacion-firmada",
     ]) {
       expect(isPublicPath(p), p).toBe(true);
     }
@@ -38,6 +40,8 @@ describe("isPublicPath (auditoría 2026-10-01 I19)", () => {
       "/portal", // el área del cliente exige sesión
       "/portal/clave",
       "/p", // sin código no hay nada que ver
+      "/api/gocardless/webhook-x", // solo el callback, no otras rutas de gocardless
+      "/configuracion/gocardless",
       "/proposals",
       "/propuestas/1",
       "/pruebas",
