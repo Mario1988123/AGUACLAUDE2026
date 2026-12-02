@@ -14,7 +14,7 @@ import type { DatosParte, ItemParte } from "./datos-servidor";
 import { lineaOrigen } from "./estado";
 import { PULSACION } from "./cabecera-parte";
 
-export type CategoriaFoto = "equipment" | "connection" | "extra";
+export type CategoriaFoto = "equipment" | "connection" | "extra" | "damage";
 
 export const ETIQUETA_CATEGORIA: Record<string, string> = {
   equipment: "Equipo",
@@ -254,14 +254,22 @@ export function FotosParte({
   onHacer,
   onReintentar,
   faltan,
+  otrosBotones,
+  ayuda = "Hace falta una del equipo y una de la conexión.",
+  textoFalta,
 }: {
   fotosServidor: InstallationPhoto[];
   locales: FotoLocal[];
   onHacer: (c: CategoriaFoto, f: File | undefined) => void;
   onReintentar: (f: FotoLocal) => void;
   faltan: { equipo: boolean; conexion: boolean } | null;
+  /** Otros botones (la retirada usa los suyos); por defecto, los de instalar. */
+  otrosBotones?: Array<{ categoria: CategoriaFoto; texto: string; falta: boolean }>;
+  ayuda?: string;
+  /** Texto de «Falta» propio (con `otrosBotones`). */
+  textoFalta?: string | null;
 }) {
-  const botones: Array<{ categoria: CategoriaFoto; texto: string; falta: boolean }> = [
+  const botones: Array<{ categoria: CategoriaFoto; texto: string; falta: boolean }> = otrosBotones ?? [
     { categoria: "equipment", texto: "Equipo", falta: !!faltan?.equipo },
     { categoria: "connection", texto: "Conexión", falta: !!faltan?.conexion },
     { categoria: "extra", texto: "Otra", falta: false },
@@ -269,7 +277,7 @@ export function FotosParte({
   const hay = locales.length + fotosServidor.length > 0;
   return (
     <TarjetaAsistente titulo="Fotos">
-      <p className="-mt-2 mb-3 text-sm text-muted-foreground">Hace falta una del equipo y una de la conexión.</p>
+      <p className="-mt-2 mb-3 text-sm text-muted-foreground">{ayuda}</p>
       <div className="grid grid-cols-3 gap-2">
         {botones.map((b) => (
           <label
@@ -295,6 +303,7 @@ export function FotosParte({
           </label>
         ))}
       </div>
+      {textoFalta && <p className="mt-2 text-sm font-medium text-destructive">Falta: {textoFalta}</p>}
       {faltan && (faltan.equipo || faltan.conexion) && (
         <p className="mt-2 text-sm font-medium text-destructive">
           Falta: {[faltan.equipo && "foto del equipo", faltan.conexion && "foto de la conexión"].filter(Boolean).join(" y ")}

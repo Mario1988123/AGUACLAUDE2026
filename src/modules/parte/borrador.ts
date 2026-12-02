@@ -8,6 +8,11 @@ import { useCallback, useEffect, useState } from "react";
  * comentario y las notas finales. Se guardan en el dispositivo 24 h, con una
  * clave por empresa, usuario e instalación, y se borran al cerrar.
  *
+ * Retirada (fase 9) y prueba gratuita (fase 11) guardan aquí además lo que
+ * sus partes clásicos solo tienen en el navegador hasta el último botón:
+ * estado del equipo, desperfecto y destino; tipo de instalación, firmante y
+ * firma del cliente de la prueba.
+ *
  * Todo acceso a `localStorage` va en try/catch: en privado, sin espacio o en
  * la app sin almacenamiento, el parte funciona igual (solo no recuerda).
  */
@@ -19,7 +24,61 @@ export type BorradorParte = {
   notas: string;
   /** Alcance del cobro elegido (varias direcciones). */
   alcance: "esta" | "todo";
+  /** Solo en una retirada (fase 9). */
+  retirada?: BorradorRetirada;
+  /** Solo en una prueba gratuita (fase 11). */
+  prueba?: BorradorPrueba;
 };
+
+/** Valores de estado del equipo del parte clásico (`uninstall-wizard.tsx`, STATES). */
+export type EstadoEquipoRetirada = "operative" | "damaged" | "needs_review";
+
+export type BorradorRetirada = {
+  /** null = sin contestar. */
+  estado: EstadoEquipoRetirada | null;
+  /** ¿Desperfectos provocados por el cliente? null = sin contestar. */
+  desperfecto: boolean | null;
+  desperfectoTexto: string;
+  /** Almacén de destino elegido; null = sin elegir. */
+  destino: string | null;
+};
+
+export const RETIRADA_VACIA: BorradorRetirada = { estado: null, desperfecto: null, desperfectoTexto: "", destino: null };
+
+export type BorradorPrueba = {
+  /** Instalación provisional (true) o definitiva (false); null = sin contestar. */
+  provisional: boolean | null;
+  firmante: string;
+  dni: string;
+  /** Firma del cliente (data URL PNG) hasta «Firmar e instalar». */
+  firmaCliente: string | null;
+};
+
+export const PRUEBA_VACIA: BorradorPrueba = { provisional: null, firmante: "", dni: "", firmaCliente: null };
+
+const ESTADOS_EQUIPO: EstadoEquipoRetirada[] = ["operative", "damaged", "needs_review"];
+
+function leerRetirada(v: unknown): BorradorRetirada | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const o = v as Record<string, unknown>;
+  return {
+    estado: ESTADOS_EQUIPO.includes(o.estado as EstadoEquipoRetirada) ? (o.estado as EstadoEquipoRetirada) : null,
+    desperfecto: typeof o.desperfecto === "boolean" ? o.desperfecto : null,
+    desperfectoTexto: typeof o.desperfectoTexto === "string" ? o.desperfectoTexto : "",
+    destino: typeof o.destino === "string" && o.destino ? o.destino : null,
+  };
+}
+
+function leerPrueba(v: unknown): BorradorPrueba | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const o = v as Record<string, unknown>;
+  return {
+    provisional: typeof o.provisional === "boolean" ? o.provisional : null,
+    firmante: typeof o.firmante === "string" ? o.firmante : "",
+    dni: typeof o.dni === "string" ? o.dni : "",
+    firmaCliente: typeof o.firmaCliente === "string" && o.firmaCliente.startsWith("data:image/") ? o.firmaCliente : null,
+  };
+}
 
 export const BORRADOR_VACIO: BorradorParte = { valoracion: null, comentario: "", notas: "", alcance: "esta" };
 
@@ -42,6 +101,8 @@ export function leerBorrador(texto: string | null, ahora: number): BorradorParte
       comentario: typeof o.comentario === "string" ? o.comentario : "",
       notas: typeof o.notas === "string" ? o.notas : "",
       alcance: o.alcance === "todo" ? "todo" : "esta",
+      retirada: leerRetirada(o.retirada),
+      prueba: leerPrueba(o.prueba),
     };
   } catch {
     return BORRADOR_VACIO;

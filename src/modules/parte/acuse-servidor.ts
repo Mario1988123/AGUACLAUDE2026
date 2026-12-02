@@ -4,7 +4,7 @@ import type { SessionClaims } from "@/shared/lib/auth/session";
 import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { pagoSinCobrarAlCerrar } from "@/modules/installations/cobros-gestionados";
 import { claveDiaMadrid } from "@/modules/scheduling/fechas-madrid";
-import { leerDatosParte } from "./datos-servidor";
+import { leerDatosParte, type DatosParte } from "./datos-servidor";
 import { entradasParte } from "./entradas-servidor";
 
 /**
@@ -42,8 +42,13 @@ export type AcuseParte = {
 
 type Fila = Record<string, unknown>;
 
-export async function leerAcuse(id: string, session: SessionClaims): Promise<AcuseParte | null> {
-  const datos = await leerDatosParte(id, session);
+export async function leerAcuse(
+  id: string,
+  session: SessionClaims,
+  /** Ya leídos por la página (evita leerlos dos veces). */
+  yaLeidos?: DatosParte | null,
+): Promise<AcuseParte | null> {
+  const datos = yaLeidos ?? (await leerDatosParte(id, session));
   if (!datos || datos.status !== "completed") return null;
   const companyId = datos.companyId;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -214,27 +219,7 @@ export async function leerAcuse(id: string, session: SessionClaims): Promise<Acu
     }
   }
 
-  // Siguiente trabajo de Mi día (la misma consulta de /mi-dia).
-  let siguiente: AcuseParte["siguiente"] = null;
-  try {
-    const { getMyDayItems } = await import("@/modules/my-day/actions");
-    const items = await getMyDayItems();
-    const sig = items.find((it) => !(it.kind === "installation" && it.id === id));
-    if (sig) {
-      const partes = sig.kind === "installation" ? await entradasParte([sig.id]) : new Map();
-      siguiente = {
-        href: partes.get(sig.id)?.href ?? sig.href,
-        hora: new Date(sig.scheduled_at).toLocaleTimeString("es-ES", {
-          timeZone: "Europe/Madrid",
-          hour: "2-digit",
-          minute: "2-digit",
-        }),
-        titulo: sig.title,
-      };
-    }
-  } catch {
-    /* «Volver a Mi día» */
-  }
+  const siguiente = await siguienteTrabajo(id);
 
   return {
     id,
@@ -248,4 +233,30 @@ export async function leerAcuse(id: string, session: SessionClaims): Promise<Acu
     hermanas,
     siguiente,
   };
+}
+
+/**
+ * Siguiente trabajo de Mi día (la misma consulta de /mi-dia), sin contar el
+ * que se acaba de cerrar. Con el parte nuevo abierto, su enlace; si no, el
+ * de siempre. null = «Volver a Mi día».
+ */
+export async function siguienteTrabajo(idCerrado: string): Promise<AcuseParte["siguiente"]> {
+  try {
+    const { getMyDayItems } = await import("@/modules/my-day/actions");
+    const items = await getMyDayItems();
+    const sig = items.find((it) => !(it.kind === "installation" && it.id === idCerrado));
+    if (!sig) return null;
+    const partes = sig.kind === "installation" ? await entradasParte([sig.id]) : new Map();
+    return {
+      href: partes.get(sig.id)?.href ?? sig.href,
+      hora: new Date(sig.scheduled_at).toLocaleTimeString("es-ES", {
+        timeZone: "Europe/Madrid",
+        hour: "2-digit",
+        minute: "2-digit",
+      }),
+      titulo: sig.title,
+    };
+  } catch {
+    return null;
+  }
 }

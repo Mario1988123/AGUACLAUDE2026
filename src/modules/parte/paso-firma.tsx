@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Angry, CheckCircle2, CircleDot, Frown, Laugh, Meh, PenLine, Smile, Undo2 } from "lucide-react";
 import { cn } from "@/shared/lib/utils";
 import { Spinner } from "@/shared/ui/spinner";
@@ -102,6 +102,9 @@ export function ModoClienteFirma({
   error,
   onTerminar,
   onDevolver,
+  titulo,
+  conValoracion = true,
+  extra,
 }: {
   frase: string;
   nombreInicial: string;
@@ -116,6 +119,12 @@ export function ModoClienteFirma({
   error: string | null;
   onTerminar: (f: { nombre: string; dni: string; firma: string } | null) => void;
   onDevolver: () => void;
+  /** Título de la firma; por defecto el de la instalación. */
+  titulo?: string;
+  /** false = sin encuesta (retirada y prueba gratuita no la llevan en el clásico). */
+  conValoracion?: boolean;
+  /** Algo más bajo la frase (p. ej. el albarán de la prueba). */
+  extra?: ReactNode;
 }) {
   const [nombre, setNombre] = useState(nombreInicial);
   const [dni, setDni] = useState(dniInicial);
@@ -124,7 +133,7 @@ export function ModoClienteFirma({
 
   function terminar() {
     setIntentado(true);
-    if (!valoracion) return;
+    if (conValoracion && !valoracion) return;
     if (!pedirFirma) {
       onTerminar(null);
       return;
@@ -158,9 +167,10 @@ export function ModoClienteFirma({
         <div className="mx-auto w-full max-w-3xl space-y-5 px-4 py-5 md:px-6">
           <div>
             <h1 id="modo-cliente-firma-titulo" className="text-2xl font-bold text-foreground">
-              {pedirFirma ? "Firma de la instalación" : "Valoración de la instalación"}
+              {pedirFirma ? (titulo ?? "Firma de la instalación") : "Valoración de la instalación"}
             </h1>
             {pedirFirma && <p className="mt-2 text-[17px] leading-relaxed text-foreground">{frase}</p>}
+            {extra}
           </div>
 
           {pedirFirma && (
@@ -201,6 +211,7 @@ export function ModoClienteFirma({
             </>
           )}
 
+          {conValoracion && (
           <fieldset className="space-y-2">
             <legend className="text-base font-semibold text-foreground">¿Qué tal ha ido la instalación?</legend>
             <p className="text-sm text-muted-foreground">Tu respuesta es anónima: el técnico no la ve.</p>
@@ -232,8 +243,9 @@ export function ModoClienteFirma({
               <p className="text-sm font-medium text-destructive">Falta: la valoración</p>
             )}
           </fieldset>
+          )}
 
-          {valoracion != null && (
+          {conValoracion && valoracion != null && (
             <Campo id="cliente-comentario" etiqueta="Comentario" opcional>
               <input
                 id="cliente-comentario"

@@ -12,7 +12,7 @@ import { PULSACION } from "./cabecera-parte";
 export type RespuestasSitio = { dano: boolean | null; agujero: boolean | null };
 
 /** Una pregunta con Sí / No de 56 px (Regla de la Mano Mojada). */
-function Pregunta({
+export function Pregunta({
   id,
   texto,
   ayuda,

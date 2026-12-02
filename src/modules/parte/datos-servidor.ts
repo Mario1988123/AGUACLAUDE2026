@@ -87,11 +87,15 @@ export type DatosParte = {
   /** Para la clave del borrador local. */
   companyId: string;
   userId: string;
+  /** Notas de la orden (la retirada lleva ahí sus equipos y su destino). */
+  notasOrden: string | null;
+  /** Prueba gratuita de la que sale esta instalación (kind free_trial). */
+  freeTrialId: string | null;
 };
 
 type Fila = Record<string, unknown>;
 
-function nombreDeSnapshot(c: Fila | null | undefined): { nombre: string; nif: string | null } {
+export function nombreDeSnapshot(c: Fila | null | undefined): { nombre: string; nif: string | null } {
   if (!c) return { nombre: "Cliente", nif: null };
   const s = (k: string) => (typeof c[k] === "string" ? (c[k] as string) : "");
   const nombre = s("trade_name") || s("legal_name") || `${s("first_name")} ${s("last_name")}`.trim() || "Cliente";
@@ -303,6 +307,8 @@ export async function leerDatosParte(id: string, session: SessionClaims): Promis
     notasOficina: prep.notes?.trim() ? prep.notes.trim() : null,
     companyId,
     userId: session.user_id,
+    notasOrden: (inst.notes as string | null) ?? null,
+    freeTrialId: (inst.free_trial_id as string | null) ?? null,
   };
 }
 

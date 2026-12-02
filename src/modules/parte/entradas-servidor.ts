@@ -4,7 +4,9 @@ import { requireSession } from "@/shared/lib/auth/session";
 import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { parteTecnicoDeEmpresa } from "@/modules/asistente/ajustes-servidor";
 import { pagosDelAlcance } from "@/modules/contracts/instalaciones-por-direccion";
-import { pasoDeParte, verboEntrada, type PagoParte } from "./estado";
+import { puedeInstalarPrueba } from "@/modules/free-trials/permisos";
+import { pasoDeParte, type PagoParte } from "./estado";
+import { textosEntrada } from "./entradas";
 
 /**
  * Entradas al parte nuevo (fase 7, sección 8.3). Para cada instalación que
@@ -13,11 +15,13 @@ import { pasoDeParte, verboEntrada, type PagoParte } from "./estado";
  * Mapa vacío si falta alguna llave de servidor (Visión apps = AS y
  * `extra.parte_tecnico === true`): entonces las pantallas pintan lo de
  * siempre, con el mismo HTML. La tercera llave (táctil) la pone el CSS de
- * `EntradaDoble`. Solo instalaciones normales abiertas. FALLA CERRADO: ante
- * cualquier error, mapa vacío.
+ * `EntradaDoble`. Instalaciones normales abiertas, retiradas (fase 9) y
+ * pruebas gratuitas por instalar que quien mira puede instalar (fase 11);
+ * los textos salen de `textosEntrada`. FALLA CERRADO: ante cualquier error,
+ * mapa vacío.
  */
 
-export type EntradaParte = { href: string; verbo: string };
+export type EntradaParte = { href: string; verbo: string; titulo: string; detalle: string; etiqueta: string };
 
 type Fila = {
   id: string;
@@ -26,9 +30,11 @@ type Fila = {
   has_previous_damage: boolean | null;
   needs_countertop_drilling: boolean | null;
   contract_id: string | null;
+  free_trial_id: string | null;
 };
 
 const ABIERTA = ["scheduled", "in_progress", "paused"];
+const TIPOS = ["normal", "uninstall", "free_trial"];
 
 export async function entradasParte(ids: string[]): Promise<Map<string, EntradaParte>> {
   const res = new Map<string, EntradaParte>();
@@ -44,21 +50,45 @@ export async function entradasParte(ids: string[]): Promise<Map<string, EntradaP
 
     const { data, error } = await admin
       .from("installations")
-      .select("id, kind, status, has_previous_damage, needs_countertop_drilling, contract_id")
+      .select("id, kind, status, has_previous_damage, needs_countertop_drilling, contract_id, free_trial_id")
       .eq("company_id", companyId)
       .in("id", unicos)
       .is("deleted_at", null);
     if (error) return res;
-    const filas = ((data ?? []) as Fila[]).filter((f) => (f.kind ?? "normal") === "normal" && ABIERTA.includes(f.status));
+    const filas = ((data ?? []) as Fila[]).filter((f) => TIPOS.includes(f.kind ?? "normal") && ABIERTA.includes(f.status));
 
-    // Solo las que están en curso necesitan el paso: el resto lleva
+    // Solo las normales en curso necesitan el paso: el resto lleva
     // «Empezar» o «Reanudar».
-    const enCurso = filas.filter((f) => f.status === "in_progress");
+    const enCurso = filas.filter((f) => (f.kind ?? "normal") === "normal" && f.status === "in_progress");
     const pasos = enCurso.length > 0 ? await pasosEnCurso(admin, companyId, enCurso) : new Map<string, number>();
 
+    // Pruebas gratuitas: estado de la prueba y si quien mira la puede instalar
+    // (misma regla que `signAndInstallFreeTrialAction`).
+    const idsPrueba = Array.from(
+      new Set(filas.filter((f) => f.kind === "free_trial" && f.free_trial_id).map((f) => f.free_trial_id as string)),
+    );
+    const pruebas = new Map<string, { estado: string; puedeInstalar: boolean }>();
+    if (idsPrueba.length > 0) {
+      const { data: ft, error: ftErr } = await admin
+        .from("free_trials")
+        .select("id, status, assigned_installer_user_id")
+        .eq("company_id", companyId)
+        .in("id", idsPrueba);
+      if (!ftErr) {
+        for (const t of (ft ?? []) as Array<{ id: string; status: string; assigned_installer_user_id: string | null }>) {
+          pruebas.set(t.id, { estado: t.status, puedeInstalar: puedeInstalarPrueba(session, t.assigned_installer_user_id) });
+        }
+      }
+    }
+
     for (const f of filas) {
-      const verbo = verboEntrada(f.status, pasos.get(f.id) ?? null);
-      if (verbo) res.set(f.id, { href: `/asistente/parte/${f.id}`, verbo });
+      const textos = textosEntrada({
+        kind: f.kind,
+        status: f.status,
+        paso: pasos.get(f.id) ?? null,
+        prueba: f.free_trial_id ? (pruebas.get(f.free_trial_id) ?? null) : null,
+      });
+      if (textos) res.set(f.id, { href: `/asistente/parte/${f.id}`, ...textos });
     }
     return res;
   } catch (e) {

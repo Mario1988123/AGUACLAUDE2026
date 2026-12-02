@@ -79,8 +79,14 @@ export function TarjetaCliente({ datos, compacta }: { datos: DatosParte; compact
 /** Paso 1 · Llegada. El botón de empezar está en el pie (Un sitio para avanzar). */
 export const PasoLlegada = forwardRef<
   HTMLDivElement,
-  { datos: DatosParte; status: string; bloqueos: BloqueoInicio[] }
->(function PasoLlegada({ datos, status, bloqueos }, refBloqueos) {
+  {
+    datos: DatosParte;
+    status: string;
+    bloqueos: BloqueoInicio[];
+    /** false = este parte no empieza nada ni toma GPS (prueba gratuita). */
+    conInicio?: boolean;
+  }
+>(function PasoLlegada({ datos, status, bloqueos, conInicio = true }, refBloqueos) {
   const cita = fechaCita(datos.scheduledAt);
   const empezado = status !== "scheduled" && status !== "unscheduled";
   const gps = textoGps(datos.gps);
@@ -155,6 +161,7 @@ export const PasoLlegada = forwardRef<
           </p>
         </TarjetaAsistente>
       ) : (
+        conInicio &&
         bloqueos.length === 0 && (
           <p className="px-1 text-sm text-muted-foreground">
             Al empezar se guarda tu posición. Si estás lejos de la dirección no se bloquea: se avisa a la oficina.

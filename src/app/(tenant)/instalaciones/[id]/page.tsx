@@ -446,8 +446,9 @@ export default async function InstallationDetailPage({
   // instalación y se muestran como modal emergente al cargar la ficha.
   const installationAlerts = await getInstallationAlerts(id).catch(() => []);
 
-  // Parte nuevo del técnico (fase 7): solo con las dos llaves de servidor e
-  // instalación normal abierta; si no, null y la ficha queda como siempre.
+  // Parte nuevo del técnico (fases 7, 9 y 11): solo con las dos llaves de
+  // servidor e instalación normal abierta, retirada o prueba gratuita por
+  // instalar; si no, null y la ficha queda como siempre.
   const entradaParte = (await entradasParte([i.id])).get(i.id) ?? null;
 
   return (
@@ -459,9 +460,9 @@ export default async function InstallationDetailPage({
       {entradaParte && (
         <AccesoAsistente
           href={entradaParte.href}
-          titulo={entradaParte.verbo === "Empezar" ? "Empezar el parte" : entradaParte.verbo}
-          detalle="Parte paso a paso. El parte clásico sigue abajo."
-          etiqueta="Parte de instalación"
+          titulo={entradaParte.titulo}
+          detalle={entradaParte.detalle}
+          etiqueta={entradaParte.etiqueta}
         />
       )}
       <div className="flex flex-wrap sm:flex-nowrap items-start justify-between gap-3">
