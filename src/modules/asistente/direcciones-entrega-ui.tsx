@@ -5,12 +5,9 @@ import { cn } from "@/shared/lib/utils";
 import { CLASE_CAMPO } from "./campos";
 import { TarjetaAsistente } from "./columna-derecha";
 import {
-  AVISO_REPARTO_PENDIENTE,
-  TEXTO_COBRO,
+  TEXTO_COBRO_AL_INSTALAR,
   TEXTO_MODO,
   gruposPorDireccion,
-  pideCobro,
-  type CobroAlInstalar,
   type DireccionEntrega,
   type ModoInstalacion,
   type RepartoInstalacion,
@@ -101,8 +98,9 @@ function Opcion({
 
 /**
  * Resumen y firma (17.2): equipos por dirección, «una instalación por
- * dirección» o «una sola» y cómo se cobra lo que se cobra al instalar.
- * La elección se enseña pero todavía no la aplica el servidor (aviso).
+ * dirección» o «una sola». Se guarda en contracts.reparto_instalacion al
+ * firmar y el servidor crea una instalación por dirección. Lo que se cobra
+ * al instalar lo elige el técnico en cada instalación (Mario 2026-12-02).
  */
 export function TarjetaReparto({
   direcciones,
@@ -120,7 +118,6 @@ export function TarjetaReparto({
 }) {
   const grupos = gruposPorDireccion(lineas, direcciones);
   const modos: ModoInstalacion[] = ["por_direccion", "una_sola"];
-  const cobros: CobroAlInstalar[] = ["primera", "repartido"];
   return (
     <TarjetaAsistente titulo="Direcciones de instalación">
       <ul className="space-y-3">
@@ -151,31 +148,14 @@ export function TarjetaReparto({
             marcada={reparto.modo === m}
             titulo={TEXTO_MODO[m].titulo}
             detalle={TEXTO_MODO[m].detalle}
-            onClick={() => !bloqueado && onCambiar({ ...reparto, modo: m })}
+            onClick={() => !bloqueado && onCambiar({ modo: m })}
           />
         ))}
       </div>
 
-      {pideCobro(reparto) && (
-        <>
-          <p className="mt-4 mb-2 text-sm font-medium text-foreground">Lo que se cobra al instalar</p>
-          <div role="radiogroup" aria-label="Lo que se cobra al instalar" className="grid gap-2 sm:grid-cols-2">
-            {cobros.map((c) => (
-              <Opcion
-                key={c}
-                marcada={reparto.cobro === c}
-                titulo={TEXTO_COBRO[c].titulo}
-                detalle={TEXTO_COBRO[c].detalle}
-                onClick={() => !bloqueado && onCambiar({ ...reparto, cobro: c })}
-              />
-            ))}
-          </div>
-        </>
-      )}
-
       <p className="mt-4 flex items-start gap-2 rounded-xl bg-muted p-3 text-sm text-muted-foreground">
         <Info aria-hidden className="mt-0.5 h-4 w-4 shrink-0" />
-        {AVISO_REPARTO_PENDIENTE}
+        {TEXTO_COBRO_AL_INSTALAR}
       </p>
     </TarjetaAsistente>
   );

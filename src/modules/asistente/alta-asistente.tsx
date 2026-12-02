@@ -558,6 +558,7 @@ export function AltaAsistente({
             refs={refs}
             customerId={customerId}
             otrasDirecciones={cliente?.otrasDirecciones ?? 0}
+            multiDireccion={cliente?.multiDireccion ?? false}
           />
         </>
       ) : esTarifas ? (
@@ -706,6 +707,7 @@ export function AltaAsistente({
                 error: t4.errorFechaInicio,
                 aviso: t4.avisoFechaInicio,
               }}
+              reparto={{ valor: t4.reparto, onChange: t4.setReparto }}
             />
           )}
         </>

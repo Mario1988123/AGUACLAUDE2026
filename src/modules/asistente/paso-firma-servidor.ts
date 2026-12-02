@@ -29,6 +29,8 @@ export type ContratoPaso4 = {
   disponibilidad: Disponibilidad | null;
   /** Fecha de inicio acordada (contracts.fecha_inicio_acordada); null sin indicar o sin la columna. */
   fechaInicio: string | null;
+  /** Fase 14 (17.2): contracts.reparto_instalacion; null sin indicar, sin la columna o sin el interruptor. */
+  reparto?: "una" | "por_direccion" | null;
   pagos: Array<{ id: string; concept: string; amount_cents: number; moment: string; status: string }>;
 };
 
@@ -90,6 +92,26 @@ async function leerFechaInicioContrato(db: Db, companyId: string, contratoId: st
       .maybeSingle();
     if (error) return null;
     return leerFechaInicio((data as { fecha_inicio_acordada?: unknown } | null)?.fecha_inicio_acordada);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * contracts.reparto_instalacion (17.2) en una lectura aparte, tolerante a que
+ * la migración aún no esté aplicada. Solo se lee con el interruptor.
+ */
+async function leerRepartoContrato(db: Db, companyId: string, contratoId: string): Promise<"una" | "por_direccion" | null> {
+  try {
+    const { data, error } = await db
+      .from("contracts")
+      .select("reparto_instalacion")
+      .eq("id", contratoId)
+      .eq("company_id", companyId)
+      .maybeSingle();
+    if (error) return null;
+    const v = (data as { reparto_instalacion?: unknown } | null)?.reparto_instalacion;
+    return v === "una" || v === "por_direccion" ? v : null;
   } catch {
     return null;
   }
@@ -159,7 +181,7 @@ export async function leerDatosPaso4(
     leerMultiDireccion(db, companyId, cliente.id),
   ]);
 
-  const [propuesta, filaContrato, firmas, fotos, disponibilidad, fechaInicio] = await Promise.all([
+  const [propuesta, filaContrato, firmas, fotos, disponibilidad, fechaInicio, reparto] = await Promise.all([
     propuestaId ? leerPropuestaPaso2(db, companyId, propuestaId, multi.multiDireccion) : Promise.resolve(null),
     contratoId
       ? db
@@ -184,6 +206,7 @@ export async function leerDatosPaso4(
       : Promise.resolve({ count: 0, error: null }),
     contratoId ? leerDisponibilidadContrato(db, companyId, contratoId) : Promise.resolve(null),
     contratoId ? leerFechaInicioContrato(db, companyId, contratoId) : Promise.resolve(null),
+    contratoId && multi.multiDireccion ? leerRepartoContrato(db, companyId, contratoId) : Promise.resolve(null),
   ]);
   if (filaContrato.error) throw new Error(filaContrato.error.message);
 
@@ -230,6 +253,7 @@ export async function leerDatosPaso4(
         : null,
       disponibilidad,
       fechaInicio,
+      reparto,
       pagos: (pagos ?? []) as ContratoPaso4["pagos"],
     };
   }

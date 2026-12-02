@@ -120,6 +120,8 @@ export function direccionesParaContrato(
  * DEFENSIVO y aditivo: si la columna aún no existe (migración sin aplicar) o
  * ninguna línea trae dirección, no escribe nada y el contrato queda como hoy.
  * Un fallo al copiar se registra y no rompe la generación del contrato.
+ * Devuelve true si alguna línea del contrato quedó con dirección (entonces
+ * los pagos por línea se atan a su línea: `columnaLineaPago`).
  */
 export async function copiarDireccionesAlContrato(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -128,19 +130,20 @@ export async function copiarDireccionesAlContrato(
   proposalId: string,
   ordenesPropuesta: number[],
   insertadas: Array<{ id: string; display_order: number | null }> | null | undefined,
-): Promise<void> {
+): Promise<boolean> {
   try {
     const { data, error } = await db
       .from("proposal_items")
       .select("display_order, installation_address_id")
       .eq("proposal_id", proposalId)
       .not("installation_address_id", "is", null);
-    if (error || !data?.length) return;
+    if (error || !data?.length) return false;
     const cambios = direccionesParaContrato(
       data as Array<{ display_order: number | null; installation_address_id: string | null }>,
       ordenesPropuesta,
       insertadas ?? [],
     );
+    let escrita = false;
     for (const c of cambios) {
       const r = await db
         .from("contract_items")
@@ -148,8 +151,41 @@ export async function copiarDireccionesAlContrato(
         .eq("id", c.id)
         .eq("company_id", companyId);
       if (r.error) console.error("[copiarDireccionesAlContrato]", r.error.message);
+      else escrita = true;
     }
+    return escrita;
   } catch (e) {
     console.error("[copiarDireccionesAlContrato]", e);
+    return false;
   }
+}
+
+/**
+ * Edición desde el formulario clásico (B.3.7): el clásico borra e inserta las
+ * líneas y no envía la dirección. Para no perderla, cada línea nueva recupera
+ * la de la línea anterior del MISMO producto y el mismo orden de aparición
+ * (1.ª A ↔ 1.ª A, 2.ª A ↔ 2.ª A). Línea quitada → su dirección se pierde;
+ * línea nueva → sin dirección (la principal). Los hijos de un pack heredan la
+ * de su principal. Sin direcciones antes, devuelve el MISMO array.
+ */
+export function conservarDirecciones<T extends LineaConDireccion & { product_id: string }>(
+  antes: Array<{ product_id: string; display_order: number | null; installation_address_id: string | null }>,
+  despues: T[],
+): T[] {
+  if (!antes.some((a) => a.installation_address_id)) return despues;
+  const colas = new Map<string, Array<string | null>>();
+  for (const a of [...antes].sort((x, y) => (x.display_order ?? 0) - (y.display_order ?? 0))) {
+    const c = colas.get(a.product_id) ?? [];
+    c.push(a.installation_address_id ?? null);
+    colas.set(a.product_id, c);
+  }
+  const vistos = new Map<string, number>();
+  const nuevas = despues.map((it) => {
+    const n = vistos.get(it.product_id) ?? 0;
+    vistos.set(it.product_id, n + 1);
+    if (it.installation_address_id) return it;
+    const dir = colas.get(it.product_id)?.[n] ?? null;
+    return dir ? { ...it, installation_address_id: dir } : it;
+  });
+  return heredarDireccionDelPrincipal(nuevas);
 }

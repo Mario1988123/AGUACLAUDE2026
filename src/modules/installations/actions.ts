@@ -1976,7 +1976,20 @@ export async function completeInstallation(input: unknown) {
 
   // Persistir service_start_date en el contrato (fecha de inicio del servicio).
   // Si es hoy o pasada → activar; si es futura → dejar en signed (lo activará el cron).
+  // Varias direcciones (bloque B.3.3): si el contrato YA tiene otra
+  // instalación normal completada, la activación, la fecha de servicio y los
+  // mantenimientos ya los disparó aquella; esta no los vuelve a tocar (ni
+  // mueve service_start_date ni duplica visitas). Con una sola instalación
+  // nunca hay otra completada y todo sigue como hoy. Ante error de lectura,
+  // también lo de hoy.
+  let yaActivadoPorOtra = false;
   if (i.contract_id) {
+    const { otraInstalacionCompletada } = await import(
+      "@/modules/contracts/instalaciones-por-direccion-servidor"
+    );
+    yaActivadoPorOtra = await otraInstalacionCompletada(admin, i.contract_id, parsed.id);
+  }
+  if (i.contract_id && !yaActivadoPorOtra) {
     const todayIso = now.toISOString().slice(0, 10);
     const startIso = parsed.service_start_date ?? todayIso;
     const isFuture = startIso > todayIso;

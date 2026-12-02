@@ -55,6 +55,9 @@ export default async function AsistenteAltaPage({
       cliente = await leerClientePaso1(db, session.company_id, customer_id).catch(() => null);
       noEncontrado = !cliente;
       if (cliente) {
+        // Fase 14 (B.3.5): «Añadir otra dirección de entrega» solo con el interruptor.
+        const { multiDireccionDeEmpresa } = await import("@/modules/asistente/ajustes-servidor");
+        cliente = { ...cliente, multiDireccion: await multiDireccionDeEmpresa(createAdminClient(), session.company_id) };
         if (!paso) {
           const datos = await datosRecorridoCliente(customer_id, db).catch(() => null);
           const n = datos ? numeroDePaso(pasoDeRecorrido(datos)) : 1;

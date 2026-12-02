@@ -7,6 +7,7 @@ import { DedupeWarning } from "@/shared/components/dedupe-warning";
 import { useDedupe } from "@/shared/hooks/use-dedupe";
 import { KIND_LABEL } from "@/modules/addresses/schemas";
 import { BloqueDireccion, type BloqueDireccionRef } from "./bloque-direccion";
+import { NuevaDireccionEntrega } from "./nueva-direccion-entrega";
 import { BotonTipo, CLASE_CAMPO, Campo, CampoTelefono, alIntro } from "./campos";
 import { TarjetaAsistente } from "./columna-derecha";
 import { TIPOS_DIRECCION, type CampoPaso1, type DireccionForm, type FormPaso1 } from "./paso-datos";
@@ -39,6 +40,7 @@ export function PasoDatos({
   refs,
   customerId,
   otrasDirecciones,
+  multiDireccion = false,
 }: {
   form: FormPaso1;
   setForm: Dispatch<SetStateAction<FormPaso1>>;
@@ -47,6 +49,8 @@ export function PasoDatos({
   /** null = alta nueva: el tipo de cliente se puede elegir. */
   customerId: string | null;
   otrasDirecciones: number;
+  /** Fase 14 (B.3.5): con el interruptor y el cliente creado, se puede añadir otra dirección de entrega. */
+  multiDireccion?: boolean;
 }) {
   const set = <K extends keyof FormPaso1>(k: K, v: FormPaso1[K]) => setForm((f) => ({ ...f, [k]: v }));
   const setDir = (k: "direccion" | "fiscal") => (p: Partial<DireccionForm>) =>
@@ -268,6 +272,7 @@ export function PasoDatos({
               : `Este cliente tiene ${otrasDirecciones} direcciones más: se gestionan en su ficha.`}
           </p>
         )}
+        {multiDireccion && customerId && <NuevaDireccionEntrega customerId={customerId} />}
       </TarjetaAsistente>
 
       {!form.fiscalMisma && (

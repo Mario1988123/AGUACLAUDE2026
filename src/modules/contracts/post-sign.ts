@@ -145,6 +145,21 @@ export async function runPostSignSideEffects(opts: {
   let installationCreated = false;
   try {
     const instModuleOn = await isModuleActiveForCompany(companyId, "installations");
+    // Varias direcciones (17.2): misma llamada que en markContractSigned. Sin
+    // 'por_direccion' o con una sola dirección no hace nada (lo de siempre).
+    if (instModuleOn) {
+      const { crearInstalacionesPorDireccion } = await import("./instalaciones-por-direccion-servidor");
+      if (
+        await crearInstalacionesPorDireccion(admin, {
+          contractId,
+          companyId,
+          actorUserId,
+          customerId: contractCustomerId,
+        })
+      ) {
+        installationCreated = true;
+      }
+    }
     const { count: instCount } = await admin
       .from("installations")
       .select("id", { count: "exact", head: true })

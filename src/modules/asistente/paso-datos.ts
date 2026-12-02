@@ -53,6 +53,8 @@ export type ClientePaso1 = {
   fiscal: DireccionGuardada | null;
   /** Otras direcciones que no enseña el paso (se gestionan en la ficha). */
   otrasDirecciones: number;
+  /** Fase 14 (B.3.5): interruptor `multi_direccion`; permite añadir otra dirección de entrega. */
+  multiDireccion?: boolean;
 };
 
 /** Origen y comercial del cliente para la columna derecha (solo lectura). */

@@ -2,7 +2,7 @@
 
 import { useState, type Dispatch, type SetStateAction } from "react";
 import Link from "next/link";
-import { AlertCircle, Clock, Image as ImagenIcono, Info, Lock, Minus, Plus, Trash2 } from "lucide-react";
+import { AlertCircle, Clock, Image as ImagenIcono, Info, Lock, MapPin, Minus, Plus, Trash2 } from "lucide-react";
 import { cn } from "@/shared/lib/utils";
 import { pickPrice } from "@/modules/proposals/pick-price";
 import { planCoincide, type DestinatarioPrecio, type PlanPropuesta } from "@/modules/proposals/linea-por-defecto";
@@ -129,6 +129,7 @@ export function PasoTarifas({
         estado={estado}
         plan={plan}
         propuestaId={propuestaId}
+        direcciones={direcciones}
       />
     );
   }
@@ -426,12 +427,22 @@ function ResumenLectura({
   estado,
   plan,
   propuestaId,
+  direcciones = [],
 }: {
   motivo: MotivoLectura;
   estado: EstadoTarifas;
   plan: PlanPropuesta | null;
   propuestaId: string | null;
+  /** Fase 14 (B.3.6): con alguna línea en otra dirección, se dice dónde se instala cada una. */
+  direcciones?: DireccionEntrega[];
 }) {
+  // Sin ninguna línea con dirección, la lista queda idéntica a la de siempre.
+  const conDireccion = direcciones.length > 0 && estado.lineas.some((l) => !!l.installation_address_id);
+  const dondeSeInstala = (id: string | null | undefined): string => {
+    const d = id ? direcciones.find((x) => x.id === id) : direcciones.find((x) => x.principal);
+    if (!d) return id ? "Otra dirección" : "Dirección principal";
+    return d.principal ? `Principal · ${d.texto}` : d.texto;
+  };
   const t = TEXTO_LECTURA[motivo];
   const Icono = motivo === "esperando_aprobacion" ? Clock : Lock;
   const modalidad = MODALIDADES.find((o) => o.modalidad === estado.modalidad)?.texto ?? "—";
@@ -480,6 +491,12 @@ function ResumenLectura({
               <span className="min-w-0 break-words text-base text-foreground">
                 <span className="tabular-nums">{l.quantity} ×</span> {l.nombre}
                 {l.pack_role ? <span className="text-sm text-muted-foreground"> (pack)</span> : null}
+                {conDireccion && (
+                  <span className="mt-0.5 flex items-start gap-1 text-sm text-muted-foreground">
+                    <MapPin aria-hidden className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span className="min-w-0 break-words">Se instala en: {dondeSeInstala(l.installation_address_id)}</span>
+                  </span>
+                )}
               </span>
               <span className="shrink-0 text-base font-medium tabular-nums text-foreground">
                 {importe(l.unit_price_cents * l.quantity, plano)}

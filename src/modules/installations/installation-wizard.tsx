@@ -47,6 +47,8 @@ import {
 } from "./client-actions";
 import { CollectInline } from "@/modules/contracts/quick-collect-inline";
 import { cobroGestionado } from "./cobros-gestionados";
+import { SelectorAlcanceCobro } from "./alcance-cobro-ui";
+import { pagosDelAlcance, type AlcanceCobro } from "@/modules/contracts/instalaciones-por-direccion";
 import { MaintenancePlanPicker } from "@/modules/maintenance-plans/plan-picker";
 import type { MaintenancePlan } from "@/modules/maintenance-plans/actions";
 import { ajustarLienzoFirma, borrarLienzo } from "@/shared/lib/lienzo-firma";
@@ -58,6 +60,8 @@ interface PaymentRow {
   method: string;
   moment: string;
   status: string;
+  /** Línea del contrato del pago (solo con varias instalaciones). */
+  contract_item_id?: string | null;
 }
 
 interface Props {
@@ -107,6 +111,9 @@ interface Props {
    *  prueba gratuita o equipo alquilado). Si es uninstall, el wizard
    *  oculta cobros y encuesta de satisfacción y cambia textos a "retirada". */
   kind?: "install" | "uninstall";
+  /** Varias direcciones: contrato con otra instalación aún por cerrar. null
+   *  (o sin pasar) = paso de cobro de siempre, todo obligatorio. */
+  cobroPorInstalacion?: { lineasDeEsta: string[] } | null;
 }
 
 type Step = 1 | 2 | 3 | 4 | 5 | 6;
@@ -182,6 +189,7 @@ export function InstallationWizard(props: Props) {
     scheduledAt,
     hasOpenIncident,
     kind = "install",
+    cobroPorInstalacion = null,
   } = props;
   const isUninstall = kind === "uninstall";
   void representativeName;
@@ -291,7 +299,18 @@ export function InstallationWizard(props: Props) {
   // Cobros obligatorios: cada contract_payment debe estar gestionado
   // (cobroGestionado: cobrado, al instalar o domiciliado).
   // En retiradas (uninstall) no hay cobros que gestionar — saltamos paso 3.
-  const step3Done = isUninstall ? true : payments.every(cobroGestionado);
+  // Varias direcciones: en una instalación que no es la última, el técnico
+  // elige «Solo lo de esta instalación» o «Todo»; lo que queda fuera no se
+  // exige aquí (queda pendiente para la siguiente). Sin cobroPorInstalacion,
+  // pagosVisibles === payments y todo es como siempre.
+  const [alcanceCobro, setAlcanceCobro] = useState<AlcanceCobro>("esta");
+  const pagosVisibles = cobroPorInstalacion
+    ? pagosDelAlcance(payments, new Set(cobroPorInstalacion.lineasDeEsta), alcanceCobro)
+    : payments;
+  const pendientesFuera = cobroPorInstalacion
+    ? payments.filter((p) => !pagosVisibles.includes(p) && p.status === "pending")
+    : [];
+  const step3Done = isUninstall ? true : pagosVisibles.every(cobroGestionado);
   // En retiradas exigimos al menos 1 foto (cómo queda el sitio tras
   // retirar el equipo). En instalaciones, 1 equipo + 1 conexión.
   const step4Done = isUninstall
@@ -996,11 +1015,21 @@ export function InstallationWizard(props: Props) {
                     (ahora, en oficina o en la instalación). No se permite
                     avanzar mientras quede algún cobro sin gestionar.
                   </p>
-                  {payments.length === 0 ? (
+                  {cobroPorInstalacion && (
+                    <SelectorAlcanceCobro
+                      alcance={alcanceCobro}
+                      onCambiar={setAlcanceCobro}
+                      pendientesFuera={{
+                        n: pendientesFuera.length,
+                        cents: pendientesFuera.reduce((s, p) => s + p.amount_cents, 0),
+                      }}
+                    />
+                  )}
+                  {pagosVisibles.length === 0 ? (
                     <p className="text-sm text-muted-foreground">Sin cobros pendientes.</p>
                   ) : (
                     <div className="space-y-2">
-                      {payments.map((p) => (
+                      {pagosVisibles.map((p) => (
                         <div
                           key={p.id}
                           className="rounded-xl border-2 border-border bg-card p-3"

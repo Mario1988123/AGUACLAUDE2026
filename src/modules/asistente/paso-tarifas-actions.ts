@@ -58,6 +58,9 @@ export async function guardarPaso2AsistenteAction(e: EntradaPaso2): Promise<Resu
     if (Array.isArray(entrada.items)) {
       const multi = await multiDireccionDeEmpresa(createAdminClient(), session.company_id);
       entrada.items = lineasParaGuardar(entrada.items as Array<Record<string, unknown>>, multi);
+      // B.3.7: con el interruptor, el asistente manda la dirección de cada
+      // línea (sin clave = la principal); sin él, se conservan las que hubiera.
+      if (multi) entrada.direcciones_gestionadas = true;
     }
 
     let proposalId = e.proposalId;

@@ -109,6 +109,11 @@ export default async function ContractDetailPage({
       return null;
     }),
   ]);
+  // Varias direcciones (B.3.6): «Se instala en» por línea; null = como siempre.
+  const { direccionesDeLineasContrato } = await import(
+    "@/modules/contracts/instalaciones-por-direccion-servidor"
+  );
+  const dirPorLinea = await direccionesDeLineasContrato(await createClient(), id);
   // Scope check: nivel 2/3 solo puede ver contratos de su scope. Si
   // alguien escribe el ID en la URL y el contrato no pertenece a sus
   // visibleUserIds (created_by ó assigned_user_id), 404.
@@ -485,7 +490,14 @@ export default async function ContractDetailPage({
                 <tbody className="divide-y">
                   {items.map((it) => (
                     <tr key={it.id}>
-                      <td className="py-2">{it.product_name_snapshot}</td>
+                      <td className="py-2">
+                        {it.product_name_snapshot}
+                        {dirPorLinea?.get(it.id) && (
+                          <span className="block text-xs text-muted-foreground">
+                            Se instala en: {dirPorLinea.get(it.id)}
+                          </span>
+                        )}
+                      </td>
                       <td className="py-2 text-right tabular-nums">{it.quantity}</td>
                       <td className="py-2 text-right tabular-nums">
                         {formatCents(it.unit_price_cents)}

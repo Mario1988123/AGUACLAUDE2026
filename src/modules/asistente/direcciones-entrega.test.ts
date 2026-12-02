@@ -7,9 +7,10 @@ import {
   eligeDireccion,
   gruposPorDireccion,
   lineasParaGuardar,
-  pideCobro,
   pideReparto,
+  repartoDesdeContrato,
   valorDireccion,
+  valorRepartoContrato,
   type FilaDireccionEntrega,
 } from "./direcciones-entrega";
 
@@ -96,9 +97,13 @@ describe("líneas", () => {
     expect(g[1]!.lineas.map((x) => x.indice)).toEqual([2]);
   });
 
-  it("reparto: por defecto una sola instalación; el cobro solo con varias", () => {
-    expect(REPARTO_POR_DEFECTO).toEqual({ modo: "una_sola", cobro: "primera" });
-    expect(pideCobro(REPARTO_POR_DEFECTO)).toBe(false);
-    expect(pideCobro({ modo: "por_direccion", cobro: "primera" })).toBe(true);
+  it("reparto: por defecto una sola instalación; ida y vuelta con contracts.reparto_instalacion", () => {
+    expect(REPARTO_POR_DEFECTO).toEqual({ modo: "una_sola" });
+    expect(valorRepartoContrato(REPARTO_POR_DEFECTO)).toBe("una");
+    expect(valorRepartoContrato({ modo: "por_direccion" })).toBe("por_direccion");
+    expect(repartoDesdeContrato("por_direccion")).toEqual({ modo: "por_direccion" });
+    expect(repartoDesdeContrato(null)).toEqual(REPARTO_POR_DEFECTO);
+    expect(repartoDesdeContrato("una")).toEqual(REPARTO_POR_DEFECTO);
+    expect(repartoDesdeContrato("raro")).toEqual(REPARTO_POR_DEFECTO);
   });
 });

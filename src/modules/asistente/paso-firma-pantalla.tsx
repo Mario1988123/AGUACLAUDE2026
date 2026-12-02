@@ -397,6 +397,7 @@ export function PasoFirma({
   confirmacionRef,
   disponibilidad,
   fechaInicio,
+  reparto: repartoControlado,
 }: {
   datos: DatosPaso4;
   estado: EstadoFirma;
@@ -427,11 +428,15 @@ export function PasoFirma({
     /** No se pudo guardar (p. ej. migración sin aplicar): se avisa, no se rompe. */
     aviso: string | null;
   };
+  /** Fase 14 (17.2): elección controlada por el hook (se guarda al firmar). */
+  reparto?: { valor: RepartoInstalacion; onChange: (r: RepartoInstalacion) => void };
 }) {
   const p = datos.propuesta;
   // Fase 14 (17.2): elección de instalaciones con equipos en varias
-  // direcciones. Solo con `multi_direccion`; hoy no se guarda (SIN HACER).
-  const [reparto, setReparto] = useState<RepartoInstalacion>(REPARTO_POR_DEFECTO);
+  // direcciones. Solo con `multi_direccion`; la guarda el hook al firmar.
+  const [repartoLocal, setRepartoLocal] = useState<RepartoInstalacion>(REPARTO_POR_DEFECTO);
+  const reparto = repartoControlado?.valor ?? repartoLocal;
+  const setReparto = repartoControlado?.onChange ?? setRepartoLocal;
   const plan = datos.contrato?.plan_type ?? p?.chosen_plan_type ?? null;
   const conCuotas = plan === "rental" || plan === "renting";
   // Como la ficha clásica: el mandato SEPA solo existe en alquiler (en renting

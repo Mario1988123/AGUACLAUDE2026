@@ -7,6 +7,13 @@ import { validarDisponibilidad, type Disponibilidad } from "@/modules/free-trial
 import { guardarFechaInicioContratoSafeAction } from "@/modules/contracts/fecha-inicio-actions";
 import { fechaInicioAGuardar, leerFechaInicio } from "@/modules/contracts/fecha-inicio";
 import type { DatosPaso4 } from "./paso-firma-servidor";
+import { guardarRepartoInstalacionSafeAction } from "./reparto-actions";
+import {
+  pideReparto,
+  repartoDesdeContrato,
+  valorRepartoContrato,
+  type RepartoInstalacion,
+} from "./direcciones-entrega";
 import {
   consentimientosAFirmar,
   disponibilidadAGuardar,
@@ -103,6 +110,9 @@ export function usePasoFirma({
   const [fechaInicio, setFechaInicioBase] = useState<string>(() => fechaInicioDe(firma));
   const [fechaGuardada, setFechaGuardada] = useState<string | null>(firma?.contrato?.fechaInicio ?? null);
   const [avisoFechaInicio, setAvisoFechaInicio] = useState<string | null>(null);
+  // Fase 14 (17.2): una instalación por dirección o una sola. Solo se guarda
+  // con el interruptor y equipos en dos o más direcciones.
+  const [reparto, setRepartoBase] = useState<RepartoInstalacion>(() => repartoDesdeContrato(firma?.contrato?.reparto));
 
   // Datos nuevos del servidor (cada vez que la página vuelve al paso 4).
   if (firma && firma !== datos) {
@@ -121,6 +131,7 @@ export function usePasoFirma({
       setFechaInicioBase(fechaInicioDe(firma));
       setFechaGuardada(firma.contrato?.fechaInicio ?? null);
       setAvisoFechaInicio(null);
+      setRepartoBase(repartoDesdeContrato(firma.contrato?.reparto));
       setIntentado(false);
       setConfirmando(false);
       setError(null);
@@ -135,6 +146,10 @@ export function usePasoFirma({
   const setFechaInicio = (f: string) => {
     setConfirmando(false);
     setFechaInicioBase(f);
+  };
+  const setReparto = (r: RepartoInstalacion) => {
+    setConfirmando(false);
+    setRepartoBase(r);
   };
   const setDisponibilidad = (d: Disponibilidad | null) => {
     setConfirmando(false);
@@ -253,6 +268,19 @@ export function usePasoFirma({
         }
       }
 
+      // Fase 14 (17.2): cómo se instala. Con «una instalación por dirección»
+      // tiene que quedar guardado ANTES de firmar (al firmar se crean las
+      // instalaciones); si falla, no se firma. «Una sola» es lo de siempre:
+      // si no se pudo guardar, se sigue.
+      if (pideReparto(datos.multi?.multiDireccion ?? false, datos.propuesta?.lineas ?? [], datos.multi?.direcciones ?? [])) {
+        const rr = await guardarRepartoInstalacionSafeAction(id, valorRepartoContrato(reparto));
+        if (!rr.ok && reparto.modo === "por_direccion") {
+          setError({ titulo: "No se pudo guardar cómo se instala", texto: rr.error });
+          setConfirmando(false);
+          return false;
+        }
+      }
+
       // Tramo 2: preferencia, firmas, comprobación, consentimientos y firma.
       // La preferencia se reenvía entera en cada intento (sobrescribe, no duplica).
       const pref = entradaPreferencia(estado.preferencia);
@@ -330,6 +358,8 @@ export function usePasoFirma({
     setFechaInicio,
     errorFechaInicio: intentado ? errorFecha : null,
     avisoFechaInicio,
+    reparto,
+    setReparto,
     guardando,
     error,
     firmar,

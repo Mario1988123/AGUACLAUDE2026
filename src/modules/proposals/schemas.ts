@@ -93,6 +93,12 @@ export const proposalCreateSchema = z
      * contrato. Caso "cliente acepta de palabra sin propuesta formal".
      */
     auto_accept: zBoolean().default(false),
+    /**
+     * Varias direcciones (B.3.7): true = el que guarda (asistente) gestiona la
+     * dirección de cada línea y manda lo que envía. Sin la marca (formulario
+     * clásico), al editar se conservan las direcciones que ya tenía la propuesta.
+     */
+    direcciones_gestionadas: z.boolean().optional(),
     // Datos de financiera (Fase 4 — solo aplicables cuando plan = renting).
     financier_id: z.string().uuid().optional().nullable(),
     financier_payment_cents: zOptionalInt(0),

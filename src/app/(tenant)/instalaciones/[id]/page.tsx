@@ -175,6 +175,7 @@ export default async function InstallationDetailPage({
     method: string;
     moment: string;
     status: string;
+    contract_item_id?: string | null;
   }> = [];
   let customerName = "Cliente";
   let customerTaxId: string | null = null;
@@ -264,6 +265,26 @@ export default async function InstallationDetailPage({
   // instalación (es suya o es nivel 1/2).
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const admContacto = (await import("@/shared/lib/supabase/admin")).createAdminClient() as any;
+  // Varias direcciones (bloque B, Mario 2026-12-02): con «una instalación por
+  // dirección» y otra instalación aún por cerrar, el técnico elige si cobra
+  // solo lo de esta instalación o todo lo pendiente. En cualquier otro caso
+  // (una sola instalación, la última, interruptor apagado) es null y el paso
+  // de cobro es el de siempre.
+  let cobroPorInstalacion: { lineasDeEsta: string[] } | null = null;
+  if (i.contract_id && session.company_id && i.kind === "normal") {
+    const { cobroPorInstalacionDe } = await import(
+      "@/modules/contracts/instalaciones-por-direccion-servidor"
+    );
+    const c = await cobroPorInstalacionDe(admContacto, {
+      companyId: session.company_id,
+      contractId: i.contract_id,
+      installationId: i.id,
+    });
+    if (c) {
+      payments = payments.map((p) => ({ ...p, contract_item_id: c.lineaDePago[p.id] ?? null }));
+      cobroPorInstalacion = { lineasDeEsta: c.lineasDeEsta };
+    }
+  }
   if (customerId) {
     try {
       const { data: c } = await admContacto
@@ -504,6 +525,7 @@ export default async function InstallationDetailPage({
               scheduledAt={i.scheduled_at}
               hasOpenIncident={openIncidents.length > 0}
               kind={i.kind === "uninstall" ? "uninstall" : "install"}
+              cobroPorInstalacion={cobroPorInstalacion}
             />
           )}
           <a

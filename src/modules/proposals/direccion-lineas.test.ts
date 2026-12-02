@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   columnaDireccion,
+  conservarDirecciones,
   copiarDireccionesAlContrato,
   direccionesParaContrato,
   hayDireccionEnLineas,
@@ -148,5 +149,55 @@ describe("propuesta → contrato", () => {
       { id: "c1", display_order: 1 },
     ]);
     expect(c.updates).toEqual([{ tabla: "contract_items", valor: { installation_address_id: B } }]);
+  });
+});
+
+type LineaT = { product_id: string; parent_index: number | null; quantity?: number; installation_address_id?: string | null };
+
+describe("conservarDirecciones (edición en el formulario clásico, B.3.7)", () => {
+  const antes = [
+    { product_id: "p1", display_order: 0, installation_address_id: null },
+    { product_id: "p2", display_order: 1, installation_address_id: A },
+    { product_id: "p2", display_order: 2, installation_address_id: B },
+  ];
+
+  it("sin direcciones antes devuelve el MISMO array (lo clásico no cambia)", () => {
+    const despues = [{ product_id: "p1", parent_index: null }];
+    expect(
+      conservarDirecciones([{ product_id: "p1", display_order: 0, installation_address_id: null }], despues),
+    ).toBe(despues);
+    expect(conservarDirecciones([], despues)).toBe(despues);
+  });
+
+  it("se conserva al cambiar precio o cantidad (mismo producto y orden)", () => {
+    const r = conservarDirecciones<LineaT>(antes, [
+      { product_id: "p1", parent_index: null, quantity: 3 },
+      { product_id: "p2", parent_index: null, quantity: 2 },
+      { product_id: "p2", parent_index: null, quantity: 1 },
+    ]);
+    expect(r.map((x) => x.installation_address_id ?? null)).toEqual([null, A, B]);
+  });
+
+  it("se pierde al quitar la línea y no se inventa en líneas nuevas", () => {
+    const r = conservarDirecciones<LineaT>(antes, [
+      { product_id: "p2", parent_index: null },
+      { product_id: "p3", parent_index: null },
+    ]);
+    expect(r.map((x) => x.installation_address_id ?? null)).toEqual([A, null]);
+  });
+
+  it("los hijos del pack heredan la del principal", () => {
+    const r = conservarDirecciones<LineaT>(
+      [
+        { product_id: "p2", display_order: 0, installation_address_id: A },
+        { product_id: "x", display_order: 1, installation_address_id: A },
+      ],
+      [
+        { product_id: "p2", parent_index: null },
+        { product_id: "x", parent_index: 0 },
+        { product_id: "x", parent_index: 0 },
+      ],
+    );
+    expect(r.map((x) => x.installation_address_id ?? null)).toEqual([A, A, A]);
   });
 });

@@ -11,6 +11,7 @@ import { notifyContractSigned } from "@/modules/notifications/notifier";
 import { autoScheduleMaintenanceForContract } from "@/modules/maintenance/auto-schedule";
 import { leerOrigenPack, relinkCopiedItems } from "@/shared/lib/packs/link-items";
 import { copiarDireccionesAlContrato } from "@/modules/proposals/direccion-lineas";
+import { columnaLineaPago } from "./instalaciones-por-direccion";
 import { esPackRole, lineaQueLlevaMantenimiento } from "@/shared/lib/packs/complemento";
 import { toActionError } from "@/shared/lib/actions/safe-error";
 import { siguienteReferencia } from "@/modules/scheduling/referencias";
@@ -527,6 +528,11 @@ async function crearContratoDesdePropuesta(
   };
   const ps = (items ?? []) as PI[];
 
+  // Varias direcciones: si alguna línea trae dirección, los pagos por línea
+  // (fianza, 1ª cuota, instalación) se atan a su línea del contrato para que
+  // cada instalación sepa qué es suyo. Sin direcciones, nada cambia.
+  let hayDireccionesLinea = false;
+  let lineasContratoPagos: Array<{ id: string; display_order: number | null }> | null = null;
   if (ps.length > 0) {
     const ids = ps.map((i) => i.product_id);
     const { data: prods } = await supabase.from("products").select("id, kind").in("id", ids);
@@ -566,13 +572,14 @@ async function crearContratoDesdePropuesta(
     // Fase 14 (varias direcciones): la dirección de cada línea de la propuesta
     // pasa a contract_items.installation_address_id SOLO si la trae. Lectura
     // aparte y defensiva: sin la columna o sin direcciones no escribe nada.
-    await copiarDireccionesAlContrato(
+    hayDireccionesLinea = await copiarDireccionesAlContrato(
       supabase,
       session.company_id!,
       p.id,
       ps.map((it) => it.display_order),
       insertedContractItems as Array<{ id: string; display_order: number | null }>,
     );
+    lineasContratoPagos = insertedContractItems as Array<{ id: string; display_order: number | null }>;
 
     // Propagar flags de mantenimiento al CONTRATO (no se hizo en el insert
     // inicial porque ps se carga después). Agregamos: maintenance_included
@@ -646,6 +653,8 @@ async function crearContratoDesdePropuesta(
     amount_cents: number;
     method: string;
     moment: string;
+    /** Posición de la línea en la propuesta (= display_order en el contrato); sin ella, pago general. */
+    linea?: number;
   }> = [];
 
   // 1) Plan contado: pago único total
@@ -660,31 +669,33 @@ async function crearContratoDesdePropuesta(
 
   // 2) Fianzas (solo alquiler)
   if (planType === "rental") {
-    for (const it of ps) {
+    for (const [linea, it] of ps.entries()) {
       if (it.deposit_cents && it.deposit_cents > 0) {
         payments.push({
           concept: `Fianza · ${it.product_name_snapshot}`,
           amount_cents: it.deposit_cents * it.quantity,
           method: "transfer",
           moment: "on_signature",
+          linea,
         });
       }
     }
     // 3) 1ª cuota cobrada al firmar (si se marcó en propuesta)
-    for (const it of ps) {
+    for (const [linea, it] of ps.entries()) {
       if (it.charge_first_payment_now && it.unit_price_cash_cents) {
         payments.push({
           concept: `1ª cuota · ${it.product_name_snapshot}`,
           amount_cents: (it.unit_price_cash_cents ?? 0) * it.quantity,
           method: "transfer",
           moment: "on_signature",
+          linea,
         });
       }
     }
   }
 
   // 4) Instalación si NO está incluida
-  for (const it of ps) {
+  for (const [linea, it] of ps.entries()) {
     if (
       !it.installation_included &&
       it.installation_price_cents &&
@@ -695,6 +706,7 @@ async function crearContratoDesdePropuesta(
         amount_cents: it.installation_price_cents * it.quantity,
         method: "cash",
         moment: "on_installation",
+        linea,
       });
     }
   }
@@ -709,7 +721,7 @@ async function crearContratoDesdePropuesta(
       .select("id", { count: "exact", head: true })
       .eq("contract_id", contractId);
     if ((existingPayments ?? 0) === 0) {
-      const { error: payInsErr } = await supabase.from("contract_payments").insert(
+      const filasPago = (conLinea: boolean) =>
         payments.map((pay) => ({
           contract_id: contractId,
           company_id: session.company_id,
@@ -718,8 +730,15 @@ async function crearContratoDesdePropuesta(
           method: pay.method,
           moment: pay.moment,
           status: "pending",
-        })) as never,
-      );
+          // Solo con direcciones por línea; si no, la clave no se envía.
+          ...columnaLineaPago(conLinea && hayDireccionesLinea, pay.linea ?? null, lineasContratoPagos),
+        }));
+      let { error: payInsErr } = await supabase.from("contract_payments").insert(filasPago(true) as never);
+      // Despliegue no atómico: sin la columna contract_item_id (migración
+      // 20261202110000 sin aplicar) se insertan como siempre, sin atar.
+      if (payInsErr && hayDireccionesLinea && /contract_item_id/i.test(payInsErr.message ?? "")) {
+        ({ error: payInsErr } = await supabase.from("contract_payments").insert(filasPago(false) as never));
+      }
       if (payInsErr) {
         await deshacerContrato(`plan de pagos (${payInsErr.message})`);
       }
@@ -1145,6 +1164,24 @@ export async function markContractSigned(id: string) {
       session.company_id!,
       "installations",
     );
+    // Varias direcciones (17.2, «una instalación por dirección»): crea una
+    // instalación por dirección ANTES del bloque de siempre, que entonces ve
+    // que ya hay instalaciones y se salta. Sin multi_direccion, sin
+    // reparto_instalacion = 'por_direccion' o con una sola dirección no hace
+    // nada y todo sigue como hoy.
+    if (instModuleOn) {
+      const { crearInstalacionesPorDireccion } = await import("./instalaciones-por-direccion-servidor");
+      if (
+        await crearInstalacionesPorDireccion(admin, {
+          contractId: id,
+          companyId: session.company_id!,
+          actorUserId: session.user_id,
+          customerId: null,
+        })
+      ) {
+        installationCreated = true;
+      }
+    }
     const { count: instCount } = await admin
       .from("installations")
       .select("id", { count: "exact", head: true })

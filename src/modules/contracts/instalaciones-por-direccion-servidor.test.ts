@@ -1,0 +1,191 @@
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("server-only", () => ({}));
+
+import {
+  crearInstalacionesPorDireccion,
+  otraInstalacionAbierta,
+  otraInstalacionCompletada,
+} from "./instalaciones-por-direccion-servidor";
+
+type Fila = Record<string, unknown>;
+
+/**
+ * BD en memoria con lo justo del query builder de supabase-js que usan estas
+ * funciones: select/eq/is/neq/in/order/limit/maybeSingle/single, insert con
+ * select, count head y rpc.
+ */
+function bd(tablas: Record<string, Fila[]>) {
+  let n = 0;
+  const inserts: Array<{ tabla: string; filas: Fila[] }> = [];
+  function from(tabla: string) {
+    const filtros: Array<(f: Fila) => boolean> = [];
+    let head = false;
+    let insertadas: Fila[] | null = null;
+    const datos = () => (insertadas ?? (tablas[tabla] ?? []).filter((f) => filtros.every((p) => p(f))));
+    const res = () => (head ? { data: null, count: datos().length, error: null } : { data: datos(), error: null });
+    const q = {
+      select(_c?: string, o?: { head?: boolean }) {
+        if (o?.head) head = true;
+        return q;
+      },
+      eq(c: string, v: unknown) {
+        filtros.push((f) => f[c] === v);
+        return q;
+      },
+      neq(c: string, v: unknown) {
+        filtros.push((f) => f[c] !== v);
+        return q;
+      },
+      is(c: string, v: unknown) {
+        filtros.push((f) => (f[c] ?? null) === v);
+        return q;
+      },
+      in(c: string, v: unknown[]) {
+        filtros.push((f) => v.includes(f[c]));
+        return q;
+      },
+      order() {
+        return q;
+      },
+      limit() {
+        return q;
+      },
+      insert(v: Fila | Fila[]) {
+        const filas = (Array.isArray(v) ? v : [v]).map((f) => ({ id: `${tabla}-${++n}`, deleted_at: null, ...f }));
+        (tablas[tabla] ??= []).push(...filas);
+        inserts.push({ tabla, filas });
+        insertadas = filas;
+        return q;
+      },
+      maybeSingle: async () => ({ data: datos()[0] ?? null, error: null }),
+      single: async () => ({ data: datos()[0] ?? null, error: null }),
+      then(ok: (r: unknown) => unknown, ko?: (e: unknown) => unknown) {
+        return Promise.resolve(res()).then(ok, ko);
+      },
+    };
+    return q;
+  }
+  return {
+    db: { from, rpc: async () => ({ data: `I-2026-${String(++n).padStart(4, "0")}`, error: null }) },
+    inserts,
+    tablas,
+  };
+}
+
+const AJUSTES_ON = [{ company_id: "co", extra: { vision_apps: "as", multi_direccion: true } }];
+
+function escenario(opts: { reparto?: string | null; dirs?: Array<string | null>; ajustes?: Fila[]; previas?: Fila[] }) {
+  const dirs = opts.dirs ?? ["seg", null];
+  return bd({
+    company_settings: opts.ajustes ?? AJUSTES_ON,
+    contracts: [{ id: "c1", company_id: "co", customer_id: "cli", reparto_instalacion: opts.reparto ?? null }],
+    contract_items: dirs.map((d, i) => ({
+      id: `ci${i}`,
+      contract_id: "c1",
+      company_id: "co",
+      product_id: `p${i}`,
+      quantity: 1,
+      display_order: i,
+      notes: null,
+      installation_address_id: d,
+      parent_item_id: null,
+    })),
+    addresses: [{ id: "pri", customer_id: "cli", company_id: "co", is_primary: true, deleted_at: null }],
+    installations: opts.previas ?? [],
+    installation_items: [],
+  });
+}
+
+const llamar = (db: unknown) =>
+  crearInstalacionesPorDireccion(db, { contractId: "c1", companyId: "co", actorUserId: "u", customerId: null });
+
+describe("crearInstalacionesPorDireccion: el caso de siempre no cambia", () => {
+  it("sin reparto (nulo) no hace nada: el bloque de siempre crea su única instalación", async () => {
+    const b = escenario({ reparto: null });
+    expect(await llamar(b.db)).toBe(false);
+    expect(b.inserts).toHaveLength(0);
+  });
+
+  it("con 'una' no hace nada", async () => {
+    const b = escenario({ reparto: "una" });
+    expect(await llamar(b.db)).toBe(false);
+    expect(b.inserts).toHaveLength(0);
+  });
+
+  it("con 'por_direccion' pero una sola dirección no hace nada", async () => {
+    const b = escenario({ reparto: "por_direccion", dirs: [null, null] });
+    expect(await llamar(b.db)).toBe(false);
+    expect(b.inserts).toHaveLength(0);
+  });
+
+  it("con el interruptor apagado no hace nada aunque el contrato diga 'por_direccion'", async () => {
+    const b = escenario({ reparto: "por_direccion", ajustes: [{ company_id: "co", extra: { vision_apps: "as" } }] });
+    expect(await llamar(b.db)).toBe(false);
+    expect(b.inserts).toHaveLength(0);
+  });
+
+  it("si ya existe la instalación de siempre (sin dirección), no duplica", async () => {
+    const b = escenario({
+      reparto: "por_direccion",
+      previas: [{ id: "vieja", contract_id: "c1", kind: "normal", status: "unscheduled", address_id: null, deleted_at: null }],
+    });
+    expect(await llamar(b.db)).toBe(false);
+    expect(b.inserts).toHaveLength(0);
+  });
+});
+
+describe("crearInstalacionesPorDireccion: una por dirección", () => {
+  it("crea una instalación por dirección con su address_id y sus líneas", async () => {
+    const b = escenario({ reparto: "por_direccion" });
+    expect(await llamar(b.db)).toBe(true);
+    const insts = b.tablas.installations!;
+    expect(insts.map((i) => i.address_id)).toEqual(["pri", "seg"]);
+    expect(insts.every((i) => i.kind === "normal" && i.status === "unscheduled" && i.contract_id === "c1")).toBe(true);
+    const items = b.tablas.installation_items!;
+    expect(items.filter((it) => it.installation_id === insts[0]!.id).map((it) => it.product_id)).toEqual(["p1"]);
+    expect(items.filter((it) => it.installation_id === insts[1]!.id).map((it) => it.product_id)).toEqual(["p0"]);
+  });
+
+  it("un reintento no duplica instalaciones ni líneas", async () => {
+    const b = escenario({ reparto: "por_direccion" });
+    await llamar(b.db);
+    const antes = b.inserts.length;
+    expect(await llamar(b.db)).toBe(true);
+    expect(b.inserts.length).toBe(antes);
+    expect(b.tablas.installations).toHaveLength(2);
+    expect(b.tablas.installation_items).toHaveLength(2);
+  });
+});
+
+describe("guardas de la segunda instalación", () => {
+  it("con una sola instalación no hay otra completada ni abierta (lo de siempre)", async () => {
+    const b = bd({ installations: [{ id: "i1", contract_id: "c1", kind: "normal", status: "completed", deleted_at: null }] });
+    expect(await otraInstalacionCompletada(b.db, "c1", "i1")).toBe(false);
+    expect(await otraInstalacionAbierta(b.db, "c1", "i1")).toBe(false);
+  });
+
+  it("contrato normal (sin 'por_direccion') con dos instalaciones: lo de siempre", async () => {
+    const b = bd({
+      contracts: [{ id: "c1", reparto_instalacion: null }],
+      installations: [
+        { id: "i1", contract_id: "c1", kind: "normal", status: "completed", deleted_at: null },
+        { id: "i2", contract_id: "c1", kind: "normal", status: "scheduled", deleted_at: null },
+      ],
+    });
+    expect(await otraInstalacionCompletada(b.db, "c1", "i2")).toBe(false);
+    expect(await otraInstalacionAbierta(b.db, "c1", "i1")).toBe(false);
+  });
+
+  it("con dos: la segunda ve la primera completada; la primera ve la segunda abierta", async () => {
+    const b = bd({
+      contracts: [{ id: "c1", reparto_instalacion: "por_direccion" }],
+      installations: [
+        { id: "i1", contract_id: "c1", kind: "normal", status: "completed", deleted_at: null },
+        { id: "i2", contract_id: "c1", kind: "normal", status: "scheduled", deleted_at: null },
+      ],
+    });
+    expect(await otraInstalacionCompletada(b.db, "c1", "i2")).toBe(true);
+    expect(await otraInstalacionAbierta(b.db, "c1", "i1")).toBe(true);
+  });
+});

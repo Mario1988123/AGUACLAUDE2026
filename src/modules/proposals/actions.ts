@@ -9,6 +9,7 @@ import { proposalCreateSchema } from "./schemas";
 import { linkItemsByParentIndex } from "@/shared/lib/packs/link-items";
 import {
   columnaDireccion,
+  conservarDirecciones,
   heredarDireccionDelPrincipal,
   validarDireccionesLineas,
 } from "./direccion-lineas";
@@ -841,6 +842,34 @@ async function actualizarPropuesta(proposalId: string, input: unknown): Promise<
     .update(updatePayload)
     .eq("id", proposalId);
   if (r.error) throw new Error(r.error.message);
+
+  // Varias direcciones (B.3.7, TOCA CLÁSICO condicional): el formulario
+  // clásico no envía la dirección de cada línea; si la propuesta ya tenía
+  // direcciones, se conservan por producto y orden. Si no tenía ninguna, las
+  // líneas quedan EXACTAMENTE como llegan. El asistente manda la marca
+  // direcciones_gestionadas y entonces vale lo que envía.
+  if (!parsed.direcciones_gestionadas) {
+    const { data: antes, error: antesErr } = await admin
+      .from("proposal_items")
+      .select("product_id, display_order, installation_address_id")
+      .eq("proposal_id", proposalId)
+      .eq("company_id", session.company_id);
+    if (!antesErr && antes?.length) {
+      const conservadas = conservarDirecciones(
+        antes as Array<{ product_id: string; display_order: number | null; installation_address_id: string | null }>,
+        parsed.items,
+      );
+      if (conservadas !== parsed.items) {
+        try {
+          await validarDireccionesLineas(admin, session.company_id, parsed.customer_id, conservadas);
+          parsed.items = conservadas;
+        } catch (eDir) {
+          // Alguna ya no es válida (borrada): mejor la principal que fallar.
+          console.error("[updateProposal] conservar direcciones:", eDir);
+        }
+      }
+    }
+  }
 
   // Reemplazar items: DELETE + INSERT (comprobando errores: antes un fallo
   // del insert dejaba la propuesta SIN líneas y nadie se enteraba).

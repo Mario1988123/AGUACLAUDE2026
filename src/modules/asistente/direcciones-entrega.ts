@@ -136,23 +136,17 @@ export function gruposPorDireccion<T extends LineaDir>(
   return orden.filter((k) => grupos.has(k)).map((k) => grupos.get(k)!);
 }
 
-// ── 17.2: cómo se instala y cómo se cobra lo que se cobra al instalar ──────
+// ── 17.2: cómo se instala ───────────────────────────────────────────────
 
 export type ModoInstalacion = "por_direccion" | "una_sola";
-export type CobroAlInstalar = "primera" | "repartido";
-export type RepartoInstalacion = { modo: ModoInstalacion; cobro: CobroAlInstalar };
+export type RepartoInstalacion = { modo: ModoInstalacion };
 
-/** [decide] Por defecto, lo que hace hoy el CRM: una sola instalación, todo en la primera. */
-export const REPARTO_POR_DEFECTO: RepartoInstalacion = { modo: "una_sola", cobro: "primera" };
+/** [decide] Por defecto, lo que hace hoy el CRM: una sola instalación. */
+export const REPARTO_POR_DEFECTO: RepartoInstalacion = { modo: "una_sola" };
 
 export const TEXTO_MODO: Record<ModoInstalacion, { titulo: string; detalle: string }> = {
   por_direccion: { titulo: "Una instalación por dirección", detalle: "Cada dirección con su cita y su técnico." },
   una_sola: { titulo: "Una sola instalación", detalle: "El técnico lo instala todo en la misma visita." },
-};
-
-export const TEXTO_COBRO: Record<CobroAlInstalar, { titulo: string; detalle: string }> = {
-  primera: { titulo: "En la primera instalación", detalle: "Se cobra todo al instalar la primera dirección." },
-  repartido: { titulo: "Repartido", detalle: "Cada instalación cobra lo de sus equipos." },
 };
 
 /** ¿Hay que preguntar 17.2? Con el interruptor y equipos en dos o más direcciones. */
@@ -160,15 +154,19 @@ export function pideReparto(multiDireccion: boolean, lineas: LineaDir[], direcci
   return multiDireccion && direcciones.length >= 2 && direccionesUsadas(lineas, direcciones) >= 2;
 }
 
-/** «Cómo se cobra» solo tiene sentido con varias instalaciones. */
-export function pideCobro(r: RepartoInstalacion): boolean {
-  return r.modo === "por_direccion";
+/** Valor de `contracts.reparto_instalacion` para la elección de pantalla. */
+export function valorRepartoContrato(r: RepartoInstalacion): "una" | "por_direccion" {
+  return r.modo === "por_direccion" ? "por_direccion" : "una";
+}
+
+/** Elección de pantalla desde `contracts.reparto_instalacion` (nulo o raro = una sola). */
+export function repartoDesdeContrato(v: unknown): RepartoInstalacion {
+  return v === "por_direccion" ? { modo: "por_direccion" } : REPARTO_POR_DEFECTO;
 }
 
 /**
- * Aviso honesto mientras el servidor no crea varias instalaciones (SIN HACER,
- * ver informe de la fase 14): la elección se enseña pero hoy al firmar se crea
- * UNA instalación con todos los equipos.
+ * Cómo se cobra lo que se cobra al instalar (respuesta de Mario 2026-12-02):
+ * no se elige aquí; lo elige el técnico en cada instalación.
  */
-export const AVISO_REPARTO_PENDIENTE =
-  "Por ahora, al firmar se crea una sola instalación con todos los equipos; cada línea del contrato guarda su dirección.";
+export const TEXTO_COBRO_AL_INSTALAR =
+  "Lo que se cobra al instalar: en cada instalación el técnico elige si cobra solo lo de esos equipos o todo lo pendiente; en la última se cobra lo que quede.";

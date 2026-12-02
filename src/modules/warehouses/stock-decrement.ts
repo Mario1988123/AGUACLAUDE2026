@@ -261,7 +261,21 @@ export async function decrementStockForInstallation(installationId: string): Pro
   }
 
   // Marcar reservas asociadas al contrato como cumplidas (fail-soft).
+  // Varias direcciones (bloque B.3.3): si queda OTRA instalación normal del
+  // contrato sin cerrar, su material sigue reservado y no se cumplen todavía
+  // (se cumplen al cerrar la última). Con una sola instalación nunca queda
+  // otra y todo sigue como hoy.
   if (i.contract_id) {
+    try {
+      const { otraInstalacionAbierta } = await import(
+        "@/modules/contracts/instalaciones-por-direccion-servidor"
+      );
+      if (await otraInstalacionAbierta(admin, i.contract_id, i.id)) {
+        return { moved_total: total, items: list.length };
+      }
+    } catch (e) {
+      console.error("[decrementStockForInstallation] otras instalaciones:", e);
+    }
     try {
       const { fulfillReservationsForContractAction } = await import(
         "./reservation-actions"
