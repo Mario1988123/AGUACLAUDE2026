@@ -19,6 +19,10 @@ import { Card, CardContent } from "@/shared/ui/card";
 import { notify } from "@/shared/hooks/use-toast";
 import { createInstallationFromContractSafeAction } from "@/modules/installations/actions";
 import { getInstallerAvailabilityAction } from "@/modules/installations/actions";
+import {
+  SelectorDireccion,
+  type OpcionDireccion,
+} from "@/modules/installations/selector-direccion";
 
 type WarehouseLite = {
   id: string;
@@ -32,6 +36,11 @@ interface Props {
   installers: { user_id: string; full_name: string }[];
   warehouses?: WarehouseLite[];
   hasInstallation: boolean;
+  /** Direcciones del cliente (respuesta 4). Vacío en contratos por dirección. */
+  direcciones?: OpcionDireccion[];
+  /** false en contratos por dirección: cada instalación ya lleva la suya. */
+  pedirDireccion?: boolean;
+  direccionPorDefectoId?: string | null;
   preferredSlot?: "morning" | "afternoon" | "any" | "custom" | null;
   preferredNotes?: string | null;
   preferredDaysOfWeek?: number[] | null;
@@ -65,6 +74,9 @@ export function CreateInstallationButton({
   installers,
   warehouses = [],
   hasInstallation,
+  direcciones = [],
+  pedirDireccion = false,
+  direccionPorDefectoId = null,
   preferredSlot,
   preferredNotes,
   preferredDaysOfWeek,
@@ -77,6 +89,7 @@ export function CreateInstallationButton({
     selectedTime: "10:00" as string, // "HH:MM"
     installer_user_id: "",
     source_warehouse_id: "",
+    address_id: direccionPorDefectoId ?? direcciones[0]?.id ?? "",
   });
 
   // Cursor del calendario (mes que se muestra)
@@ -147,6 +160,7 @@ export function CreateInstallationButton({
         scheduled_at: iso,
         installer_user_id: form.installer_user_id || undefined,
         source_warehouse_id: form.source_warehouse_id || undefined,
+        address_id: form.address_id || undefined,
       });
       if (!r.ok) {
         notify.error("No se pudo crear la instalación", r.error);
@@ -216,6 +230,14 @@ export function CreateInstallationButton({
         )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
+          {pedirDireccion ? (
+            <SelectorDireccion
+              direcciones={direcciones}
+              porDefectoId={direccionPorDefectoId}
+              valor={form.address_id}
+              onCambio={(idDir) => setForm((f) => ({ ...f, address_id: idDir }))}
+            />
+          ) : null}
           {/* CALENDARIO INLINE */}
           <div className="space-y-2">
             <Label>Fecha y hora *</Label>

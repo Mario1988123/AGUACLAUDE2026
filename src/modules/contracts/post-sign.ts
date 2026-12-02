@@ -169,6 +169,16 @@ export async function runPostSignSideEffects(opts: {
       // I25: contador con bloqueo y año de Madrid.
       const referenceCode = await siguienteReferencia(admin, companyId, "installations", "I");
 
+      // Respuesta 4 (2026-12-02): nace con la dirección del contrato o la
+      // principal del cliente.
+      const { direccionPorDefectoDeContrato } = await import(
+        "@/modules/installations/direccion-instalacion-servidor"
+      );
+      const addressId = await direccionPorDefectoDeContrato(admin, {
+        companyId,
+        contractId,
+        customerId: contractCustomerId,
+      });
       const { data: instCreated } = await admin
         .from("installations")
         .insert({
@@ -178,6 +188,7 @@ export async function runPostSignSideEffects(opts: {
           scheduled_at: null,
           contract_id: contractId,
           customer_id: contractCustomerId,
+          address_id: addressId,
           reference_code: referenceCode,
           created_by: actorUserId,
         })

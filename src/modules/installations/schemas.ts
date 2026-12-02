@@ -5,6 +5,8 @@ export const installationCreateFromContractSchema = z.object({
   scheduled_at: z.string().optional(),
   installer_user_id: z.string().uuid().optional(),
   source_warehouse_id: z.string().uuid().optional(),
+  /** Dirección elegida en «Generar instalación». Sin ella, la por defecto. */
+  address_id: z.string().uuid().optional(),
 });
 
 export const installationUpdateSchema = z.object({
@@ -40,4 +42,18 @@ export const completeInstallationSchema = z.object({
    * Si es hoy o pasada → contrato pasa a active inmediatamente.
    * Si es futura → queda en signed, el cron lo activa al llegar el día. */
   service_start_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish(),
+  /**
+   * Cobro al cerrar (respuestas 1 y 2, 2026-12-02): pagos que el técnico deja
+   * para la oficina («Pago en oficina») y alcance elegido en el paso de cobro.
+   */
+  pagos_en_oficina: z.array(z.string().uuid()).max(50).nullish(),
+  alcance_cobro: z.enum(["esta", "todo"]).nullish(),
+  /**
+   * Stock (respuesta 3): de dónde cogió el técnico lo que no tenía en su
+   * furgoneta («¿De dónde lo has cogido?»).
+   */
+  origenes_stock: z
+    .array(z.object({ product_id: z.string().uuid(), warehouse_id: z.string().uuid() }))
+    .max(100)
+    .nullish(),
 });

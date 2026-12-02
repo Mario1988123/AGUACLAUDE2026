@@ -73,6 +73,11 @@ export function categoryOfKind(kind: string): "alert" | "event" {
     "gmaps.budget_alert",
     // Almacenes — sugerencia de compra
     "warehouse.purchase_suggestion",
+    // Cobro dejado para la oficina al cerrar una instalación (2026-12-02)
+    "payment.cobrar_en_oficina",
+    // Recordatorio de carga de furgoneta: víspera y primera hora (2026-12-02)
+    "loading.recordatorio_hoy",
+    "loading.recordatorio_manana",
   ]);
 
   if (ALERTS.has(kind)) return "alert";

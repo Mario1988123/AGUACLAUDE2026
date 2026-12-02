@@ -10,6 +10,7 @@ import { leerDisponibilidad } from "@/modules/free-trials/disponibilidad";
 import { RetiradaPruebaButton } from "@/modules/customers/retirada-prueba-button";
 import { puedeRetirar, pruebaRetirable } from "@/modules/customers/retirada-logica";
 import { requireSession } from "@/shared/lib/auth/session";
+import { esSoloTecnico } from "@/shared/lib/auth/role-scope";
 import { Card, CardContent, CardHeader, CardTitle } from "@/shared/ui/card";
 import { Badge } from "@/shared/ui/badge";
 import { Timeline } from "@/modules/events/timeline";
@@ -63,9 +64,14 @@ export default async function FreeTrialDetailPage({
   const instaladorAsignado =
     (trial as { assigned_installer_user_id?: string | null }).assigned_installer_user_id ?? null;
 
+  // D1 (2026-12-02): el técnico puro solo llega aquí con una prueba suya
+  // (guard del layout). Ve la ficha y «Firmar e instalar»; nada de decidir,
+  // rechazar ni agendar retiradas, y nada de enlaces a módulos que no tiene.
+  const soloTecnico = esSoloTecnico(session);
+
   const ownerLink = trial.customer_id
     ? { href: `/clientes/${trial.customer_id}`, label: "cliente" }
-    : trial.lead_id
+    : trial.lead_id && !soloTecnico
       ? { href: `/leads/${trial.lead_id}`, label: "lead" }
       : null;
 
@@ -201,7 +207,7 @@ export default async function FreeTrialDetailPage({
             )}
           </p>
         </div>
-        <BackButton href="/pruebas-gratuitas" />
+        <BackButton href={soloTecnico ? "/mi-dia" : "/pruebas-gratuitas"} />
       </div>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
@@ -301,6 +307,7 @@ export default async function FreeTrialDetailPage({
               installers={puedeAgendar ? installers : []}
               pendingUninstall={pendingUninstall}
               puedeInstalar={puedeInstalarPrueba(session, instaladorAsignado)}
+              soloInstalar={soloTecnico}
               expiresAt={(trial as { expires_at?: string | null }).expires_at ?? null}
             />
             {puedeRetirar(session) && pruebaRetirable(trial.status) && (

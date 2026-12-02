@@ -217,6 +217,40 @@ export default async function ContractDetailPage({
   const hasInstallation =
     (instCount ?? 0) > 0 && !(porDireccion && porDireccion.lineasSinInstalacion > 0);
   const isSignedOrActive = ["signed", "active"].includes(contract.status);
+  // Respuesta 4 (2026-12-02): «Generar instalación» pide dirección. Solo se
+  // carga para quien puede generarla y si aún hace falta.
+  const puedeGenerarInstalacion =
+    isSignedOrActive &&
+    !hasInstallation &&
+    !porDireccion && // por dirección: cada instalación ya lleva la suya
+    (session.is_superadmin ||
+      session.roles.includes("company_admin") ||
+      session.roles.includes("technical_director"));
+  let direccionesInstalacion: Array<{ id: string; texto: string; principal: boolean }> = [];
+  let direccionInstalacionPorDefecto: string | null = null;
+  if (puedeGenerarInstalacion && session.company_id) {
+    const { createAdminClient } = await import("@/shared/lib/supabase/admin");
+    const { direccionesDelCliente, direccionPorDefectoDeContrato } = await import(
+      "@/modules/installations/direccion-instalacion-servidor"
+    );
+    const { textoDireccionCorta } = await import("@/modules/installations/direccion-instalacion");
+    const adm = createAdminClient();
+    const customerIdContrato = (contract as { customer_id?: string | null }).customer_id ?? null;
+    const [dirs, porDefecto] = await Promise.all([
+      direccionesDelCliente(adm, session.company_id, customerIdContrato),
+      direccionPorDefectoDeContrato(adm, {
+        companyId: session.company_id,
+        contractId: id,
+        customerId: customerIdContrato,
+      }),
+    ]);
+    direccionesInstalacion = dirs.map((d) => ({
+      id: d.id,
+      texto: textoDireccionCorta(d),
+      principal: !!d.is_primary,
+    }));
+    direccionInstalacionPorDefecto = porDefecto;
+  }
   // Instrucciones del comercial para el técnico (notas + fotos/vídeos).
   const techPrep = (instCount ?? 0) > 0
     ? await getTechPrepByContract(id).catch(() => null)
@@ -653,6 +687,9 @@ export default async function ContractDetailPage({
                       assigned_user_id: w.assigned_user_id,
                     }))}
                     hasInstallation={hasInstallation}
+                    direcciones={direccionesInstalacion}
+                    pedirDireccion={puedeGenerarInstalacion}
+                    direccionPorDefectoId={direccionInstalacionPorDefecto}
                     preferredSlot={c.preferred_install_time_slot ?? null}
                     preferredNotes={c.preferred_install_time_notes ?? null}
                     preferredDaysOfWeek={c.preferred_install_days_of_week ?? null}

@@ -178,6 +178,7 @@ export default async function InstallationDetailPage({
     moment: string;
     status: string;
     contract_item_id?: string | null;
+    cobrar_en_oficina?: boolean | null;
   }> = [];
   let customerName = "Cliente";
   let customerTaxId: string | null = null;
@@ -190,12 +191,20 @@ export default async function InstallationDetailPage({
   let contractDurationMonths: number | null = null;
   if (i.contract_id) {
     try {
-      const { data: ps } = await sb
+      // cobrar_en_oficina (migración 20261202140000): sin ella, sin columna.
+      let rp = await sb
         .from("contract_payments")
-        .select("id, concept, amount_cents, method, moment, status")
+        .select("id, concept, amount_cents, method, moment, status, cobrar_en_oficina")
         .eq("contract_id", i.contract_id)
         .order("display_order");
-      payments = (ps ?? []) as typeof payments;
+      if (rp.error) {
+        rp = await sb
+          .from("contract_payments")
+          .select("id, concept, amount_cents, method, moment, status")
+          .eq("contract_id", i.contract_id)
+          .order("display_order");
+      }
+      payments = (rp.data ?? []) as typeof payments;
     } catch (e) {
       console.error("[install/page] contract_payments load failed:", e);
     }
@@ -353,14 +362,31 @@ export default async function InstallationDetailPage({
       console.error("[install/page] lead de la prueba:", e);
     }
   }
-  if (i.address_id) {
+  // Respuesta 4 (2026-12-02): las instalaciones antiguas sin address_id
+  // enseñan la principal del cliente como respaldo (solo lectura).
+  let direccionEsRespaldo = false;
+  let idDireccionMostrada: string | null = i.address_id;
+  if (!idDireccionMostrada && session.company_id) {
+    const custRespaldo =
+      (i as { customer_id?: string | null }).customer_id ?? customerId ?? null;
+    const { direccionRespaldoDeCliente } = await import(
+      "@/modules/installations/direccion-instalacion-servidor"
+    );
+    idDireccionMostrada = await direccionRespaldoDeCliente(
+      admContacto,
+      session.company_id,
+      custRespaldo,
+    );
+    direccionEsRespaldo = !!idDireccionMostrada;
+  }
+  if (idDireccionMostrada) {
     try {
       const { data: a } = await admContacto
         .from("addresses")
         .select(
           "street_type, street, street_number, portal, floor, door, postal_code, city, province",
         )
-        .eq("id", i.address_id)
+        .eq("id", idDireccionMostrada)
         .eq("company_id", session.company_id)
         .maybeSingle();
       if (a) {
@@ -630,6 +656,11 @@ export default async function InstallationDetailPage({
                   Dirección de instalación:
                 </span>{" "}
                 {installationAddress}
+                {direccionEsRespaldo && (
+                  <span className="text-xs text-muted-foreground">
+                    {" "}(principal del cliente; la instalación no tiene dirección propia)
+                  </span>
+                )}
               </div>
             )}
             {customerPhone && (

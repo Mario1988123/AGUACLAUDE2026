@@ -25,6 +25,10 @@ function haversineMeters(
   return Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
 }
 
+// Columnas del inicio que pueden faltar si una migración antigua no se aplicó.
+// geo_started_lat/lng NO están aquí: su fallo debe verse.
+const COLUMNAS_INICIO_TOLERANTES = new Set(["started_far_from_address"]);
+
 type StartResult =
   | { ok: true; far: boolean; meters: number | null }
   | { ok: false; error: string };
@@ -204,17 +208,19 @@ export async function startInstallationAction(input: {
     }
     const far = meters != null && meters > tolerance;
 
-    // Defensivo ante migraciones no aplicadas: la migración 20260504150000
-    // añade started_geo_lat/lng + started_far_from_address. Si en producción
-    // no está aplicada, esos UPDATE explotaban con digest "Server Components
-    // render" sin mensaje útil. Iteramos columna a columna.
+    // Coordenadas del inicio: van a geo_started_lat/lng (columnas originales
+    // de 20260501121600, las que lee el PDF). Las started_geo_lat/lng las
+    // borró 20260507100000_audit_cleanup_indexes.sql y escribir ahí perdía
+    // el dato en silencio. Para estas columnas NO se traga el error de
+    // «columna no existe»: si faltaran, el inicio falla y se ve.
+    // started_far_from_address (20260504150000) sigue siendo tolerante.
     const nowIso = new Date().toISOString();
     const updates: Array<[string, unknown]> = [
       ["status", "in_progress"],
       ["started_at", nowIso],
       ["geo_distance_to_address_m", meters],
-      ["started_geo_lat", input.geo_lat],
-      ["started_geo_lng", input.geo_lng],
+      ["geo_started_lat", input.geo_lat ?? null],
+      ["geo_started_lng", input.geo_lng ?? null],
       ["started_far_from_address", far],
     ];
     if (autoRescheduledFromFuture) {
@@ -228,7 +234,12 @@ export async function startInstallationAction(input: {
         .eq("company_id", session.company_id);
       const m = (r.error as { message?: string } | null)?.message ?? null;
       if (!m) continue;
-      if (/column .* does not exist|schema cache/i.test(m)) continue;
+      if (
+        COLUMNAS_INICIO_TOLERANTES.has(col) &&
+        /column .* does not exist|schema cache/i.test(m)
+      ) {
+        continue;
+      }
       console.error(
         `[startInstallation] UPDATE col=${col} failed:`,
         m,
@@ -775,6 +786,12 @@ export async function finishInstallationAction(input: {
   satisfaction_score: number | null;
   satisfaction_comment?: string | null;
   notes?: string | null;
+  /** «Pago en oficina» del diálogo «Te vas sin cobrar» (2026-12-02). */
+  pagos_en_oficina?: string[];
+  /** Alcance del paso de cobro en contratos por dirección; null = no aplica. */
+  alcance_cobro?: "esta" | "todo" | null;
+  /** «¿De dónde lo has cogido?»: origen de lo que no estaba en la furgoneta. */
+  origenes_stock?: Array<{ product_id: string; warehouse_id: string }>;
 }): Promise<SimpleResult> {
   try {
     const session = await requireSession();
@@ -811,6 +828,9 @@ export async function finishInstallationAction(input: {
       notes: input.notes ?? null,
       geo_lat: null,
       geo_lng: null,
+      pagos_en_oficina: input.pagos_en_oficina ?? [],
+      alcance_cobro: input.alcance_cobro ?? null,
+      origenes_stock: input.origenes_stock ?? [],
     });
 
     revalidatePath(`/instalaciones/${input.installation_id}`);

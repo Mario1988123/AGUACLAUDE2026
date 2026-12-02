@@ -1230,6 +1230,16 @@ export async function markContractSigned(id: string) {
       // programa fecha — eso lo hace nivel 1/2 después, usando las
       // preferencias del cliente (preferred_install_dates/slot) que ya
       // quedaron guardadas en el contrato como sugerencia.
+      // Respuesta 4 (2026-12-02): toda instalación nace con dirección: la
+      // del contrato o, si no tiene, la principal del cliente.
+      const { direccionPorDefectoDeContrato } = await import(
+        "@/modules/installations/direccion-instalacion-servidor"
+      );
+      const addressId = await direccionPorDefectoDeContrato(admin, {
+        companyId: session.company_id!,
+        contractId: id,
+        customerId: cFull?.customer_id ?? null,
+      });
       const { data: instCreated } = await admin
         .from("installations")
         .insert({
@@ -1239,6 +1249,7 @@ export async function markContractSigned(id: string) {
           scheduled_at: null,
           contract_id: id,
           customer_id: cFull?.customer_id ?? null,
+          address_id: addressId,
           reference_code: referenceCode,
           created_by: session.user_id,
         })

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   esColumnaFechaInicioQueFalta,
   fechaInicioAGuardar,
+  fechaInicioServicioAlInstalar,
   fechaInicioLarga,
   leerFechaInicio,
   puedeEditarFechaInicioContrato,
@@ -93,5 +94,43 @@ describe("permisos y columna que falta", () => {
       esColumnaFechaInicioQueFalta("Could not find the 'fecha_inicio_acordada' column of 'contracts' in the schema cache"),
     ).toBe(true);
     expect(esColumnaFechaInicioQueFalta("otro error")).toBe(false);
+  });
+});
+
+describe("la fecha de inicio acordada manda en la activación (respuesta 1)", () => {
+  const hoy = "2026-01-10";
+  it("acordada anterior a la instalación: cuenta desde esa fecha y activa ya", () => {
+    expect(fechaInicioServicioAlInstalar({ acordada: "2026-01-01", indicada: null, hoy })).toEqual({
+      fecha: "2026-01-01",
+      activarYa: true,
+      origen: "acordada",
+    });
+  });
+  it("acordada futura: se queda firmado (lo activa el cron)", () => {
+    expect(fechaInicioServicioAlInstalar({ acordada: "2026-02-01", indicada: null, hoy })).toEqual({
+      fecha: "2026-02-01",
+      activarYa: false,
+      origen: "acordada",
+    });
+  });
+  it("la acordada gana a la indicada al cerrar", () => {
+    expect(fechaInicioServicioAlInstalar({ acordada: "2026-01-01", indicada: "2026-01-15", hoy }).fecha).toBe(
+      "2026-01-01",
+    );
+  });
+  it("sin acordada: lo de antes (indicada o hoy)", () => {
+    expect(fechaInicioServicioAlInstalar({ acordada: null, indicada: "2026-01-15", hoy })).toEqual({
+      fecha: "2026-01-15",
+      activarYa: false,
+      origen: "indicada",
+    });
+    expect(fechaInicioServicioAlInstalar({ acordada: null, indicada: null, hoy })).toEqual({
+      fecha: hoy,
+      activarYa: true,
+      origen: "hoy",
+    });
+  });
+  it("una acordada no válida se ignora", () => {
+    expect(fechaInicioServicioAlInstalar({ acordada: "2026-02-30", indicada: null, hoy }).origen).toBe("hoy");
   });
 });

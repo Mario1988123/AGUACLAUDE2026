@@ -39,6 +39,7 @@ export function FreeTrialActionsPanel({
   installers,
   pendingUninstall,
   puedeInstalar = false,
+  soloInstalar = false,
   expiresAt = null,
 }: {
   trialId: string;
@@ -51,6 +52,11 @@ export function FreeTrialActionsPanel({
   pendingUninstall: PendingUninstall | null;
   /** Instalador asignado, admin o director técnico (permisos.ts). */
   puedeInstalar?: boolean;
+  /**
+   * Técnico puro (D1, 2026-12-02): solo instala. Tras instalar no ve
+   * «Se la queda», «No se la queda» ni agendar retirada.
+   */
+  soloInstalar?: boolean;
   expiresAt?: string | null;
 }) {
   const router = useRouter();
@@ -162,6 +168,14 @@ export function FreeTrialActionsPanel({
           </p>
         )}
       </div>
+    );
+  }
+
+  if (soloInstalar && status !== "draft" && status !== "scheduled") {
+    return (
+      <p className="text-sm text-muted-foreground">
+        Prueba ya instalada. La decisión y la retirada las gestiona la oficina.
+      </p>
     );
   }
 

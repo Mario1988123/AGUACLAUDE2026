@@ -25,7 +25,8 @@ import { OnboardingTour } from "@/modules/onboarding/onboarding-tour";
 import { ShiftReminders } from "@/modules/time-tracking/shift-reminders";
 import { RegistroPushNativo } from "@/modules/notifications/registro-push-nativo";
 import { AvisoPruebasPorAgendar } from "@/modules/free-trials/aviso-agendar";
-import { puedeAgendarPrueba } from "@/modules/free-trials/permisos";
+import { idPruebaDeRuta, puedeAgendarPrueba } from "@/modules/free-trials/permisos";
+import { tecnicoTienePrueba } from "@/modules/free-trials/acceso-tecnico";
 import { redirect } from "next/navigation";
 import { esSoloTecnico } from "@/shared/lib/auth/role-scope";
 import { empresasParaCambiar, entradaComoActual, puedeCambiarDeEmpresa } from "@/modules/superadmin/entrar-como";
@@ -88,8 +89,14 @@ export default async function TenantLayout({ children }: { children: React.React
         h.get("x-invoke-path") ||
         h.get("next-url") ||
         "";
-      const permitida =
+      let permitida =
         pathname.startsWith("/contratos/") || pathname === "/configuracion/menu-movil";
+      // D1 (2026-12-02): la ficha de una prueba gratuita que tenga asignada
+      // (la instalación de prueba le manda ahí para firmar). Las ajenas no.
+      const idPrueba = permitida ? null : idPruebaDeRuta(pathname);
+      if (idPrueba && session.company_id) {
+        permitida = await tecnicoTienePrueba(session.company_id, session.user_id, idPrueba);
+      }
       if (pathname && !permitida) {
         const matched = MODULES.find(
           (m) => m.href !== "/" && (pathname === m.href || pathname.startsWith(`${m.href}/`)),

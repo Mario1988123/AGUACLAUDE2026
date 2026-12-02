@@ -1,4 +1,7 @@
-"use server";
+// Sin "use server" (fase 0, 2026-12-02): estas funciones mueven stock sin
+// comprobar sesión. Como server actions, cualquiera podía llamarlas desde el
+// navegador con un id. Solo las usan otras acciones del servidor.
+import "server-only";
 
 import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { isFunctionMissingError } from "./adjust-stock";
@@ -174,10 +177,20 @@ export async function decrementStock(input: DecrementInput): Promise<number> {
 }
 
 /**
- * Procesa todos los items instalados, descontando del source_warehouse_id de la
- * instalación. Si no hay warehouse, no hace nada (no es error).
+ * Procesa todos los items instalados (respuesta 3 de Mario, 2026-12-02):
+ *  1. Sale del almacén principal: el `source_warehouse_id` si alguien lo puso
+ *     a mano o, si no, la furgoneta del técnico asignado.
+ *  2. Lo que el principal no cubra sale del almacén que el técnico dijo en
+ *     «¿De dónde lo has cogido?» (`origenes`), con su movimiento ligado a la
+ *     instalación.
+ *  3. Lo que nadie cubra no bloquea: evento + aviso para cuadrar inventario.
+ *  4. Las reservas del contrato se cumplen SIEMPRE (antes, sin almacén, la
+ *     función salía antes y no se cumplían: fallo D3).
  */
-export async function decrementStockForInstallation(installationId: string): Promise<{
+export async function decrementStockForInstallation(
+  installationId: string,
+  origenes: Array<{ product_id: string; warehouse_id: string }> = [],
+): Promise<{
   moved_total: number;
   items: number;
 }> {
@@ -196,29 +209,73 @@ export async function decrementStockForInstallation(installationId: string): Pro
     installer_user_id: string | null;
     contract_id: string | null;
   };
-  if (!i.source_warehouse_id) return { moved_total: 0, items: 0 };
 
   const { data: items } = await admin
     .from("installation_items")
     .select("product_id, quantity")
     .eq("installation_id", installationId);
   const list = (items ?? []) as Array<{ product_id: string; quantity: number }>;
+  // Sin equipos no hay nada que descontar ni reservas que cumplir (como antes).
   if (list.length === 0) return { moved_total: 0, items: 0 };
+
+  const { agruparPorProducto, almacenPrincipal, origenesValidos } = await import("./origen-stock");
+  let furgonetaId: string | null = null;
+  if (!i.source_warehouse_id && i.installer_user_id) {
+    const { leerFurgonetaDe } = await import("./carga-sugerida-datos");
+    furgonetaId = (await leerFurgonetaDe(admin, i.company_id, i.installer_user_id))?.id ?? null;
+  }
+  const principalId = almacenPrincipal({
+    sourceWarehouseId: i.source_warehouse_id,
+    furgonetaTecnicoId: furgonetaId,
+  });
+
+  // Almacenes de la empresa: el origen elegido tiene que ser uno de ellos.
+  let elegidos = new Map<string, string>();
+  if (origenes.length > 0) {
+    const { data: whs } = await admin
+      .from("warehouses")
+      .select("id")
+      .eq("company_id", i.company_id)
+      .is("deleted_at", null)
+      .in("id", Array.from(new Set(origenes.map((o) => o.warehouse_id))));
+    const validos = new Set(((whs ?? []) as Array<{ id: string }>).map((w) => w.id));
+    elegidos = origenesValidos(origenes, principalId, validos);
+  }
 
   let total = 0;
   const shortages: Array<{ product_id: string; needed: number; moved: number }> = [];
-  for (const it of list) {
-    const moved = await decrementStock({
-      company_id: i.company_id,
-      warehouse_id: i.source_warehouse_id,
-      product_id: it.product_id,
-      quantity: it.quantity,
-      movement_type: "outbound_install",
-      installation_id: i.id,
-      contract_id: i.contract_id,
-      performed_by: i.installer_user_id,
-      notes: "Auto-decrement on installation completion",
-    });
+  const lineas = agruparPorProducto(list);
+  for (const it of lineas) {
+    let moved = 0;
+    if (principalId) {
+      moved = await decrementStock({
+        company_id: i.company_id,
+        warehouse_id: principalId,
+        product_id: it.product_id,
+        quantity: it.quantity,
+        movement_type: "outbound_install",
+        installation_id: i.id,
+        contract_id: i.contract_id,
+        performed_by: i.installer_user_id,
+        notes: i.source_warehouse_id
+          ? "Auto-decrement on installation completion"
+          : "Salida de la furgoneta del técnico al cerrar la instalación",
+      });
+    }
+    const otro = elegidos.get(it.product_id);
+    if (moved < it.quantity && otro) {
+      moved += await decrementStock({
+        company_id: i.company_id,
+        warehouse_id: otro,
+        product_id: it.product_id,
+        quantity: it.quantity - moved,
+        movement_type: "outbound_install",
+        installation_id: i.id,
+        contract_id: i.contract_id,
+        performed_by: i.installer_user_id,
+        notes: "El técnico lo cogió de aquí («¿De dónde lo has cogido?»)",
+      });
+    }
     total += moved;
     if (moved < it.quantity) {
       shortages.push({ product_id: it.product_id, needed: it.quantity, moved });
@@ -234,7 +291,12 @@ export async function decrementStockForInstallation(installationId: string): Pro
         subject_type: "installation",
         subject_id: i.id,
         kind: "installation.stock_shortage",
-        payload: { shortages, warehouse_id: i.source_warehouse_id },
+        payload: {
+          shortages,
+          warehouse_id: principalId,
+          sin_almacen: !principalId,
+          origenes: Object.fromEntries(elegidos),
+        },
         actor_user_id: i.installer_user_id,
       });
     } catch {
@@ -249,7 +311,9 @@ export async function decrementStockForInstallation(installationId: string): Pro
           kind: "installation.stock_shortage",
           severity: "warning",
           title: "Falta de stock en una instalación",
-          body: `El almacén/furgoneta no tenía stock suficiente para ${shortages.length} producto(s) de una instalación. Revisa el inventario.`,
+          body: principalId
+            ? `Ni la furgoneta ni el almacén indicado tenían stock suficiente para ${shortages.length} producto(s) de una instalación. Revisa el inventario.`
+            : `El técnico no tiene furgoneta y no indicó de dónde cogió ${shortages.length} producto(s). Revisa el inventario.`,
           subject_type: "installation",
           subject_id: i.id,
           action_url: `/instalaciones/${i.id}`,

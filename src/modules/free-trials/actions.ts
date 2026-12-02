@@ -12,6 +12,7 @@ import { parseOrFriendly } from "@/shared/lib/zod-friendly";
 import { madridLocalToUtcISO } from "@/shared/lib/format-date";
 import { toActionError } from "@/shared/lib/actions/safe-error";
 import { disponibilidadSchema } from "./disponibilidad";
+import { esSoloTecnico } from "@/shared/lib/auth/role-scope";
 import { puedeAgendarPrueba, puedeInstalarPrueba, ROLES_QUE_AGENDAN_PRUEBA } from "./permisos";
 import { ROL_PRUEBA_GRATUITA, productosNoPermitidos } from "./productos-prueba";
 import { DEFAULT_FREE_TRIAL_DURATION_DAYS } from "@/modules/config/free-trials/defaults";
@@ -963,6 +964,11 @@ export async function acceptFreeTrialAction(input: {
   try {
     const session = await requireSession();
     if (!session.company_id) return { ok: false, error: "Sin empresa" };
+    // D1 (2026-12-02): el técnico puro ya abre la ficha de su prueba, pero
+    // decidir si se la queda no le toca.
+    if (esSoloTecnico(session)) {
+      return { ok: false, error: "La decisión de la prueba la gestiona la oficina" };
+    }
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const admin = createAdminClient() as any;
 
@@ -1681,6 +1687,7 @@ export async function acceptFreeTrialAction(input: {
 export async function rejectFreeTrialAction(id: string, reason: string) {
   const session = await requireSession();
   if (!session.company_id) throw new Error("Sin empresa");
+  if (esSoloTecnico(session)) throw new Error("Esta acción la gestiona la oficina");
   // Admin client: la policy ft_update bloquea si ya está
   // accepted/rejected/expired/removed.
   // SEGURIDAD: admin salta RLS → filtrar por company_id y abortar si no es tuya.
@@ -1722,6 +1729,7 @@ export async function rejectFreeTrialAction(id: string, reason: string) {
 export async function markReturnedAction(id: string) {
   const session = await requireSession();
   if (!session.company_id) throw new Error("Sin empresa");
+  if (esSoloTecnico(session)) throw new Error("Esta acción la gestiona la oficina");
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const supabase = (await createClient()) as any;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

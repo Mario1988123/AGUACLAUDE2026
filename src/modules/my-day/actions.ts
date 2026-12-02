@@ -148,7 +148,16 @@ export async function getMyDayItems(): Promise<DayItem[]> {
   // Resolver geo + dirección: la de la instalación y, para mantenimientos,
   // la principal del cliente.
   const addrIds = insts.map((i) => i.address_id).filter((v): v is string => !!v);
-  const maintCustIds = Array.from(new Set(maints.map((m) => m.customer_id).filter(Boolean)));
+  // Respuesta 4 (2026-12-02): instalaciones antiguas sin address_id → la
+  // principal del cliente como respaldo (solo lectura, no se escribe).
+  const maintCustIds = Array.from(
+    new Set(
+      [
+        ...maints.map((m) => m.customer_id),
+        ...insts.filter((i) => !i.address_id).map((i) => i.customer_id),
+      ].filter(Boolean),
+    ),
+  );
   const addrGeoMap = new Map<
     string,
     { lat: number | null; lng: number | null; summary: string | null }
@@ -197,7 +206,9 @@ export async function getMyDayItems(): Promise<DayItem[]> {
   }
 
   for (const i of insts) {
-    const geo = i.address_id ? addrGeoMap.get(i.address_id) : null;
+    const geo = i.address_id
+      ? addrGeoMap.get(i.address_id)
+      : (custAddrMap.get(i.customer_id) ?? null);
     // Etiquetar claramente las desinstalaciones (RETIRADA): el técnico NO lleva
     // equipo, lo retira. Reubicación también se distingue.
     const ref = i.reference_code ?? `#${i.id.slice(0, 8)}`;

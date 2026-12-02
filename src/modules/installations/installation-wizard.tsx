@@ -46,7 +46,9 @@ import {
   type InstallationSignature,
 } from "./client-actions";
 import { CollectInline } from "@/modules/contracts/quick-collect-inline";
-import { cobroGestionado } from "./cobros-gestionados";
+import { cobroGestionado, cobrosPendientesAlCerrar } from "./cobros-gestionados";
+import { DialogoSinCobrar } from "./dialogo-sin-cobrar";
+import { OrigenStockCierre } from "./origen-stock-cierre";
 import { SelectorAlcanceCobro } from "./alcance-cobro-ui";
 import { pagosDelAlcance, type AlcanceCobro } from "@/modules/contracts/instalaciones-por-direccion";
 import { MaintenancePlanPicker } from "@/modules/maintenance-plans/plan-picker";
@@ -62,6 +64,8 @@ interface PaymentRow {
   status: string;
   /** Línea del contrato del pago (solo con varias instalaciones). */
   contract_item_id?: string | null;
+  /** Dejado para la oficina en un cierre anterior (migración 20261202140000). */
+  cobrar_en_oficina?: boolean | null;
 }
 
 interface Props {
@@ -274,6 +278,13 @@ export function InstallationWizard(props: Props) {
       contractDurationMonths ??
       12,
   );
+
+  // Cierre (fase 0, 2026-12-02): pagos dejados para la oficina en el
+  // diálogo «Te vas sin cobrar» y origen del material que no estaba en la
+  // furgoneta («¿De dónde lo has cogido?»).
+  const [sinCobrarOpen, setSinCobrarOpen] = useState(false);
+  const [pagosOficina, setPagosOficina] = useState<string[]>([]);
+  const [origenesStock, setOrigenesStock] = useState<Record<string, string>>({});
 
   function reset() {
     setOpen(false);
@@ -521,13 +532,19 @@ export function InstallationWizard(props: Props) {
   }
 
   /** Cierre real (después de confirmar la periodicidad si aplica). */
-  function doFinish() {
+  function doFinish(oficina: string[] = pagosOficina) {
     startTransition(async () => {
       const r = await finishInstallationAction({
         installation_id: installationId,
         satisfaction_score: satisfaction,
         satisfaction_comment: satisfactionComment || null,
         notes: finishNotes || null,
+        pagos_en_oficina: oficina,
+        alcance_cobro: cobroPorInstalacion ? alcanceCobro : null,
+        origenes_stock: Object.entries(origenesStock).map(([product_id, warehouse_id]) => ({
+          product_id,
+          warehouse_id,
+        })),
       });
       if (!r.ok) {
         notify.error("No se pudo cerrar", r.error);
@@ -550,6 +567,16 @@ export function InstallationWizard(props: Props) {
       notify.warning("El cliente debe marcar la encuesta de satisfacción");
       return;
     }
+    // Cobro al cerrar (respuestas 1 y 2): si queda algo sin cobrar en el
+    // alcance de esta instalación, «Te vas sin cobrar X €» antes de seguir.
+    if (!isUninstall && cobrosPendientesAlCerrar(pagosVisibles, pagosOficina).restantes.length > 0) {
+      setSinCobrarOpen(true);
+      return;
+    }
+    continuarCierre(pagosOficina);
+  }
+
+  function continuarCierre(oficina: string[]) {
     // Si el contrato incluye mantenimiento, antes de cerrar pedimos al
     // técnico que confirme la periodicidad y meses cubiertos con el
     // cliente. Lo que confirme se guarda en el contrato y se usa
@@ -559,7 +586,14 @@ export function InstallationWizard(props: Props) {
       setMantPeriodicityOpen(true);
       return;
     }
-    doFinish();
+    doFinish(oficina);
+  }
+
+  function dejarParaOficina() {
+    const ids = cobrosPendientesAlCerrar(pagosVisibles).pendientes.map((p) => p.id);
+    setPagosOficina(ids);
+    setSinCobrarOpen(false);
+    continuarCierre(ids);
   }
 
   function confirmMaintenanceAndFinish() {
@@ -1393,6 +1427,14 @@ export function InstallationWizard(props: Props) {
                     );
                   })()}
 
+                  {!isUninstall && (
+                    <OrigenStockCierre
+                      installationId={installationId}
+                      valor={origenesStock}
+                      onCambio={setOrigenesStock}
+                    />
+                  )}
+
                   <Button
                     onClick={finish}
                     disabled={pending}
@@ -1543,6 +1585,20 @@ export function InstallationWizard(props: Props) {
                 </div>
               </div>
             </div>
+          )}
+
+          {/* «Te vas sin cobrar X €» (fase 0, 2026-12-02) */}
+          {sinCobrarOpen && (
+            <DialogoSinCobrar
+              pagos={cobrosPendientesAlCerrar(pagosVisibles, pagosOficina).restantes}
+              pendiente={pending}
+              onCobrar={() => {
+                setSinCobrarOpen(false);
+                setStep(3);
+              }}
+              onOficina={dejarParaOficina}
+              onCerrar={() => setSinCobrarOpen(false)}
+            />
           )}
 
           {/* Modal confirmar periodicidad de mantenimientos */}

@@ -30,3 +30,27 @@ export function puedeInstalarPrueba(
 ): boolean {
   return puedeAgendarPrueba(session) || (!!instaladorAsignado && instaladorAsignado === session.user_id);
 }
+
+/**
+ * Id de la prueba si la ruta es exactamente la ficha `/pruebas-gratuitas/<id>`
+ * (D1, 2026-12-02). `nueva` y cualquier subruta no cuentan: al técnico puro
+ * solo se le abre la ficha de una prueba suya.
+ */
+export function idPruebaDeRuta(pathname: string): string | null {
+  const m = /^\/pruebas-gratuitas\/([0-9a-f-]{36})\/?$/i.exec(pathname);
+  return m?.[1] ?? null;
+}
+
+/**
+ * ¿La prueba es «suya» para el técnico? Asignado en la prueba o como
+ * instalador de su orden de instalación (las dos fuentes que mantiene
+ * instalacion-prueba.ts).
+ */
+export function pruebaAsignadaATecnico(
+  userId: string,
+  asignadoEnPrueba: string | null,
+  instaladoresDeLaOrden: Array<string | null>,
+): boolean {
+  if (asignadoEnPrueba && asignadoEnPrueba === userId) return true;
+  return instaladoresDeLaOrden.some((u) => !!u && u === userId);
+}

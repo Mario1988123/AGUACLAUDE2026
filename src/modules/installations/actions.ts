@@ -771,6 +771,27 @@ export async function createInstallationFromContract(input: unknown) {
     "I",
   );
 
+  // Respuesta 4 (2026-12-02): toda instalación nace con dirección. La elegida
+  // en el selector (debe ser del cliente) o, si no llega, la del contrato o la
+  // principal del cliente.
+  const { direccionesDelCliente, direccionPorDefectoDeContrato } = await import(
+    "./direccion-instalacion-servidor"
+  );
+  let addressId: string | null = null;
+  if (parsed.address_id) {
+    const dirs = await direccionesDelCliente(admin, session.company_id, c.customer_id);
+    if (!dirs.some((d) => d.id === parsed.address_id)) {
+      throw new Error("La dirección elegida no es de este cliente");
+    }
+    addressId = parsed.address_id;
+  } else {
+    addressId = await direccionPorDefectoDeContrato(admin, {
+      companyId: session.company_id,
+      contractId: c.id,
+      customerId: c.customer_id,
+    });
+  }
+
   const { data: created, error } = await admin
     .from("installations")
     .insert({
@@ -779,6 +800,7 @@ export async function createInstallationFromContract(input: unknown) {
       status: parsed.scheduled_at ? "scheduled" : "unscheduled",
       contract_id: c.id,
       customer_id: c.customer_id,
+      address_id: addressId,
       reference_code: referenceCode,
       scheduled_at: parsed.scheduled_at || null,
       installer_user_id: parsed.installer_user_id || null,
@@ -1630,6 +1652,26 @@ export async function completeInstallation(input: unknown) {
       "Esta instalación es de una prueba gratuita: márcala como instalada desde la ficha de la prueba.",
     );
   }
+  // Cobro al cerrar (respuestas 1 y 2 de Mario, 2026-12-02), validado
+  // también aquí y no solo en el navegador: una instalación normal no se
+  // cierra con pagos sin cobrar salvo que vengan marcados «Pago en oficina».
+  // Domiciliados, ya cobrados y cuotas periódicas no cuentan. Se respeta el
+  // alcance «solo esta / todo» de los contratos por dirección.
+  const instCobro = inst as { kind: string; contract_id: string | null; customer_id: string | null };
+  let pagosAOficina: Awaited<
+    ReturnType<typeof import("./cobro-cierre-servidor").validarCobrosAlCerrar>
+  > = [];
+  if (instCobro.kind === "normal" && instCobro.contract_id) {
+    const { validarCobrosAlCerrar } = await import("./cobro-cierre-servidor");
+    pagosAOficina = await validarCobrosAlCerrar(admin, {
+      companyId: session.company_id,
+      contractId: instCobro.contract_id,
+      installationId: parsed.id,
+      alcance: parsed.alcance_cobro ?? "esta",
+      enOficina: parsed.pagos_en_oficina ?? [],
+    });
+  }
+
   const startTs = (inst as { started_at: string | null })?.started_at;
   const durationSec = startTs
     ? Math.floor((now.getTime() - new Date(startTs).getTime()) / 1000)
@@ -1883,9 +1925,30 @@ export async function completeInstallation(input: unknown) {
     return;
   }
 
+  // Pagos dejados para la oficina: se marcan (siguen pendientes) y se avisa
+  // a administración. Solo tras cerrar de verdad (el compare-and-set de
+  // arriba): un doble envío no vuelve a avisar.
+  if (pagosAOficina.length > 0 && i.contract_id) {
+    try {
+      const { marcarPagosEnOficina } = await import("./cobro-cierre-servidor");
+      await marcarPagosEnOficina(admin, {
+        companyId: session.company_id,
+        contractId: i.contract_id,
+        customerId: i.customer_id,
+        installationId: parsed.id,
+        userId: session.user_id,
+        pagos: pagosAOficina,
+      });
+    } catch (e) {
+      console.error("[completeInstallation] pago en oficina:", e);
+    }
+  }
+
   // ===== Flujo normal: decrementar stock + crear customer_equipment =====
+  // Respuesta 3 (2026-12-02): sale de la furgoneta del técnico; lo que no
+  // tenga, del almacén que diga en «¿De dónde lo has cogido?».
   try {
-    await decrementStockForInstallation(parsed.id);
+    await decrementStockForInstallation(parsed.id, parsed.origenes_stock ?? []);
   } catch (e) {
     // Por diseño el stock NO tumba la finalización, pero registramos el fallo
     // para poder reconciliarlo (antes era un catch silencioso).
@@ -2088,9 +2151,36 @@ export async function completeInstallation(input: unknown) {
   }
   let mantProgramado = false;
   if (i.contract_id && !yaActivadoPorOtra) {
-    const todayIso = now.toISOString().slice(0, 10);
-    const startIso = parsed.service_start_date ?? todayIso;
-    const isFuture = startIso > todayIso;
+    // Respuesta 1 de Mario (2026-12-02): la fecha de inicio acordada por el
+    // comercial (contracts.fecha_inicio_acordada) MANDA. Si es anterior al
+    // día de instalación, el contrato cuenta como activo desde esa fecha; si
+    // es futura, se queda firmado y lo activa el cron diario ese día. Sin
+    // fecha acordada (o sin la columna), lo de antes. Día de hoy en Madrid
+    // (antes era el día UTC). Los mantenimientos se programan desde hoy hacia
+    // delante aunque el ancla quede en el pasado (auto-schedule filtra desde
+    // «ahora»): no salen visitas en el pasado.
+    const { claveDiaMadrid } = await import("@/modules/scheduling/fechas-madrid");
+    const { fechaInicioServicioAlInstalar } = await import("@/modules/contracts/fecha-inicio");
+    let acordada: string | null = null;
+    {
+      const { data: fc, error: fcErr } = await admin
+        .from("contracts")
+        .select("fecha_inicio_acordada")
+        .eq("id", i.contract_id)
+        .eq("company_id", session.company_id)
+        .maybeSingle();
+      if (!fcErr) {
+        acordada = (fc as { fecha_inicio_acordada: string | null } | null)?.fecha_inicio_acordada ?? null;
+      }
+    }
+    const todayIso = claveDiaMadrid(now);
+    const inicio = fechaInicioServicioAlInstalar({
+      acordada,
+      indicada: parsed.service_start_date ?? null,
+      hoy: todayIso,
+    });
+    const startIso = inicio.fecha;
+    const isFuture = !inicio.activarYa;
 
     const update: Record<string, unknown> = { service_start_date: startIso };
     if (!isFuture) update.status = "active";

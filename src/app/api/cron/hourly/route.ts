@@ -147,6 +147,18 @@ export async function GET(req: NextRequest) {
     tracker.error("carga-sugerida-tarde", e);
   }
 
+  // Recordatorio de carga de furgoneta (fase 0, 2026-12-02): a las 7:00 lo
+  // de hoy y, de 14:00 a 20:00, lo de mañana en cuanto el técnico cierra su
+  // última tarea. Solo avisa; una vez por técnico, día y tipo.
+  let recordatorioCarga: Record<string, number> | null = null;
+  try {
+    const { madridParts } = await import("@/shared/lib/format-date");
+    const { recordatoriosCargaFurgoneta } = await import("@/modules/warehouses/recordatorio-carga");
+    recordatorioCarga = await recordatoriosCargaFurgoneta(enServicio, madridParts(new Date()).hour);
+  } catch (e) {
+    tracker.error("recordatorio-carga", e);
+  }
+
   // Avisos de pruebas gratuitas (2026-11-26): una vez al día, a las 9:00 de
   // Madrid, para que el push no llegue de noche (el diario va a las 23:00).
   let avisosPruebas: Record<string, number> | null = null;
@@ -168,6 +180,7 @@ export async function GET(req: NextRequest) {
     notified_users: notifiedUsers,
     verifacti_consultados: verifactiConsultados,
     carga_sugerida_tarde: cargaTarde,
+    recordatorio_carga: recordatorioCarga,
   };
   await tracker.finish({ summary: stats });
   return NextResponse.json({

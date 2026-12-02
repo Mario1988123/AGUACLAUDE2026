@@ -2,10 +2,12 @@
 //
 // La pone el comercial al firmar: por defecto el día de la firma, pero puede
 // cambiarla (p. ej. firma el 28 y, como gesto comercial, pone el día 1).
-// Solo se REGISTRA: la facturación se hace fuera del CRM y aquí no se generan
-// cobros. Es una columna NUEVA y aparte de service_start_date (activa el
-// contrato y programa mantenimientos) y de billing_starts_at (frena el cron de
-// cuotas): no alimenta ningún cálculo.
+// La facturación se hace fuera del CRM y aquí no se generan cobros. Desde la
+// fase 0 de instalaciones (respuesta 1 de Mario, 2026-12-02) SÍ manda en la
+// activación: al cerrar la instalación, service_start_date = esta fecha
+// (aunque sea anterior al día de instalación; si es futura, el contrato se
+// queda firmado y lo activa el cron ese día). Ver `fechaInicioServicioAlInstalar`.
+// billing_starts_at (frena el cron de cuotas) sigue sin leerla.
 //
 // Archivo SIN "use server": lógica pura que usan la acción, la ficha, el
 // asistente y el asistente clásico.
@@ -157,3 +159,25 @@ export function esColumnaFechaInicioQueFalta(mensaje: string | null | undefined)
 
 export const AVISO_FECHA_INICIO_SIN_COLUMNA =
   "La fecha de inicio no se pudo guardar todavía (falta aplicar una actualización de la base de datos). El resto se ha guardado bien.";
+
+/**
+ * Fecha de inicio del servicio al cerrar la instalación (respuesta 1 de Mario,
+ * 2026-12-02): la fecha acordada por el comercial MANDA, también sobre la que
+ * se pase al cerrar; sin acordada, la indicada o el día de hoy (lo de antes).
+ * `activarYa` = false si la fecha es futura: el contrato se queda firmado y
+ * lo activa el cron diario al llegar el día.
+ */
+export function fechaInicioServicioAlInstalar(p: {
+  acordada: string | null | undefined;
+  indicada: string | null | undefined;
+  hoy: string;
+}): { fecha: string; activarYa: boolean; origen: "acordada" | "indicada" | "hoy" } {
+  const acordada = leerFechaInicio(p.acordada);
+  const indicada = leerFechaInicio(p.indicada);
+  const fecha = acordada ?? indicada ?? p.hoy;
+  return {
+    fecha,
+    activarYa: fecha <= p.hoy,
+    origen: acordada ? "acordada" : indicada ? "indicada" : "hoy",
+  };
+}
