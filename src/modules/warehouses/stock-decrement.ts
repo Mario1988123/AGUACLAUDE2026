@@ -261,28 +261,33 @@ export async function decrementStockForInstallation(installationId: string): Pro
   }
 
   // Marcar reservas asociadas al contrato como cumplidas (fail-soft).
-  // Varias direcciones (bloque B.3.3): si queda OTRA instalación normal del
-  // contrato sin cerrar, su material sigue reservado y no se cumplen todavía
-  // (se cumplen al cerrar la última). Con una sola instalación nunca queda
-  // otra y todo sigue como hoy.
+  // Varias direcciones (Mario 2026-12-02): en un contrato «una instalación
+  // por dirección» se cumplen SOLO las reservas de lo que se instala en esta
+  // instalación (por producto y cantidad); la última cumple además lo que
+  // quede suelto. En cualquier otro contrato (el de siempre, con su única
+  // instalación) devuelve false y se cumplen todas, como hoy.
   if (i.contract_id) {
+    let porInstalacion = false;
     try {
-      const { otraInstalacionAbierta } = await import(
-        "@/modules/contracts/instalaciones-por-direccion-servidor"
-      );
-      if (await otraInstalacionAbierta(admin, i.contract_id, i.id)) {
-        return { moved_total: total, items: list.length };
-      }
+      const { cumplirReservasDeInstalacion } = await import("./reservas-por-instalacion-servidor");
+      porInstalacion = await cumplirReservasDeInstalacion(admin, {
+        companyId: i.company_id,
+        contractId: i.contract_id,
+        installationId: i.id,
+        instalado: list,
+      });
     } catch (e) {
-      console.error("[decrementStockForInstallation] otras instalaciones:", e);
+      console.error("[decrementStockForInstallation] reservas por instalación:", e);
     }
-    try {
-      const { fulfillReservationsForContractAction } = await import(
-        "./reservation-actions"
-      );
-      await fulfillReservationsForContractAction(i.contract_id);
-    } catch (e) {
-      console.error("[decrementStockForInstallation] fulfill failed:", e);
+    if (!porInstalacion) {
+      try {
+        const { fulfillReservationsForContractAction } = await import(
+          "./reservation-actions"
+        );
+        await fulfillReservationsForContractAction(i.contract_id);
+      } catch (e) {
+        console.error("[decrementStockForInstallation] fulfill failed:", e);
+      }
     }
   }
 

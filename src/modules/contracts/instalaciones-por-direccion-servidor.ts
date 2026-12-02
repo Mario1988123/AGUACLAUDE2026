@@ -17,6 +17,7 @@ import {
   gruposDeInstalacion,
   hayOtraInstalacionCompletada,
   leerRepartoInstalacion,
+  lineasSinInstalacion,
   quedaOtraInstalacionAbierta,
   type InstalacionDeContrato,
   type RepartoInstalacion,
@@ -71,83 +72,196 @@ type LineaContrato = {
   parent_item_id?: string | null;
 };
 
-/**
- * Al firmar: si el contrato eligió «Una instalación por dirección» (17.2) y
- * sus líneas van a dos o más direcciones, crea UNA instalación por dirección,
- * cada una con su `address_id` y sus líneas (el pack no se parte). Se llama
- * JUSTO ANTES del bloque de siempre; si actúa, ese bloque ve que ya hay
- * instalaciones y se salta solo.
- *
- * Idempotente: reutiliza la instalación normal viva de ese contrato y esa
- * dirección (índice único parcial uniq_inst_normal_contrato_direccion) y solo
- * copia líneas a la que no tiene ninguna. Si el contrato ya tiene alguna
- * instalación que no encaja con los grupos (p. ej. la única de siempre), no
- * hace nada.
- *
- * Devuelve true si se encargó de las instalaciones; false = lo de siempre.
- */
-export async function crearInstalacionesPorDireccion(
-  admin: Db,
-  opts: { contractId: string; companyId: string; actorUserId: string | null; customerId: string | null },
-): Promise<boolean> {
-  const { contractId, companyId, actorUserId } = opts;
-  try {
-    if (!(await multiDireccionDeEmpresa(admin, companyId))) return false;
+/** Minutos tras los que una marca de «creando instalaciones» se da por muerta. */
+const MINUTOS_MARCA = 5;
 
-    const { data: c, error: cErr } = await admin
+type Reclamo = "ganada" | "ocupada" | "sin_marca";
+
+/**
+ * Cerrojo de la creación (sustituye al índice único
+ * uniq_inst_normal_contrato_direccion, que se quita para poder dividir
+ * instalaciones): UPDATE condicional de contracts.instalaciones_reparto_at.
+ * Solo una llamada concurrente lo gana. "sin_marca" = la columna aún no
+ * existe (migración 20261202120000 sin aplicar) o la escritura falló: se
+ * sigue sin cerrojo (con la migración anterior, el índice único sigue ahí).
+ */
+async function reclamarReparto(admin: Db, contractId: string, companyId: string): Promise<Reclamo> {
+  try {
+    const ahora = new Date();
+    const limite = new Date(ahora.getTime() - MINUTOS_MARCA * 60_000).toISOString();
+    const { data, error } = await admin
       .from("contracts")
-      .select("reparto_instalacion, customer_id")
+      .update({ instalaciones_reparto_at: ahora.toISOString() })
       .eq("id", contractId)
       .eq("company_id", companyId)
-      .maybeSingle();
-    if (cErr || !c) return false;
-    const fila = c as { reparto_instalacion?: unknown; customer_id: string | null };
-    const reparto = leerRepartoInstalacion(fila.reparto_instalacion);
-    if (reparto !== "por_direccion") return false;
-    const customerId = opts.customerId ?? fila.customer_id ?? null;
+      .or(`instalaciones_reparto_at.is.null,instalaciones_reparto_at.lt."${limite}"`)
+      .select("id");
+    if (error) return "sin_marca";
+    return ((data ?? []) as unknown[]).length > 0 ? "ganada" : "ocupada";
+  } catch {
+    return "sin_marca";
+  }
+}
 
-    const { data: items, error: iErr } = await admin
-      .from("contract_items")
-      .select("id, product_id, quantity, display_order, notes, installation_address_id")
-      .eq("contract_id", contractId);
-    if (iErr) return false;
-    const origen = await leerOrigenPack(admin, "contract_items", "contract_id", contractId);
-    const padreDe = new Map((origen ?? []).map((o) => [o.id, o.parent_item_id]));
-    const lineas = ((items ?? []) as LineaContrato[]).map((l) => ({ ...l, parent_item_id: padreDe.get(l.id) ?? null }));
-    if (lineas.length === 0) return false;
+async function soltarReparto(admin: Db, contractId: string, companyId: string): Promise<void> {
+  try {
+    await admin
+      .from("contracts")
+      .update({ instalaciones_reparto_at: null })
+      .eq("id", contractId)
+      .eq("company_id", companyId);
+  } catch {
+    /* fail-soft: caduca sola a los MINUTOS_MARCA */
+  }
+}
 
-    const principal = await direccionPrincipal(admin, companyId, customerId);
-    const grupos = gruposDeInstalacion(lineas, principal);
-    if (!creaVariasInstalaciones(reparto, grupos.length)) return false;
+/** Datos de programación para «Generar instalación» (botón manual). */
+export type ProgramacionInstalacion = {
+  scheduled_at?: string | null;
+  installer_user_id?: string | null;
+  source_warehouse_id?: string | null;
+};
 
-    // Instalaciones normales vivas que ya tenga el contrato (reintento).
+export type ResultadoReparto = {
+  /** true = el contrato es «por dirección» y este camino se encarga; false = lo de siempre. */
+  manejado: boolean;
+  /** Instalaciones creadas en esta llamada (vacío si ya estaba todo o si otra llamada lo está creando). */
+  creadas: string[];
+  /** Otra llamada tiene el cerrojo y está creando ahora mismo. */
+  ocupado?: boolean;
+};
+
+/**
+ * Núcleo del reparto «una instalación por dirección». Crea, para cada
+ * dirección, UNA instalación con las líneas del contrato que todavía no están
+ * en ninguna instalación viva (el pack no se parte). Así:
+ * - al firmar, crea las de todas las direcciones;
+ * - un reintento no duplica nada (todas las líneas ya están cubiertas);
+ * - con instalaciones divididas (varias por dirección), sus líneas siguen
+ *   cubiertas y tampoco se duplica;
+ * - «Generar instalación» crea solo las de las líneas que se quedaron sin
+ *   instalación.
+ * Una instalación de esa dirección que se quedó SIN líneas (fallo a medias)
+ * se reutiliza en vez de crear otra.
+ */
+async function repartirInstalaciones(
+  admin: Db,
+  opts: {
+    contractId: string;
+    companyId: string;
+    actorUserId: string | null;
+    customerId: string | null;
+    modo: "firma" | "manual";
+    programacion?: ProgramacionInstalacion;
+  },
+): Promise<ResultadoReparto> {
+  const no: ResultadoReparto = { manejado: false, creadas: [] };
+  const { contractId, companyId, actorUserId, modo } = opts;
+  if (!(await multiDireccionDeEmpresa(admin, companyId))) return no;
+
+  const { data: c, error: cErr } = await admin
+    .from("contracts")
+    .select("reparto_instalacion, customer_id")
+    .eq("id", contractId)
+    .eq("company_id", companyId)
+    .maybeSingle();
+  if (cErr || !c) return no;
+  const fila = c as { reparto_instalacion?: unknown; customer_id: string | null };
+  const reparto = leerRepartoInstalacion(fila.reparto_instalacion);
+  if (reparto !== "por_direccion") return no;
+  const customerId = opts.customerId ?? fila.customer_id ?? null;
+
+  const { data: items, error: iErr } = await admin
+    .from("contract_items")
+    .select("id, product_id, quantity, display_order, notes, installation_address_id")
+    .eq("contract_id", contractId);
+  if (iErr) return no;
+  const origen = await leerOrigenPack(admin, "contract_items", "contract_id", contractId);
+  const padreDe = new Map((origen ?? []).map((o) => [o.id, o.parent_item_id]));
+  const lineas = ((items ?? []) as LineaContrato[]).map((l) => ({ ...l, parent_item_id: padreDe.get(l.id) ?? null }));
+  if (lineas.length === 0) return no;
+
+  const principal = await direccionPrincipal(admin, companyId, customerId);
+  const grupos = gruposDeInstalacion(lineas, principal);
+  if (!creaVariasInstalaciones(reparto, grupos.length)) return no;
+
+  // Cerrojo ANTES de leer lo que ya existe: quien llegue después lee lo que
+  // dejó el anterior y no duplica.
+  const reclamo = await reclamarReparto(admin, contractId, companyId);
+  if (reclamo === "ocupada") return { manejado: true, creadas: [], ocupado: true };
+
+  const creadas: string[] = [];
+  try {
+    // Instalaciones normales vivas que ya tenga el contrato.
     const { data: prev, error: pErr } = await admin
       .from("installations")
       .select("id, address_id, status")
       .eq("contract_id", contractId)
       .eq("kind", "normal")
       .is("deleted_at", null);
-    if (pErr) return false;
+    if (pErr) return no;
     const previas = ((prev ?? []) as Array<{ id: string; address_id: string | null; status: string }>).filter(
       (p) => p.status !== "cancelled",
     );
+    // Al firmar: si ya hay instalaciones que no son de este reparto (p. ej. la
+    // única de siempre, sin dirección), no se toca nada (lo de siempre).
     const direccionesGrupo = new Set(grupos.map((g) => g.addressId ?? ""));
-    // Ya hay instalaciones que no son de este reparto (p. ej. la única de
-    // siempre): no se toca nada para no duplicar equipos.
-    if (previas.some((p) => !direccionesGrupo.has(p.address_id ?? ""))) return false;
+    if (modo === "firma" && previas.some((p) => !direccionesGrupo.has(p.address_id ?? ""))) return no;
+
+    // Líneas ya cubiertas por alguna instalación viva (por display_order).
+    const ordenesPorInst = new Map<string, Array<number | null>>();
+    if (previas.length > 0) {
+      const { data: ii, error: iiErr } = await admin
+        .from("installation_items")
+        .select("installation_id, display_order")
+        .in(
+          "installation_id",
+          previas.map((p) => p.id),
+        );
+      if (iiErr) throw new Error(`líneas de las instalaciones: ${iiErr.message}`);
+      for (const r of (ii ?? []) as Array<{ installation_id: string; display_order: number | null }>) {
+        const l = ordenesPorInst.get(r.installation_id) ?? [];
+        l.push(r.display_order);
+        ordenesPorInst.set(r.installation_id, l);
+      }
+    }
+    const pendientes = new Set(
+      lineasSinInstalacion(lineas, Array.from(ordenesPorInst.values()).flat()).map((l) => l.id),
+    );
+    const prog = opts.programacion ?? {};
+    const reutilizadas = new Set<string>();
 
     for (const g of grupos) {
+      const suyas = g.lineas.filter((l) => pendientes.has(l.id));
+      if (suyas.length === 0) continue;
+
+      // ¿Una instalación de esta dirección que se quedó sin líneas?
       let instId =
-        previas.find((p) => (p.address_id ?? "") === (g.addressId ?? ""))?.id ?? null;
-      if (!instId) {
+        previas.find(
+          (p) =>
+            (p.address_id ?? "") === (g.addressId ?? "") &&
+            !ordenesPorInst.has(p.id) &&
+            !reutilizadas.has(p.id),
+        )?.id ?? null;
+      if (instId) {
+        reutilizadas.add(instId);
+      } else {
         const referenceCode = await siguienteReferencia(admin, companyId, "installations", "I");
         const ins = await admin
           .from("installations")
           .insert({
             company_id: companyId,
             kind: "normal",
-            status: "unscheduled",
-            scheduled_at: null,
+            status: prog.scheduled_at ? "scheduled" : "unscheduled",
+            scheduled_at: prog.scheduled_at || null,
+            ...(prog.installer_user_id
+              ? {
+                  installer_user_id: prog.installer_user_id,
+                  assigned_at: new Date().toISOString(),
+                  assigned_by: actorUserId,
+                }
+              : {}),
+            ...(prog.source_warehouse_id ? { source_warehouse_id: prog.source_warehouse_id } : {}),
             contract_id: contractId,
             customer_id: customerId,
             address_id: g.addressId,
@@ -157,33 +271,17 @@ export async function crearInstalacionesPorDireccion(
           .select("id")
           .single();
         if (ins.error) {
-          // Otra llamada la creó a la vez (índice único): se reutiliza.
-          const base = admin.from("installations").select("id").eq("contract_id", contractId).eq("kind", "normal");
-          const otra = await (g.addressId ? base.eq("address_id", g.addressId) : base.is("address_id", null))
-            .is("deleted_at", null)
-            .neq("status", "cancelled")
-            .limit(1)
-            .maybeSingle();
-          instId = (otra.data as { id: string } | null)?.id ?? null;
-          if (!instId) {
-            console.error("[instalaciones-por-direccion] insert:", ins.error.message);
-            continue;
-          }
-        } else {
-          instId = (ins.data as { id: string }).id;
+          console.error("[instalaciones-por-direccion] insert:", ins.error.message);
+          continue;
         }
+        instId = (ins.data as { id: string }).id;
       }
+      creadas.push(instId);
 
-      // Líneas: solo si la instalación aún no tiene ninguna.
-      const { count } = await admin
-        .from("installation_items")
-        .select("id", { count: "exact", head: true })
-        .eq("installation_id", instId);
-      if ((count ?? 0) > 0) continue;
       const insIt = await admin
         .from("installation_items")
         .insert(
-          g.lineas.map((l) => ({
+          suyas.map((l) => ({
             installation_id: instId,
             company_id: companyId,
             product_id: l.product_id,
@@ -220,11 +318,59 @@ export async function crearInstalacionesPorDireccion(
         );
       }
     }
-    return true;
+    return { manejado: true, creadas };
+  } finally {
+    if (reclamo === "ganada") await soltarReparto(admin, contractId, companyId);
+  }
+}
+
+/**
+ * Al firmar: si el contrato eligió «Una instalación por dirección» (17.2) y
+ * sus líneas van a dos o más direcciones, crea UNA instalación por dirección,
+ * cada una con su `address_id` y sus líneas (el pack no se parte). Se llama
+ * JUSTO ANTES del bloque de siempre; si actúa, ese bloque ve que ya hay
+ * instalaciones y se salta solo.
+ *
+ * Idempotente: solo copia las líneas que aún no están en ninguna instalación
+ * viva del contrato, y un cerrojo en el contrato evita que dos firmas
+ * simultáneas las creen dos veces (si otra llamada las está creando, esta
+ * devuelve true para que el bloque de siempre no cree la suya). Si el
+ * contrato ya tiene alguna instalación que no encaja con los grupos (p. ej. la
+ * única de siempre), no hace nada.
+ *
+ * Devuelve true si se encargó de las instalaciones; false = lo de siempre.
+ */
+export async function crearInstalacionesPorDireccion(
+  admin: Db,
+  opts: { contractId: string; companyId: string; actorUserId: string | null; customerId: string | null },
+): Promise<boolean> {
+  try {
+    return (await repartirInstalaciones(admin, { ...opts, modo: "firma" })).manejado;
   } catch (e) {
     console.error("[instalaciones-por-direccion]", e);
     return false;
   }
+}
+
+/**
+ * Botón «Generar instalación» de un contrato «por dirección»: una instalación
+ * por dirección SOLO para las líneas que aún no tienen instalación, con la
+ * fecha, el instalador y el almacén elegidos. `manejado: false` = el contrato
+ * no es «por dirección» (o el interruptor está apagado, o tiene una sola
+ * dirección): el botón hace lo de siempre. Lanza si falla una lectura, para
+ * que el botón avise.
+ */
+export async function generarInstalacionesPendientesPorDireccion(
+  admin: Db,
+  opts: {
+    contractId: string;
+    companyId: string;
+    actorUserId: string | null;
+    customerId: string | null;
+    programacion: ProgramacionInstalacion;
+  },
+): Promise<ResultadoReparto> {
+  return repartirInstalaciones(admin, { ...opts, modo: "manual" });
 }
 
 /**

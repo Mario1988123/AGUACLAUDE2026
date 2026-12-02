@@ -536,11 +536,17 @@ function drawEquipmentCards(
     isMonthly: boolean;
     monthlyCents?: number | null;
     monthsIncluded?: number | null;
+    /** Varias direcciones: dirección donde se instala (solo si la línea la trae). */
+    seInstalaEn?: string | null;
   }>,
 ): void {
   for (const it of items) {
-    ensure(d, 50);
-    const cardH = 44;
+    // Sin dirección propia, la tarjeta es exactamente la de siempre (44 pt).
+    const lineaDireccion = it.seInstalaEn
+      ? wrap(d.font, `Se instala en: ${it.seInstalaEn}`, 8, CONTENT_W - 24)[0] ?? null
+      : null;
+    ensure(d, lineaDireccion ? 62 : 50);
+    const cardH = lineaDireccion ? 56 : 44;
     const top = d.cursorY;
 
     // Fondo
@@ -620,6 +626,15 @@ function drawEquipmentCards(
       font: d.bold,
       color: TEAL_DARK,
     });
+    if (lineaDireccion) {
+      d.page.drawText(lineaDireccion, {
+        x: MARGIN + 12,
+        y: top - 50,
+        size: 8,
+        font: d.font,
+        color: MUTED,
+      });
+    }
 
     d.cursorY = top - cardH - 8;
   }
@@ -1095,6 +1110,62 @@ function addressOneLine(a: {
   return parts.filter(Boolean).join(", ");
 }
 
+/**
+ * Varias direcciones: línea del contrato → dirección donde se instala, solo
+ * para las líneas con installation_address_id. Lectura aparte y defensiva:
+ * sin la columna, sin direcciones o ante error, mapa vacío (PDF de siempre).
+ */
+export async function direccionesInstalacionPdf(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  supabase: any,
+  companyId: string,
+  contractId: string,
+): Promise<Map<string, string>> {
+  const vacio = new Map<string, string>();
+  try {
+    const { data, error } = await supabase
+      .from("contract_items")
+      .select("id, installation_address_id")
+      .eq("contract_id", contractId)
+      .eq("company_id", companyId);
+    if (error) return vacio;
+    const filas = ((data ?? []) as Array<{ id: string; installation_address_id: string | null }>).filter(
+      (f) => !!f.installation_address_id,
+    );
+    if (filas.length === 0) return vacio;
+    const ids = Array.from(new Set(filas.map((f) => f.installation_address_id as string)));
+    const { data: dirs, error: dErr } = await supabase
+      .from("addresses")
+      .select("id, label, street_type, street, street_number, postal_code, city, province")
+      .in("id", ids)
+      .eq("company_id", companyId);
+    if (dErr) return vacio;
+    const texto = new Map(
+      ((dirs ?? []) as Array<{
+        id: string;
+        label: string | null;
+        street_type: string | null;
+        street: string | null;
+        street_number: string | null;
+        postal_code: string | null;
+        city: string | null;
+        province: string | null;
+      }>).map((a) => {
+        const linea = addressOneLine(a);
+        const etiqueta = a.label?.trim();
+        return [a.id, etiqueta && linea !== "—" ? `${etiqueta} · ${linea}` : etiqueta || linea];
+      }),
+    );
+    for (const f of filas) {
+      const t = texto.get(f.installation_address_id as string);
+      if (t && t !== "—") vacio.set(f.id, t);
+    }
+    return vacio;
+  } catch {
+    return vacio;
+  }
+}
+
 /** Decodifica base64 (con o sin prefijo data:) y devuelve los bytes. */
 function decodeBase64(input: string): Uint8Array | null {
   try {
@@ -1476,6 +1547,10 @@ async function construirPdfContrato(
   drawSection(doc, "EQUIPOS CONTRATADOS", {
     minRoomNeeded: 60 + Math.min(items.length, 2) * 80,
   });
+  // Varias direcciones: «Se instala en: …» SOLO en las líneas que traen
+  // installation_address_id. Sin direcciones (lo de siempre), el mapa está
+  // vacío y las tarjetas son idénticas.
+  const dirDeLinea = await direccionesInstalacionPdf(supabase, companyId, contractId);
   drawEquipmentCards(
     doc,
     items.map((it) => ({
@@ -1483,6 +1558,7 @@ async function construirPdfContrato(
       quantity: it.quantity,
       unitPriceCents: it.unit_price_cents,
       isMonthly: contract.plan_type !== "cash",
+      seInstalaEn: dirDeLinea.get((it as { id?: string }).id ?? "") ?? null,
     })),
   );
 

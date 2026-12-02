@@ -4,6 +4,7 @@ vi.mock("server-only", () => ({}));
 
 import {
   crearInstalacionesPorDireccion,
+  generarInstalacionesPendientesPorDireccion,
   otraInstalacionAbierta,
   otraInstalacionCompletada,
 } from "./instalaciones-por-direccion-servidor";
@@ -18,13 +19,40 @@ type Fila = Record<string, unknown>;
 function bd(tablas: Record<string, Fila[]>) {
   let n = 0;
   const inserts: Array<{ tabla: string; filas: Fila[] }> = [];
+  const updates: Array<{ tabla: string; cambios: Fila; filas: number }> = [];
   function from(tabla: string) {
     const filtros: Array<(f: Fila) => boolean> = [];
     let head = false;
     let insertadas: Fila[] | null = null;
-    const datos = () => (insertadas ?? (tablas[tabla] ?? []).filter((f) => filtros.every((p) => p(f))));
+    let cambios: Fila | null = null;
+    const filtradas = () => (tablas[tabla] ?? []).filter((f) => filtros.every((p) => p(f)));
+    const datos = () => {
+      if (insertadas) return insertadas;
+      if (cambios) {
+        const filas = filtradas();
+        for (const f of filas) Object.assign(f, cambios);
+        updates.push({ tabla, cambios, filas: filas.length });
+        insertadas = filas;
+        return filas;
+      }
+      return filtradas();
+    };
     const res = () => (head ? { data: null, count: datos().length, error: null } : { data: datos(), error: null });
     const q = {
+      update(v: Fila) {
+        cambios = v;
+        return q;
+      },
+      or(expr: string) {
+        const partes = expr.split(",").map((p) => {
+          const [c, op, ...resto] = p.split(".");
+          const v = resto.join(".").replace(/^"|"$/g, "");
+          return (f: Fila) =>
+            op === "is" ? (f[c!] ?? null) === null : op === "lt" ? f[c!] != null && String(f[c!]) < v : false;
+        });
+        filtros.push((f) => partes.some((p) => p(f)));
+        return q;
+      },
       select(_c?: string, o?: { head?: boolean }) {
         if (o?.head) head = true;
         return q;
@@ -69,17 +97,32 @@ function bd(tablas: Record<string, Fila[]>) {
   return {
     db: { from, rpc: async () => ({ data: `I-2026-${String(++n).padStart(4, "0")}`, error: null }) },
     inserts,
+    updates,
     tablas,
   };
 }
 
 const AJUSTES_ON = [{ company_id: "co", extra: { vision_apps: "as", multi_direccion: true } }];
 
-function escenario(opts: { reparto?: string | null; dirs?: Array<string | null>; ajustes?: Fila[]; previas?: Fila[] }) {
+function escenario(opts: {
+  reparto?: string | null;
+  dirs?: Array<string | null>;
+  ajustes?: Fila[];
+  previas?: Fila[];
+  marca?: string | null;
+}) {
   const dirs = opts.dirs ?? ["seg", null];
   return bd({
     company_settings: opts.ajustes ?? AJUSTES_ON,
-    contracts: [{ id: "c1", company_id: "co", customer_id: "cli", reparto_instalacion: opts.reparto ?? null }],
+    contracts: [
+      {
+        id: "c1",
+        company_id: "co",
+        customer_id: "cli",
+        reparto_instalacion: opts.reparto ?? null,
+        instalaciones_reparto_at: opts.marca ?? null,
+      },
+    ],
     contract_items: dirs.map((d, i) => ({
       id: `ci${i}`,
       contract_id: "c1",
@@ -187,5 +230,101 @@ describe("guardas de la segunda instalación", () => {
     });
     expect(await otraInstalacionCompletada(b.db, "c1", "i2")).toBe(true);
     expect(await otraInstalacionAbierta(b.db, "c1", "i1")).toBe(true);
+  });
+});
+
+describe("contratos de siempre: ni cerrojo ni escrituras", () => {
+  it("sin 'por_direccion' no toca el contrato (no reclama la marca)", async () => {
+    for (const reparto of [null, "una"]) {
+      const b = escenario({ reparto });
+      expect(await llamar(b.db)).toBe(false);
+      expect(b.updates).toHaveLength(0);
+      expect(b.inserts).toHaveLength(0);
+    }
+  });
+
+  it("«Generar instalación» en un contrato de siempre: manejado false (lo de siempre)", async () => {
+    const b = escenario({ reparto: null });
+    const r = await generarInstalacionesPendientesPorDireccion(b.db, {
+      contractId: "c1",
+      companyId: "co",
+      actorUserId: "u",
+      customerId: null,
+      programacion: {},
+    });
+    expect(r.manejado).toBe(false);
+    expect(b.inserts).toHaveLength(0);
+    expect(b.updates).toHaveLength(0);
+  });
+});
+
+describe("cerrojo e idempotencia sin el índice único", () => {
+  it("reclama la marca y la suelta al terminar", async () => {
+    const b = escenario({ reparto: "por_direccion" });
+    expect(await llamar(b.db)).toBe(true);
+    expect(b.updates.map((u) => u.cambios.instalaciones_reparto_at === null)).toEqual([false, true]);
+    expect(b.tablas.contracts![0]!.instalaciones_reparto_at).toBeNull();
+  });
+
+  it("si otra llamada tiene la marca (reciente), no crea nada pero dice que se encarga", async () => {
+    const b = escenario({ reparto: "por_direccion", marca: new Date().toISOString() });
+    expect(await llamar(b.db)).toBe(true);
+    expect(b.inserts).toHaveLength(0);
+  });
+
+  it("una marca vieja (proceso muerto) no bloquea", async () => {
+    const b = escenario({ reparto: "por_direccion", marca: new Date(Date.now() - 10 * 60_000).toISOString() });
+    expect(await llamar(b.db)).toBe(true);
+    expect(b.tablas.installations).toHaveLength(2);
+  });
+
+  it("con una instalación dividida (dos en la misma dirección) un reintento no duplica", async () => {
+    const b = escenario({ reparto: "por_direccion", dirs: ["seg", "seg", null] });
+    await llamar(b.db);
+    // Se divide a mano la de «seg»: su segunda línea pasa a otra instalación.
+    const seg = b.tablas.installations!.find((i) => i.address_id === "seg")!;
+    b.tablas.installations!.push({ ...seg, id: "dividida" });
+    const linea = b.tablas.installation_items!.find((it) => it.installation_id === seg.id)!;
+    linea.installation_id = "dividida";
+    const antes = b.inserts.length;
+    expect(await llamar(b.db)).toBe(true);
+    expect(b.inserts.length).toBe(antes);
+  });
+});
+
+describe("«Generar instalación» en un contrato por dirección", () => {
+  it("crea solo las de las líneas sin instalación, con la programación elegida", async () => {
+    const b = escenario({ reparto: "por_direccion" });
+    await llamar(b.db);
+    // La instalación de «seg» se canceló: su línea queda sin instalación.
+    const seg = b.tablas.installations!.find((i) => i.address_id === "seg")!;
+    seg.status = "cancelled";
+    const r = await generarInstalacionesPendientesPorDireccion(b.db, {
+      contractId: "c1",
+      companyId: "co",
+      actorUserId: "u",
+      customerId: null,
+      programacion: { scheduled_at: "2026-12-10T10:00:00", installer_user_id: "tec" },
+    });
+    expect(r.manejado).toBe(true);
+    expect(r.creadas).toHaveLength(1);
+    const nueva = b.tablas.installations!.find((i) => i.id === r.creadas[0])!;
+    expect(nueva).toMatchObject({ address_id: "seg", status: "scheduled", installer_user_id: "tec" });
+    expect(b.tablas.installation_items!.filter((it) => it.installation_id === nueva.id).map((it) => it.product_id)).toEqual([
+      "p0",
+    ]);
+  });
+
+  it("con todo cubierto no crea nada", async () => {
+    const b = escenario({ reparto: "por_direccion" });
+    await llamar(b.db);
+    const r = await generarInstalacionesPendientesPorDireccion(b.db, {
+      contractId: "c1",
+      companyId: "co",
+      actorUserId: "u",
+      customerId: null,
+      programacion: {},
+    });
+    expect(r).toMatchObject({ manejado: true, creadas: [] });
   });
 });

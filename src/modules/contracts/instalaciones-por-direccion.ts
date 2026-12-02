@@ -71,6 +71,20 @@ export function gruposDeInstalacion<T extends LineaContratoDir>(
 }
 
 /**
+ * Líneas del contrato que aún no están en ninguna instalación viva. La línea
+ * de la instalación se reconoce por su `display_order` (el mismo que la línea
+ * del contrato de la que se copió); una instalación dividida conserva el
+ * `display_order` de sus equipos, así que sigue contando como cubierta.
+ */
+export function lineasSinInstalacion<T extends { display_order: number | null }>(
+  lineas: T[],
+  ordenesCubiertos: Iterable<number | null>,
+): T[] {
+  const cubiertos = new Set(ordenesCubiertos);
+  return lineas.filter((l) => !cubiertos.has(l.display_order));
+}
+
+/**
  * ¿Se crean varias instalaciones? Solo con 'por_direccion' y dos o más
  * direcciones distintas. En cualquier otro caso, lo de siempre (una).
  */

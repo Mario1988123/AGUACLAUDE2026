@@ -696,6 +696,64 @@ export async function createInstallationFromContract(input: unknown) {
     throw new Error("El contrato debe estar firmado o activo");
   }
 
+  // Varias direcciones (Mario 2026-12-02): en un contrato «una instalación
+  // por dirección», una instalación por dirección y SOLO para las líneas que
+  // aún no tienen instalación. En cualquier otro contrato (o con el
+  // interruptor apagado) manejado = false y sigue lo de siempre.
+  {
+    const { generarInstalacionesPendientesPorDireccion } = await import(
+      "@/modules/contracts/instalaciones-por-direccion-servidor"
+    );
+    const rep = await generarInstalacionesPendientesPorDireccion(admin, {
+      contractId: c.id,
+      companyId: session.company_id,
+      actorUserId: session.user_id,
+      customerId: c.customer_id,
+      programacion: {
+        scheduled_at: parsed.scheduled_at || null,
+        installer_user_id: parsed.installer_user_id || null,
+        source_warehouse_id: parsed.source_warehouse_id || null,
+      },
+    });
+    if (rep.manejado) {
+      if (rep.ocupado) {
+        throw new Error("Se están creando las instalaciones de este contrato. Recarga en unos segundos.");
+      }
+      if (rep.creadas.length === 0) {
+        throw new Error("Todos los equipos de este contrato ya tienen instalación");
+      }
+      for (const instId of rep.creadas) {
+        if (parsed.scheduled_at && parsed.installer_user_id) {
+          await admin.from("agenda_events").insert({
+            company_id: session.company_id,
+            kind: "installation",
+            status: "scheduled",
+            title: "Instalación programada",
+            starts_at: parsed.scheduled_at,
+            assigned_user_id: parsed.installer_user_id,
+            subject_type: "installation",
+            subject_id: instId,
+            created_by: session.user_id,
+          });
+        }
+        await admin.from("events").insert({
+          company_id: session.company_id,
+          subject_type: "installation",
+          subject_id: instId,
+          kind: "installation.scheduled",
+          payload: { contract_id: c.id, scheduled_at: parsed.scheduled_at || null, por_direccion: true },
+          actor_user_id: session.user_id,
+        });
+        if (parsed.scheduled_at && parsed.installer_user_id) {
+          await checkStockAndNotifyIfShort(instId);
+        }
+      }
+      revalidatePath("/instalaciones");
+      revalidatePath(`/contratos/${c.id}`);
+      redirect(`/instalaciones/${rep.creadas[0]}` as never);
+    }
+  }
+
   // Verificar que no hay ya instalación para este contrato
   const { count } = await admin
     .from("installations")

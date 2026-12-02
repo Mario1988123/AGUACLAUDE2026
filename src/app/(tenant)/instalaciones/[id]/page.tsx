@@ -30,6 +30,8 @@ import { SubjectNotificationToast } from "@/modules/notifications/subject-toast"
 import { InstallationIncidentRow } from "@/modules/installations/incident-row";
 import { listTeamMembers, listInstallers } from "@/modules/agenda/actions";
 import { ScheduleInstallationButton } from "@/modules/installations/schedule-button";
+import { DividirInstalacionButton } from "@/modules/installations/dividir-instalacion-ui";
+import type { EquipoParaDividir } from "@/modules/installations/dividir-servidor";
 import { InstallationConfirmSendButton } from "@/modules/installations/confirm-send-button";
 import { createClient } from "@/shared/lib/supabase/server";
 
@@ -270,6 +272,23 @@ export default async function InstallationDetailPage({
   // solo lo de esta instalación o todo lo pendiente. En cualquier otro caso
   // (una sola instalación, la última, interruptor apagado) es null y el paso
   // de cobro es el de siempre.
+  // «Dividir instalación» (Mario 2026-12-02): solo quien agenda (admin y
+  // director técnico) y solo si el servidor dice que se puede (contrato
+  // 'por_direccion', interruptor, pendiente y con 2+ equipos). null = la
+  // ficha de siempre.
+  let equiposDivisibles: EquipoParaDividir[] | null = null;
+  if (
+    session.company_id &&
+    (session.is_superadmin ||
+      session.roles.includes("company_admin") ||
+      session.roles.includes("technical_director"))
+  ) {
+    const { contextoDivision } = await import("@/modules/installations/dividir-servidor");
+    equiposDivisibles = await contextoDivision(admContacto, {
+      companyId: session.company_id,
+      installation: { id: i.id, kind: i.kind, status: i.status, contract_id: i.contract_id },
+    });
+  }
   let cobroPorInstalacion: { lineasDeEsta: string[] } | null = null;
   if (i.contract_id && session.company_id && i.kind === "normal") {
     const { cobroPorInstalacionDe } = await import(
@@ -449,6 +468,9 @@ export default async function InstallationDetailPage({
               currentInstallerId={i.installer_user_id}
               installers={installers}
             />
+          )}
+          {equiposDivisibles && (
+            <DividirInstalacionButton installationId={i.id} items={equiposDivisibles} />
           )}
           {/* Prueba gratuita: se instala desde su ficha (firma, stock y días
               de prueba), no con el parte normal (Mario 2026-11-26). */}

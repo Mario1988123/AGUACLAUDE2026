@@ -16,6 +16,7 @@ import { Badge } from "@/shared/ui/badge";
 import { STATUS_LABEL, STATUS_VARIANT, PLAN_TYPE_LABEL } from "@/modules/contracts/schemas";
 import { ContractStatusActions } from "@/modules/contracts/status-actions";
 import { CreateInstallationButton } from "@/modules/contracts/create-installation-button";
+import { InstalacionesPorDireccionCard } from "@/modules/installations/instalaciones-por-direccion-card";
 import { QuickCollectButton } from "@/modules/contracts/quick-collect-button";
 import { InvoiceFromContractButton } from "@/modules/invoices/invoice-from-contract-button";
 import { InvoiceToFinancierButton } from "@/modules/invoices/invoice-to-financier-button";
@@ -201,10 +202,18 @@ export default async function ContractDetailPage({
     .select("id", { count: "exact", head: true })
     .eq("contract_id", id)
     .is("deleted_at", null);
-  const hasInstallation = (instCount ?? 0) > 0;
+  // Varias direcciones: instalaciones agrupadas por dirección (solo contratos
+  // 'por_direccion'; null = la ficha de siempre). Con líneas aún sin
+  // instalación, «Generar instalación» sigue disponible para ellas.
+  const { instalacionesPorDireccionDeContrato } = await import(
+    "@/modules/installations/dividir-servidor"
+  );
+  const porDireccion = await instalacionesPorDireccionDeContrato(supabaseCheck, id);
+  const hasInstallation =
+    (instCount ?? 0) > 0 && !(porDireccion && porDireccion.lineasSinInstalacion > 0);
   const isSignedOrActive = ["signed", "active"].includes(contract.status);
   // Instrucciones del comercial para el técnico (notas + fotos/vídeos).
-  const techPrep = hasInstallation
+  const techPrep = (instCount ?? 0) > 0
     ? await getTechPrepByContract(id).catch(() => null)
     : null;
 
@@ -847,6 +856,13 @@ export default async function ContractDetailPage({
           )}
         </CardContent>
       </Card>
+
+      {porDireccion && (
+        <InstalacionesPorDireccionCard
+          grupos={porDireccion.grupos}
+          lineasSinInstalacion={porDireccion.lineasSinInstalacion}
+        />
+      )}
 
       <ContractPhotosCard contractId={id} />
 
