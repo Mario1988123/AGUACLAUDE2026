@@ -300,6 +300,14 @@ export function esOficinaMant(session: SessionClaims): boolean {
   );
 }
 
+/**
+ * Quién domicilia el pago inicial desde el asistente de venta: el comercial,
+ * la administración y las direcciones (auditoría 2026-12-03, M3).
+ */
+export function puedeDomiciliarEnAsistente(session: SessionClaims): boolean {
+  return esNivel12(session) || session.roles.includes("sales_rep");
+}
+
 /** Quién gestiona stock y almacenes (mover, ajustar, lotes, conteos, cargas). */
 export function esGestorStock(session: SessionClaims): boolean {
   return (

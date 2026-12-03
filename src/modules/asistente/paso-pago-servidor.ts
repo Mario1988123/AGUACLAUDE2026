@@ -3,7 +3,7 @@ import "server-only";
 import { listBankAccounts, type BankAccountRow } from "@/modules/customers/bank-accounts/actions";
 import { isPendingIban } from "@/shared/lib/validations/iban-partial";
 import { idPropuestaDelRecorrido } from "./paso-tarifas-servidor";
-import type { CuentaPago } from "./paso-pago";
+import { ibanEnmascarado, type CuentaPago } from "./paso-pago";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = any;
@@ -20,7 +20,8 @@ export type DatosPaso3 = {
 export function cuentaDesdeFila(b: BankAccountRow): CuentaPago {
   return {
     id: b.id,
-    iban: b.iban,
+    // Nunca el IBAN entero al navegador, tampoco para el admin (M4).
+    iban: ibanEnmascarado(b.iban),
     titular: b.account_holder_name,
     banco: b.bank_name,
     pendiente: isPendingIban(b.iban) || !b.is_validated,

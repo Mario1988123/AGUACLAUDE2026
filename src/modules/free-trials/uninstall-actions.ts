@@ -240,7 +240,7 @@ export async function scheduleFreeTrialUninstallAction(
  * prueba como `removed`, registra el evento y devuelve el stock al
  * almacén destino indicado en las notas de la installation.
  *
- * El flujo de stock lo hace `processUninstallCompletion` (genérico para
+ * El flujo de stock lo hace `processUninstallCompletion` (customers/retirada-cierre-servidor.ts, genérico para
  * cualquier desinstalación). Aquí solo cambiamos el estado de la prueba.
  */
 export async function processFreeTrialUninstallCompletion(

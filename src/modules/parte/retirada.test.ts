@@ -105,7 +105,11 @@ describe("borrador de retirada y prueba (Nada se pierde)", () => {
       retirada: { estado: "needs_review" as const, desperfecto: true, desperfectoTexto: "Golpe", destino: "w1" },
       prueba: { provisional: false, firmante: "Ana", dni: "1X", firmaCliente: "data:image/png;base64,x" },
     };
-    expect(leerBorrador(escribirBorrador(b, ahora), ahora + 1000)).toEqual(b);
+    // El DNI y la firma del cliente no se guardan en el dispositivo (M2).
+    const escrito = escribirBorrador(b, ahora);
+    expect(escrito).not.toContain("1X");
+    expect(escrito).not.toContain("data:image");
+    expect(leerBorrador(escrito, ahora + 1000)).toEqual({ ...b, prueba: { ...b.prueba, dni: "", firmaCliente: null } });
     const raro = leerBorrador(
       JSON.stringify({ guardadoEn: ahora, retirada: { estado: "roto", desperfecto: "si" }, prueba: { firmaCliente: "javascript:x" } }),
       ahora,
@@ -113,5 +117,44 @@ describe("borrador de retirada y prueba (Nada se pierde)", () => {
     expect(raro.retirada).toEqual(RETIRADA_VACIA);
     expect(raro.prueba?.firmaCliente).toBeNull();
     expect(leerBorrador(JSON.stringify({ guardadoEn: ahora }), ahora).retirada).toBeUndefined();
+  });
+});
+
+describe("limpieza de borradores del parte (M2)", () => {
+  function almacen(inicial: Record<string, string>) {
+    const m = new Map(Object.entries(inicial));
+    return {
+      m,
+      get length() {
+        return m.size;
+      },
+      key: (i: number) => [...m.keys()][i] ?? null,
+      getItem: (k: string) => m.get(k) ?? null,
+      removeItem: (k: string) => void m.delete(k),
+    };
+  }
+
+  it("al montar barre solo los caducados o rotos del parte", async () => {
+    const { barrerBorradoresParte, CADUCIDAD_BORRADOR_MS } = await import("./borrador");
+    const ahora = 1_800_000_000_000;
+    const a = almacen({
+      "parte-borrador:c:u:vivo": JSON.stringify({ guardadoEn: ahora - 1000 }),
+      "parte-borrador:c:u:viejo": JSON.stringify({ guardadoEn: ahora - CADUCIDAD_BORRADOR_MS - 1 }),
+      "parte-borrador:c:u:roto": "{",
+      "otra-cosa": "x",
+    });
+    barrerBorradoresParte(ahora, { almacen: a });
+    expect([...a.m.keys()].sort()).toEqual(["otra-cosa", "parte-borrador:c:u:vivo"]);
+  });
+
+  it("al cerrar sesión borra todos los del parte", async () => {
+    const { barrerBorradoresParte } = await import("./borrador");
+    const ahora = 1_800_000_000_000;
+    const a = almacen({
+      "parte-borrador:c:u:vivo": JSON.stringify({ guardadoEn: ahora }),
+      "otra-cosa": "x",
+    });
+    barrerBorradoresParte(ahora, { almacen: a, todos: true });
+    expect([...a.m.keys()]).toEqual(["otra-cosa"]);
   });
 });

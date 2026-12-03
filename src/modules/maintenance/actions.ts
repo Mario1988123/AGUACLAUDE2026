@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/shared/lib/supabase/server";
 import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { requireSession } from "@/shared/lib/auth/session";
-import { assertTrabajoAsignado } from "@/shared/lib/auth/role-scope";
+import { assertTrabajoAsignado, esOficinaMant } from "@/shared/lib/auth/role-scope";
 import { fetchAllRows } from "@/shared/lib/supabase/fetch-all";
 import { maintenanceCreateSchema, completeMaintenanceSchema } from "./schemas";
 import { decrementStock } from "@/modules/warehouses/stock-decrement";
@@ -708,7 +708,11 @@ export async function completeMaintenanceAction(input: unknown) {
     const v = (r.data as { cobro_decision?: unknown } | null)?.cobro_decision;
     if (!r.error && esDecisionCobro(v)) decisionGuardada = v;
   }
-  const decisionCierre = decisionAlCerrar(decisionGuardada, parsed.decision_cobro ?? null);
+  const decisionCierre = decisionAlCerrar(
+    decisionGuardada,
+    parsed.decision_cobro ?? null,
+    esOficinaMant(session),
+  );
   if (decisionCierre && decisionCierre !== decisionGuardada) {
     extraCierre.cobro_decision = decisionCierre;
   }

@@ -25,7 +25,7 @@ export function ibanObligatorio(plan: string | null | undefined): boolean {
 /** Cuenta bancaria del cliente tal como la devuelve `listBankAccounts`. */
 export type CuentaPago = {
   id: string;
-  /** Enmascarado salvo para el admin (lo hace `listBankAccounts`). */
+  /** Siempre enmascarado (`ibanEnmascarado`): el navegador no recibe el IBAN entero. */
   iban: string;
   titular: string | null;
   banco: string | null;
@@ -52,6 +52,17 @@ export function ibanLimpio(v: string): string {
 /** Agrupa de cuatro en cuatro para leerlo en voz alta con el cliente. */
 export function ibanAgrupado(v: string): string {
   return ibanLimpio(v).replace(/(.{4})(?=.)/g, "$1 ");
+}
+
+/**
+ * IBAN tal como sale del servidor hacia el asistente (auditoría 2026-12-03,
+ * M4): solo los 4 primeros y los 4 últimos. El campo de edición empieza
+ * vacío, así que el navegador nunca necesita el IBAN entero.
+ */
+export function ibanEnmascarado(iban: string): string {
+  const v = ibanLimpio(iban ?? "");
+  if (v.length <= 8) return v;
+  return v.slice(0, 4) + "*".repeat(v.length - 8) + v.slice(-4);
 }
 
 /** Lo que se enseña de una cuenta guardada: nunca el IBAN entero. */

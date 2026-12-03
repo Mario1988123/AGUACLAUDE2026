@@ -116,6 +116,20 @@ export function lineasConUnidadesPendientes<T extends { display_order: number | 
  * ¿Se crean varias instalaciones? Solo con 'por_direccion' y dos o más
  * direcciones distintas. En cualquier otro caso, lo de siempre (una).
  */
+/**
+ * Auditoría 2026-12-03 (M1): antes de copiar la dirección de una línea a una
+ * instalación, se comprueba que es del cliente y de la empresa (y que sigue
+ * viva). Las que no lo son se tratan como «dirección principal» (null), igual
+ * que una línea sin dirección.
+ */
+export function sinDireccionesAjenas<T extends LineaContratoDir>(lineas: T[], validas: Set<string>): T[] {
+  return lineas.map((l) =>
+    l.installation_address_id && !validas.has(l.installation_address_id)
+      ? { ...l, installation_address_id: null }
+      : l,
+  );
+}
+
 export function creaVariasInstalaciones(reparto: RepartoInstalacion, grupos: number): boolean {
   return reparto === "por_direccion" && grupos >= 2;
 }

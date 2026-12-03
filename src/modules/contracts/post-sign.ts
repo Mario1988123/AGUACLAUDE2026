@@ -1,4 +1,7 @@
-"use server";
+import "server-only";
+
+// Sin "use server" (auditoría 2026-12-03, M6): no es una acción que se llame
+// desde el navegador; solo la usan otras acciones del servidor (firma remota).
 
 import { revalidatePath } from "next/cache";
 import { createAdminClient } from "@/shared/lib/supabase/admin";

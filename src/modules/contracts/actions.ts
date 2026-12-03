@@ -849,6 +849,7 @@ export async function cleanupDuplicateContractPaymentsAction(
       .from("contract_payments")
       .select("id, concept, amount_cents, status, created_at")
       .eq("contract_id", contractId)
+      .eq("company_id", session.company_id)
       .order("created_at", { ascending: true });
     type P = {
       id: string;
@@ -883,7 +884,9 @@ export async function cleanupDuplicateContractPaymentsAction(
     const { error } = await admin
       .from("contract_payments")
       .delete()
-      .in("id", toDelete);
+      .in("id", toDelete)
+      .eq("company_id", session.company_id)
+      .eq("status", "pending");
     if (error) return { ok: false, error: error.message };
     revalidatePath(`/contratos/${contractId}`);
     revalidatePath("/wallet");
@@ -1967,17 +1970,23 @@ export async function cancelContractAction(
       .eq("status", "pending_settlement");
     // A0: cargos de GoCardless en curso. El CRM no los cancela en GoCardless
     // (sería mover dinero desde aquí); se avisa al admin para que lo haga.
+    // paid_out no está «en curso»: ya está cobrado y hay que devolverlo (M7).
     let cargosGcVivos = 0;
+    let cargosGcCobrados = 0;
     try {
-      const { ESTADOS_GC_VIVOS } = await import("@/modules/gocardless/estados");
-      const { count, error } = await admin
+      const { ESTADOS_GC_VIVOS, separarCargosAlCancelar } = await import("@/modules/gocardless/estados");
+      const { data, error } = await admin
         .from("gocardless_payments")
-        .select("id", { count: "exact", head: true })
+        .select("status")
         .eq("contract_id", id)
         .eq("company_id", session.company_id)
         .in("status", [...ESTADOS_GC_VIVOS]);
       if (error) console.error("[cancelContract] lectura de cargos GoCardless falló:", error.message);
-      cargosGcVivos = count ?? 0;
+      const sep = separarCargosAlCancelar(
+        ((data ?? []) as Array<{ status: string | null }>).map((g) => g.status),
+      );
+      cargosGcVivos = sep.enCurso;
+      cargosGcCobrados = sep.cobrados;
     } catch (e) {
       console.error("[cancelContract] lectura de cargos GoCardless falló:", e);
     }
@@ -2007,7 +2016,7 @@ export async function cancelContractAction(
       if (rsErr) console.error("[cancelContract] cancelar firmas remotas falló:", rsErr.message);
     }
 
-    if (enRemesa > 0 || (efectivoEnMano ?? 0) > 0 || cargosGcVivos > 0) {
+    if (enRemesa > 0 || (efectivoEnMano ?? 0) > 0 || cargosGcVivos > 0 || cargosGcCobrados > 0) {
       try {
         const { notifyByRoles } = await import("@/modules/notifications/notifier");
         await notifyByRoles(session.company_id, ["company_admin"], {
@@ -2023,6 +2032,9 @@ export async function cancelContractAction(
               : null,
             cargosGcVivos > 0
               ? `${cargosGcVivos} cargo(s) de GoCardless en curso: cancélalos en el panel de GoCardless o el cliente pagará igualmente.`
+              : null,
+            cargosGcCobrados > 0
+              ? `${cargosGcCobrados} cargo(s) de GoCardless ya cobrados: devuélvelos al cliente si corresponde.`
               : null,
           ]
             .filter(Boolean)
@@ -2396,7 +2408,7 @@ export async function collectContractPaymentAction(
 
   const { data: pay } = await admin
     .from("contract_payments")
-    .select("id, contract_id, concept, amount_cents, method, status, wallet_entry_id, company_id, moment, sepa_batch_id")
+    .select("id, contract_id, concept, amount_cents, method, status, wallet_entry_id, company_id, moment, sepa_batch_id, collected_at, collected_by_user_id, notes")
     .eq("id", paymentId)
     .single();
   if (!pay) throw new Error("Pago no encontrado");
@@ -2411,6 +2423,9 @@ export async function collectContractPaymentAction(
     company_id: string;
     moment: string | null;
     sepa_batch_id: string | null;
+    collected_at: string | null;
+    collected_by_user_id: string | null;
+    notes: string | null;
   };
   // Reglas de quién puede cambiar:
   //  - pending → cualquiera (el comercial está cobrando por primera vez)
@@ -2493,27 +2508,26 @@ export async function collectContractPaymentAction(
 
   // Caso 2: cobro ahora → cambia método si el usuario eligió otro,
   // marca como collected_pending_validation y materializa wallet_entry.
+  // Editar un cobro ya hecho conserva quién y cuándo cobró, y un pago o
+  // apunte validado no retrocede (auditoría 2026-12-03, M2).
   const effectiveMethod = newMethod ?? p.method;
-  // Efectivo necesita liquidación posterior (pending_settlement);
-  // tarjeta/bizum/transferencia ya están en banco → collected.
-  const walletStatus = effectiveMethod === "cash" ? "pending_settlement" : "collected";
   const cobradoEn = new Date().toISOString();
+  const { camposPagoAlCobrar, camposApunteAlCobrar } = await import("./cobro-apunte");
+  // En una edición, si hay que (re)crear el apunte, lleva el cobrador y la
+  // fecha originales del pago.
+  const cobrador = isEdit ? (p.collected_by_user_id ?? session.user_id) : session.user_id;
+  const cuando = isEdit ? (p.collected_at ?? cobradoEn) : cobradoEn;
 
   // Guarda 2 (A0): primero se «reserva» el pago con un update condicional al
   // estado leído y fuera de remesa; si no toca ninguna fila, otro lo cambió
-  // y no se toca el wallet. Lo que queda escrito al final es lo mismo que
-  // antes (el enlace al wallet se pone justo después).
-  const cpUpdates: Record<string, unknown> = {
-    status: p.status === "validated" ? "validated" : "collected_pending_validation",
-    method: effectiveMethod,
-    // Preservamos el moment original del pago: si era "on_installation"
-    // (cobro programado para la instalación) debe seguir siéndolo aunque
-    // el comercial lo cobre "in situ" desde el wizard de instalación.
-    // Solo si el moment es null (legacy) caemos a on_signature.
-    moment: p.moment ?? "on_signature",
-    collected_at: cobradoEn,
-    collected_by_user_id: session.user_id,
-  };
+  // y no se toca el wallet. El enlace al wallet se pone justo después.
+  const cpUpdates = camposPagoAlCobrar({
+    estadoPago: p.status,
+    metodo: effectiveMethod,
+    momento: p.moment,
+    usuarioId: session.user_id,
+    ahora: cobradoEn,
+  });
   if (options?.notes !== undefined) cpUpdates.notes = options.notes;
   const reservadas = guardas.filasTocadas(
     await admin
@@ -2526,11 +2540,30 @@ export async function collectContractPaymentAction(
   );
   if (reservadas === 0) throw new Error(guardas.MENSAJE_PAGO_CAMBIADO);
 
+  // Si el wallet no se puede escribir, el pago vuelve a como estaba: nunca
+  // queda cobrado sin apunte (auditoría 2026-12-03, M3).
+  const deshacerReserva = async (motivo: string): Promise<never> => {
+    const vuelta: Record<string, unknown> = {
+      status: p.status,
+      method: p.method,
+      moment: p.moment,
+      collected_at: p.collected_at,
+      collected_by_user_id: p.collected_by_user_id,
+    };
+    if (options?.notes !== undefined) vuelta.notes = p.notes;
+    await admin
+      .from("contract_payments")
+      .update(vuelta)
+      .eq("id", p.id)
+      .eq("status", cpUpdates.status as string);
+    throw new Error(`No se pudo registrar el cobro en el wallet (${motivo}). El pago queda como estaba.`);
+  };
+
   let walletEntryId = p.wallet_entry_id;
   if (!walletEntryId) {
     // Idempotencia (auditoría doble cobro): puede existir una entry creada al
     // firmar cuyo enlace a contract_payments falló — reutilizarla en vez de
-    // insertar una segunda (el cpUpdates de abajo repara el enlace).
+    // insertar una segunda (el enlace de abajo lo repara).
     const { findLiveWalletEntryForPayment } = await import(
       "@/modules/wallet/entry-for-payment"
     );
@@ -2541,15 +2574,27 @@ export async function collectContractPaymentAction(
     );
   }
   if (walletEntryId) {
-    await admin
+    const { data: apunte, error: errLeer } = await admin
       .from("wallet_entries")
-      .update({
-        method: effectiveMethod,
-        status: walletStatus,
-        collected_by_user_id: session.user_id,
-        collected_at: new Date().toISOString(),
-      })
-      .eq("id", walletEntryId);
+      .select("status")
+      .eq("id", walletEntryId)
+      .eq("company_id", session.company_id)
+      .maybeSingle();
+    if (errLeer) await deshacerReserva(errLeer.message);
+    const { error: errApunte } = await admin
+      .from("wallet_entries")
+      .update(
+        camposApunteAlCobrar({
+          estadoPago: p.status,
+          estadoApunte: (apunte as { status: string } | null)?.status ?? null,
+          metodo: effectiveMethod,
+          usuarioId: cobrador,
+          ahora: cuando,
+        }),
+      )
+      .eq("id", walletEntryId)
+      .eq("company_id", session.company_id);
+    if (errApunte) await deshacerReserva(errApunte.message);
   } else {
     // Resolver customer_id desde el contrato (necesario para mostrar
     // cliente en /wallet y para poder facturar desde wallet)
@@ -2561,7 +2606,7 @@ export async function collectContractPaymentAction(
     const contractCustomerId = (contractRow as { customer_id: string | null } | null)
       ?.customer_id ?? null;
 
-    const { data: created } = await admin
+    const { data: created, error: errCrear } = await admin
       .from("wallet_entries")
       .insert({
         company_id: session.company_id,
@@ -2570,14 +2615,20 @@ export async function collectContractPaymentAction(
         customer_id: contractCustomerId,
         concept: p.concept,
         amount_cents: p.amount_cents,
-        method: effectiveMethod,
-        status: walletStatus,
-        collected_by_user_id: session.user_id,
-        collected_at: new Date().toISOString(),
+        ...camposApunteAlCobrar({
+          estadoPago: "pending",
+          estadoApunte: null,
+          metodo: effectiveMethod,
+          usuarioId: cobrador,
+          ahora: cuando,
+        }),
       })
       .select("id")
       .single();
     walletEntryId = (created as { id: string } | null)?.id ?? null;
+    if (errCrear || !walletEntryId) {
+      await deshacerReserva(errCrear?.message ?? "sin apunte creado");
+    }
   }
 
   await admin.from("contract_payments").update({ wallet_entry_id: walletEntryId }).eq("id", p.id);

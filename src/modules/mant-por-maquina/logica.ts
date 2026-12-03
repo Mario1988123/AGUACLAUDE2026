@@ -311,14 +311,18 @@ export function seCobraConDecision(decision: DecisionCobro | null, seCobraPorN: 
 /**
  * Decisión con la que se cierra la visita. Lanza un error legible si la
  * visita estaba pendiente de decidir y no llega ninguna. Si ya estaba
- * decidida, se respeta lo anotado (salvo que llegue otra explícita).
+ * decidida, se respeta lo anotado: solo la oficina (admin/dirección,
+ * `puedeCambiarDecidida`) la cambia al cerrar (auditoría 2026-12-03, M1).
  */
 export function decisionAlCerrar(
   guardada: DecisionCobro | null,
   enviada: DecisionCierre | null | undefined,
+  puedeCambiarDecidida = false,
 ): DecisionCierre | null {
   if (enviada === "cobrar" || enviada === "garantia") {
-    return guardada == null ? null : enviada;
+    if (guardada == null) return null;
+    if (guardada === "pendiente_decidir" || puedeCambiarDecidida) return enviada;
+    return guardada;
   }
   if (guardada === "pendiente_decidir") {
     throw new Error("Elige si la visita se cobra o entra en garantía");

@@ -259,7 +259,12 @@ describe("decisión de cobro de la visita extra", () => {
     expect(() => decisionAlCerrar("pendiente_decidir", null)).toThrow(/cobra o entra en garantía/);
     expect(decisionAlCerrar("pendiente_decidir", "garantia")).toBe("garantia");
     expect(decisionAlCerrar("cobrar", null)).toBe("cobrar");
-    expect(decisionAlCerrar("cobrar", "garantia")).toBe("garantia");
+    expect(decisionAlCerrar("cobrar", "garantia", true)).toBe("garantia");
+  });
+  it("ya decidida: el técnico no la cambia al cerrar, la oficina sí", () => {
+    expect(decisionAlCerrar("cobrar", "garantia")).toBe("cobrar");
+    expect(decisionAlCerrar("garantia", "cobrar", false)).toBe("garantia");
+    expect(decisionAlCerrar("garantia", "cobrar", true)).toBe("cobrar");
   });
   it("visita normal: se ignora lo enviado", () => {
     expect(decisionAlCerrar(null, "cobrar")).toBeNull();

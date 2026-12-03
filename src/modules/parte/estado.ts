@@ -343,6 +343,10 @@ export type GruposCobro<T extends PagoParte = PagoParte> = {
   oficina: T[];
   /** Ya cobrados o validados (lectura). */
   cobrado: T[];
+  /** Cuotas periódicas pendientes: van en cada recibo, no se cobran hoy. */
+  periodicas: T[];
+  /** Anulados o rechazados (lectura): ni se cobran ni cuentan como cobrados. */
+  anulados: T[];
   /** Suma de «A cobrar hoy», en céntimos. */
   totalHoyCents: number;
 };
@@ -354,10 +358,22 @@ export type GruposCobro<T extends PagoParte = PagoParte> = {
  * dónde se pinta cada pago.
  */
 export function gruposCobro<T extends PagoParte>(pagos: T[]): GruposCobro<T> {
-  const g: GruposCobro<T> = { hoy: [], domiciliado: [], oficina: [], cobrado: [], totalHoyCents: 0 };
+  const g: GruposCobro<T> = {
+    hoy: [],
+    domiciliado: [],
+    oficina: [],
+    cobrado: [],
+    periodicas: [],
+    anulados: [],
+    totalHoyCents: 0,
+  };
   for (const p of pagos) {
-    if (p.status !== "pending") g.cobrado.push(p);
+    // Auditoría 2026-12-03 (M5): anulado/rechazado no es «cobrado» y la cuota
+    // periódica no suma al total de hoy (igual que `pagoSinCobrarAlCerrar`).
+    if (p.status === "cancelled" || p.status === "rejected") g.anulados.push(p);
+    else if (p.status !== "pending") g.cobrado.push(p);
     else if (p.method === "direct_debit") g.domiciliado.push(p);
+    else if (p.moment === "periodic") g.periodicas.push(p);
     else if (p.cobrar_en_oficina) g.oficina.push(p);
     else {
       g.hoy.push(p);

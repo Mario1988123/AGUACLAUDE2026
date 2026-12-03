@@ -9,6 +9,7 @@ import { MODULES, SIDEBAR_GROUPS, type ModuleEntry } from "@/shared/lib/modules"
 import { modulosVisibles } from "@/shared/lib/modulos-visibles";
 import { ID_MENU_LATERAL, ponerMenuLateral, useMenuLateral } from "@/shared/lib/menu-lateral";
 import { CajonLateral } from "./cajon-lateral";
+import { borrarBorradoresParte } from "@/modules/parte/borrador";
 
 interface SidebarProps {
   userRoles: string[];
@@ -243,7 +244,7 @@ export function Sidebar({
           <div className="min-w-0 flex-1 truncate px-2 text-sm font-semibold">
             {fullName ?? "Mi cuenta"}
           </div>
-          <form action="/logout" method="post">
+          <form action="/logout" method="post" onSubmit={borrarBorradoresParte}>
             <button
               type="submit"
               className="flex min-h-11 items-center gap-2 rounded-xl px-3 text-sm font-semibold text-muted-foreground transition-colors duration-100 hover:bg-destructive/10 hover:text-destructive active:bg-destructive/10 active:text-destructive"

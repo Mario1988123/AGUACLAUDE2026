@@ -134,7 +134,12 @@ function escenario(opts: {
       installation_address_id: d,
       parent_item_id: null,
     })),
-    addresses: [{ id: "pri", customer_id: "cli", company_id: "co", is_primary: true, deleted_at: null }],
+    addresses: [
+      { id: "pri", customer_id: "cli", company_id: "co", is_primary: true, deleted_at: null },
+      { id: "seg", customer_id: "cli", company_id: "co", is_primary: false, deleted_at: null },
+      // Dirección de otra empresa: nunca se copia a una instalación (M1).
+      { id: "ajena", customer_id: "otro", company_id: "otra", is_primary: true, deleted_at: null },
+    ],
     installations: opts.previas ?? [],
     installation_items: [],
   });
@@ -152,6 +157,12 @@ describe("crearInstalacionesPorDireccion: el caso de siempre no cambia", () => {
 
   it("con 'una' no hace nada", async () => {
     const b = escenario({ reparto: "una" });
+    expect(await llamar(b.db)).toBe(false);
+    expect(b.inserts).toHaveLength(0);
+  });
+
+  it("con 'por_direccion' y la otra dirección ajena al cliente: no reparte (va a la principal)", async () => {
+    const b = escenario({ reparto: "por_direccion", dirs: ["ajena", null] });
     expect(await llamar(b.db)).toBe(false);
     expect(b.inserts).toHaveLength(0);
   });

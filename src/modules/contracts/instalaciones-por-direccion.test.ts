@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  sinDireccionesAjenas,
   columnaLineaPago,
   creaVariasInstalaciones,
   gruposDeInstalacion,
@@ -142,5 +143,20 @@ describe("unidades pendientes por línea (I4)", () => {
     const lineas = [lin("a", 0, 3)];
     expect(lineasConUnidadesPendientes(lineas, [])).toEqual([lin("a", 0, 3)]);
     expect(lineasConUnidadesPendientes(lineas, [{ display_order: 0, quantity: null }])).toEqual([]);
+  });
+});
+
+describe("sinDireccionesAjenas (M1)", () => {
+  it("la dirección que no es del cliente o de la empresa pasa a la principal", () => {
+    const l = [
+      { id: "a", display_order: 0, installation_address_id: "buena" },
+      { id: "b", display_order: 1, installation_address_id: "ajena" },
+      { id: "c", display_order: 2, installation_address_id: null },
+    ];
+    expect(sinDireccionesAjenas(l, new Set(["buena"])).map((x) => x.installation_address_id)).toEqual([
+      "buena",
+      null,
+      null,
+    ]);
   });
 });

@@ -10,8 +10,13 @@ import { useCallback, useEffect, useState } from "react";
  *
  * Retirada (fase 9) y prueba gratuita (fase 11) guardan aquí además lo que
  * sus partes clásicos solo tienen en el navegador hasta el último botón:
- * estado del equipo, desperfecto y destino; tipo de instalación, firmante y
- * firma del cliente de la prueba.
+ * estado del equipo, desperfecto y destino; tipo de instalación y firmante
+ * de la prueba. El DNI y la firma del cliente NO se escriben en el
+ * dispositivo (auditoría 2026-12-03, M2): viven solo en memoria y, si se
+ * recarga la página, el cliente vuelve a firmar.
+ *
+ * Limpieza: al montar se barren las claves `parte-borrador:*` caducadas, y
+ * al cerrar sesión se borran todas (`borrarBorradoresParte`).
  *
  * Mantenimiento (fase 10): recambios, alcance, decisión y cobro, con la
  * clave `claveBorrador(empresa, usuario, "mant:" + id)`.
@@ -133,11 +138,13 @@ function leerRetirada(v: unknown): BorradorRetirada | undefined {
 function leerPrueba(v: unknown): BorradorPrueba | undefined {
   if (!v || typeof v !== "object") return undefined;
   const o = v as Record<string, unknown>;
+  // DNI y firma nunca se recuperan del dispositivo (ni los de borradores
+  // anteriores a este cambio).
   return {
     provisional: typeof o.provisional === "boolean" ? o.provisional : null,
     firmante: typeof o.firmante === "string" ? o.firmante : "",
-    dni: typeof o.dni === "string" ? o.dni : "",
-    firmaCliente: typeof o.firmaCliente === "string" && o.firmaCliente.startsWith("data:image/") ? o.firmaCliente : null,
+    dni: "",
+    firmaCliente: null,
   };
 }
 
@@ -145,8 +152,53 @@ export const BORRADOR_VACIO: BorradorParte = { valoracion: null, comentario: "",
 
 export const CADUCIDAD_BORRADOR_MS = 24 * 3600 * 1000;
 
+export const PREFIJO_BORRADOR = "parte-borrador:";
+
 export function claveBorrador(companyId: string, userId: string, installationId: string): string {
-  return `parte-borrador:${companyId}:${userId}:${installationId}`;
+  return `${PREFIJO_BORRADOR}${companyId}:${userId}:${installationId}`;
+}
+
+/** ¿Lo guardado está caducado, roto o con fecha imposible? */
+export function borradorCaducado(texto: string | null, ahora: number): boolean {
+  if (!texto) return true;
+  try {
+    const o = JSON.parse(texto) as Record<string, unknown>;
+    const en = typeof o.guardadoEn === "number" ? o.guardadoEn : 0;
+    return !(ahora - en < CADUCIDAD_BORRADOR_MS) || en > ahora + 60_000;
+  } catch {
+    return true;
+  }
+}
+
+/** Lo mínimo de `Storage` que hace falta (para poder probarlo sin navegador). */
+type AlmacenLocal = Pick<Storage, "length" | "key" | "getItem" | "removeItem">;
+
+/**
+ * Borra los borradores del parte del dispositivo: los caducados o, con
+ * `todos`, cualquiera (al cerrar sesión). Nunca lanza.
+ */
+export function barrerBorradoresParte(
+  ahora: number,
+  opciones: { todos?: boolean; almacen?: AlmacenLocal } = {},
+): void {
+  try {
+    const ls = opciones.almacen ?? window.localStorage;
+    const claves: string[] = [];
+    for (let i = 0; i < ls.length; i++) {
+      const k = ls.key(i);
+      if (k && k.startsWith(PREFIJO_BORRADOR)) claves.push(k);
+    }
+    for (const k of claves) {
+      if (opciones.todos || borradorCaducado(ls.getItem(k), ahora)) ls.removeItem(k);
+    }
+  } catch {
+    /* sin almacenamiento */
+  }
+}
+
+/** Al cerrar sesión: el siguiente usuario del dispositivo no ve nada. */
+export function borrarBorradoresParte(): void {
+  barrerBorradoresParte(Date.now(), { todos: true });
 }
 
 /** Lee lo guardado; caducado, roto o de otra forma → vacío. */
@@ -154,8 +206,7 @@ export function leerBorrador(texto: string | null, ahora: number): BorradorParte
   if (!texto) return BORRADOR_VACIO;
   try {
     const o = JSON.parse(texto) as Record<string, unknown>;
-    const en = typeof o.guardadoEn === "number" ? o.guardadoEn : 0;
-    if (!(ahora - en < CADUCIDAD_BORRADOR_MS) || en > ahora + 60_000) return BORRADOR_VACIO;
+    if (borradorCaducado(texto, ahora)) return BORRADOR_VACIO;
     const v = typeof o.valoracion === "number" && o.valoracion >= 1 && o.valoracion <= 5 ? Math.round(o.valoracion) : null;
     return {
       valoracion: v,
@@ -172,7 +223,9 @@ export function leerBorrador(texto: string | null, ahora: number): BorradorParte
 }
 
 export function escribirBorrador(b: BorradorParte, ahora: number): string {
-  return JSON.stringify({ ...b, guardadoEn: ahora });
+  // El DNI y la firma del cliente de la prueba no salen de la memoria.
+  const guardable = b.prueba ? { ...b, prueba: { ...b.prueba, dni: "", firmaCliente: null } } : b;
+  return JSON.stringify({ ...guardable, guardadoEn: ahora });
 }
 
 /**
@@ -184,6 +237,7 @@ export function useBorradorParte(clave: string) {
   const [cargado, setCargado] = useState(false);
 
   useEffect(() => {
+    barrerBorradoresParte(Date.now());
     let texto: string | null = null;
     try {
       texto = window.localStorage.getItem(clave);

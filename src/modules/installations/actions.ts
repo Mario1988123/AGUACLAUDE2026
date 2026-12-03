@@ -1863,7 +1863,7 @@ export async function completeInstallation(input: unknown) {
   if (i.kind === "uninstall") {
     // Devuelve stock al almacén destino y desactiva los equipos.
     try {
-      const mod = await import("@/modules/customers/uninstall-actions");
+      const mod = await import("@/modules/customers/retirada-cierre-servidor");
       // Descarga (2026-12-03): el equipo va al almacén que elige el técnico;
       // si no llega aparte (página vieja), se lee de sus notas de cierre.
       const { almacenDescargaDeNotas } = await import("@/modules/customers/retirada-logica");

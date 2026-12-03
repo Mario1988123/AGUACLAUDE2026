@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { claveIdempotenciaCobro, transicionPagoGcPermitida } from "./estados";
+import { claveIdempotenciaCobro, separarCargosAlCancelar, transicionPagoGcPermitida } from "./estados";
 
 describe("I24 · máquina de estados de un pago GoCardless", () => {
   it("avanza por el camino feliz", () => {
@@ -48,5 +48,13 @@ describe("I24 · clave de idempotencia determinista", () => {
   });
   it("cobro suelto (sin factura ni pago de contrato) → null", () => {
     expect(claveIdempotenciaCobro(base)).toBeNull();
+  });
+});
+
+describe("separarCargosAlCancelar", () => {
+  it("paid_out cuenta como cobrado, no como en curso", () => {
+    expect(
+      separarCargosAlCancelar(["submitted", "paid_out", "confirmed", "failed", null, "paid_out"]),
+    ).toEqual({ enCurso: 2, cobrados: 2 });
   });
 });

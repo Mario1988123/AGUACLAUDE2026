@@ -84,3 +84,21 @@ export const ESTADOS_GC_VIVOS = [
   "confirmed",
   "paid_out",
 ] as const;
+
+/**
+ * Cargos de un contrato que se cancela, separados para el aviso (auditoría
+ * 2026-12-03, M7): los que aún pueden cobrarse (hay que cancelarlos en
+ * GoCardless) y los que ya están cobrados (paid_out: hay que devolverlos).
+ */
+export function separarCargosAlCancelar(estados: Array<string | null | undefined>): {
+  enCurso: number;
+  cobrados: number;
+} {
+  let enCurso = 0;
+  let cobrados = 0;
+  for (const e of estados) {
+    if (e === "paid_out") cobrados++;
+    else if (e && (ESTADOS_GC_VIVOS as readonly string[]).includes(e)) enCurso++;
+  }
+  return { enCurso, cobrados };
+}

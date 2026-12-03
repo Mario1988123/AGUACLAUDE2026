@@ -10,7 +10,6 @@ import {
 } from "@/modules/warehouses/adjust-stock";
 import { toActionError } from "@/shared/lib/actions/safe-error";
 import {
-  aplicarCierreRetirada,
   cerrarOrdenRetirada,
   crearOrdenRetirada,
   registrarResultadoCierre,
@@ -186,35 +185,6 @@ export async function createUninstallFromAgendaAction(input: {
     installer_user_id: input.technician_user_id ?? null,
     notes: input.notes ?? null,
   });
-}
-
-/**
- * Cuando se completa una installation kind='uninstall', el flujo normal de
- * cierre (completeInstallation) llama aquí: devuelve el stock al almacén
- * destino y da de baja los equipos. El cuerpo vive en `aplicarCierreRetirada`
- * (retirada-nucleo.ts), compartido con la retirada manual.
- *
- * SEGURIDAD: es una server action exportada → exige sesión y limita a la
- * empresa de la sesión (antes aceptaba cualquier id sin comprobar nada).
- * Quien la llama debe haber hecho ya el compare-and-set del estado.
- */
-export async function processUninstallCompletion(
-  installationId: string,
-  opciones?: {
-    /** Cierre del parte del técnico: almacén donde dice que descarga (2026-12-03). */
-    descarga?: { almacen_elegido_id: string | null } | null;
-  },
-): Promise<{ moved: number; deactivated: number }> {
-  const session = await requireSession();
-  if (!session.company_id) return { moved: 0, deactivated: 0 };
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const admin = createAdminClient() as any;
-  const res = await aplicarCierreRetirada(admin, session.company_id, installationId, {
-    actor_user_id: session.user_id,
-    descarga: opciones?.descarga ?? null,
-  });
-  await registrarResultadoCierre(admin, session.company_id, installationId, res, session.user_id);
-  return { moved: res.moved, deactivated: res.deactivated };
 }
 
 /**

@@ -602,7 +602,16 @@ async function crearPropuesta(input: unknown): Promise<string> {
     // Fase 14 (varias direcciones): la clave solo va si la línea trae dirección.
     ...columnaDireccion(it),
   }));
-  const { data: insertedItems, error: itemsErr } = await supabase
+  // Las líneas se escriben con el cliente admin (auditoría 2026-12-03, I2):
+  // la RLS de escritura de proposal_items exige propuesta en draft y permiso
+  // de editar, y una propuesta recién creada puede nacer en pending_approval
+  // (bajo mínimo) o por alguien con permiso de crear pero no de editar. La
+  // comprobación es la del alta de arriba: proposalId es la propuesta que
+  // esta misma petición acaba de insertar con la RLS del usuario, en su
+  // empresa, y cada línea lleva company_id de la sesión.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const adminLineas = createAdminClient() as any;
+  const { data: insertedItems, error: itemsErr } = await adminLineas
     .from("proposal_items")
     .insert(itemRows)
     .select("id, display_order");
@@ -622,7 +631,7 @@ async function crearPropuesta(input: unknown): Promise<string> {
   }
   // Pack: enlazar extras a su equipo principal (parent_index del cliente).
   await linkItemsByParentIndex(
-    supabase,
+    adminLineas,
     "proposal_items",
     session.company_id,
     insertedItems,

@@ -2,6 +2,7 @@
 
 import { collectContractPaymentSafeAction } from "@/modules/contracts/actions";
 import { requireSession } from "@/shared/lib/auth/session";
+import { puedeDomiciliarEnAsistente } from "@/shared/lib/auth/role-scope";
 import { createClient } from "@/shared/lib/supabase/server";
 import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { toActionError } from "@/shared/lib/actions/safe-error";
@@ -110,6 +111,9 @@ export async function domiciliarPagoInicialAsistenteAction(e: {
   try {
     const session = await requireSession();
     if (!session.company_id) return { ok: false, error: "Usuario sin empresa" };
+    if (!puedeDomiciliarEnAsistente(session)) {
+      return { ok: false, error: "Solo el comercial, la administración o la dirección pueden domiciliar el pago." };
+    }
     const admin = createAdminClient();
     if (!(await asistenteActivo(admin, session.company_id))) {
       return { ok: false, error: "El asistente no está activo en tu empresa" };

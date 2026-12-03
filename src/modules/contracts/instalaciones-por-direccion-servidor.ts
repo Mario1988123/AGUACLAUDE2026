@@ -20,6 +20,7 @@ import {
   leerRepartoInstalacion,
   lineasConUnidadesPendientes,
   quedaOtraInstalacionAbierta,
+  sinDireccionesAjenas,
   type InstalacionDeContrato,
   type RepartoInstalacion,
 } from "./instalaciones-por-direccion";
@@ -42,6 +43,29 @@ async function direccionPrincipal(admin: Db, companyId: string, customerId: stri
     .is("deleted_at", null);
   if (error) throw new Error(`direcciones: ${error.message}`);
   return ordenarDirecciones((data ?? []) as DireccionLite[])[0]?.id ?? null;
+}
+
+/**
+ * Direcciones de las líneas que son del cliente y de la empresa y siguen
+ * vivas. Lanza si falla la lectura (el reparto lo trata como «no se hace»).
+ */
+async function direccionesValidas(
+  admin: Db,
+  companyId: string,
+  customerId: string | null,
+  lineas: Array<{ installation_address_id: string | null }>,
+): Promise<Set<string>> {
+  const ids = Array.from(new Set(lineas.map((l) => l.installation_address_id).filter(Boolean))) as string[];
+  if (ids.length === 0 || !customerId) return new Set();
+  const { data, error } = await admin
+    .from("addresses")
+    .select("id")
+    .in("id", ids)
+    .eq("customer_id", customerId)
+    .eq("company_id", companyId)
+    .is("deleted_at", null);
+  if (error) throw new Error(`direcciones de las líneas: ${error.message}`);
+  return new Set(((data ?? []) as Array<{ id: string }>).map((d) => d.id));
 }
 
 /**
@@ -178,8 +202,11 @@ async function repartirInstalaciones(
   if (iErr) return no;
   const origen = await leerOrigenPack(admin, "contract_items", "contract_id", contractId);
   const padreDe = new Map((origen ?? []).map((o) => [o.id, o.parent_item_id]));
-  const lineas = ((items ?? []) as LineaContrato[]).map((l) => ({ ...l, parent_item_id: padreDe.get(l.id) ?? null }));
-  if (lineas.length === 0) return no;
+  const leidas = ((items ?? []) as LineaContrato[]).map((l) => ({ ...l, parent_item_id: padreDe.get(l.id) ?? null }));
+  if (leidas.length === 0) return no;
+  // La dirección de cada línea se copia a la instalación solo si es del
+  // cliente y de la empresa (auditoría 2026-12-03, M1).
+  const lineas = sinDireccionesAjenas(leidas, await direccionesValidas(admin, companyId, customerId, leidas));
 
   const principal = await direccionPrincipal(admin, companyId, customerId);
   const grupos = gruposDeInstalacion(lineas, principal);

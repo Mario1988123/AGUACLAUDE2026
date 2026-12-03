@@ -124,3 +124,17 @@ describe("formato y entrada", () => {
     });
   });
 });
+
+describe("ibanEnmascarado (M4)", () => {
+  it("deja solo los 4 primeros y los 4 últimos", async () => {
+    const { ibanEnmascarado, ibanVisible } = await import("./paso-pago");
+    const m = ibanEnmascarado("ES91 2100 0418 4502 0005 1332");
+    expect(m).toBe("ES91****************1332");
+    expect(m).not.toContain("0418");
+    expect(ibanVisible(m, false)).toBe("ES91 •••• •••• •••• 1332");
+  });
+  it("el pendiente ES00 sigue viéndose como pendiente", async () => {
+    const { ibanEnmascarado, ibanVisible } = await import("./paso-pago");
+    expect(ibanVisible(ibanEnmascarado("ES00"), true)).toBe("ES00 · pendiente");
+  });
+});

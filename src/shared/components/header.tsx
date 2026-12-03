@@ -11,6 +11,7 @@ import { replayOnboardingAction } from "@/modules/onboarding/actions";
 import { TimeClockWidget } from "@/modules/time-tracking/time-clock-widget";
 import { EntradaDoble } from "@/modules/asistente/entradas-ui";
 import { RUTA_ASISTENTE_LEAD } from "@/modules/asistente/entradas";
+import { borrarBorradoresParte } from "@/modules/parte/borrador";
 
 interface HeaderProps {
   unreadCount?: number;
@@ -153,7 +154,7 @@ export function Header({
         <NotificationsBell initialCount={unreadCount} />
         {/* El botón suelto de salir solo cabe en escritorio; en móvil y tablet
             está en el menú de usuario y en el pie del cajón. */}
-        <form action="/logout" method="post" className="hidden lg:block">
+        <form action="/logout" method="post" onSubmit={borrarBorradoresParte} className="hidden lg:block">
           <button
             type="submit"
             className="inline-flex h-10 items-center justify-center rounded-xl border border-border bg-card px-3 text-muted-foreground hover:bg-destructive/10 hover:text-destructive hover:border-destructive"
@@ -208,7 +209,7 @@ export function Header({
                 >
                   <PlayCircle className="h-4 w-4" /> Volver a ver el tour
                 </button>
-                <form action="/logout" method="post">
+                <form action="/logout" method="post" onSubmit={borrarBorradoresParte}>
                   <button
                     type="submit"
                     className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-sm text-destructive hover:bg-destructive/10 active:bg-destructive/10"

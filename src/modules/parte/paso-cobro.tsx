@@ -124,10 +124,31 @@ export function PasoCobro({
         </Grupo>
       )}
 
+      {g.periodicas.length > 0 && (
+        <Grupo titulo="Cuotas periódicas">
+          {g.periodicas.map((p) => (
+            <LineaLectura key={p.id} pago={p}>
+              <Clock aria-hidden className="h-4 w-4 shrink-0" />
+              Se cobra con cada recibo, no hoy
+            </LineaLectura>
+          ))}
+        </Grupo>
+      )}
+
       {g.cobrado.length > 0 && (
         <Grupo titulo="Ya cobrado">
           {g.cobrado.map((p) => (
             <TarjetaCobrado key={p.id} pago={p} puedeEditar={puedeEditar} onHecho={onHecho} />
+          ))}
+        </Grupo>
+      )}
+
+      {g.anulados.length > 0 && (
+        <Grupo titulo="Anulado">
+          {g.anulados.map((p) => (
+            <LineaLectura key={p.id} pago={p}>
+              {p.status === "rejected" ? "Rechazado: no se cobra" : "Anulado: no se cobra"}
+            </LineaLectura>
           ))}
         </Grupo>
       )}

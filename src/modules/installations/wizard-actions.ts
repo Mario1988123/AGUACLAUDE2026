@@ -5,7 +5,9 @@ import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { requireSession } from "@/shared/lib/auth/session";
 import { notifyByRoles } from "@/modules/notifications/notifier";
 import { completeInstallation } from "./actions";
-import { assertInstallationAssignee } from "./ownership";
+import { assertInstallationAssignee, loadOwnedInstallation } from "./ownership";
+import { assertTrabajoAsignado, esNivel12 } from "@/shared/lib/auth/role-scope";
+import { puedeCambiarPeriodicidad } from "./periodicidad-permiso";
 
 /** Distancia en metros (Haversine) entre dos coordenadas. */
 function haversineMeters(
@@ -716,8 +718,19 @@ export async function setInstallationItemSerialAction(
     if (!session.company_id) return { ok: false, error: "Sin empresa" };
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const admin = createAdminClient() as any;
-    // SEGURIDAD: admin client salta RLS → filtramos por company_id
-    // (installation_items lleva company_id) para no tocar items ajenos.
+    // SEGURIDAD: admin client salta RLS → el item tiene que ser de tu empresa
+    // y su instalación estar asignada a ti (o ser nivel 1/2).
+    const { data: item } = await admin
+      .from("installation_items")
+      .select("installation_id")
+      .eq("id", itemId)
+      .eq("company_id", session.company_id)
+      .maybeSingle();
+    const instId = (item as { installation_id: string | null } | null)?.installation_id ?? null;
+    if (!instId) {
+      return { ok: false, error: "Item no encontrado o no pertenece a tu empresa" };
+    }
+    await assertInstallationAssignee(instId, session);
     const r = await admin
       .from("installation_items")
       .update({ serial_number: serialNumber || null })
@@ -748,9 +761,10 @@ export async function setInstallationInitialStateAction(input: {
   try {
     const session = await requireSession();
     if (!session.company_id) return { ok: false, error: "Sin empresa" };
+    // SEGURIDAD: empresa + asignación (como inicio/pausa/cierre).
+    await assertInstallationAssignee(input.installation_id, session);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const admin = createAdminClient() as any;
-    // SEGURIDAD: admin client salta RLS → filtramos por company_id.
     const r = await admin
       .from("installations")
       .update({
@@ -888,18 +902,46 @@ export async function updateContractMaintenanceScheduleAction(input: {
       };
     }
 
-    // SEGURIDAD: admin client salta RLS → filtramos por company_id en la
-    // instalación y en el contrato para no tocar datos de otra empresa.
-    const { data: inst } = await admin
-      .from("installations")
-      .select("contract_id")
-      .eq("id", input.installation_id)
-      .eq("company_id", session.company_id)
-      .maybeSingle();
-    const contractId = (inst as { contract_id: string | null } | null)
-      ?.contract_id ?? null;
+    // SEGURIDAD: admin client salta RLS → la instalación tiene que ser de tu
+    // empresa y estar asignada a ti (o ser nivel 1/2); el contrato se filtra
+    // también por empresa.
+    const inst = await loadOwnedInstallation<{
+      contract_id: string | null;
+      status: string | null;
+      installer_user_id: string | null;
+    }>(input.installation_id, session.company_id, "id, contract_id, status, installer_user_id");
+    assertTrabajoAsignado(session, inst.installer_user_id, "instalación");
+    const contractId = inst.contract_id ?? null;
     if (!contractId) {
       return { ok: false, error: "Esta instalación no tiene contrato asociado." };
+    }
+
+    // Con la instalación ya cerrada, solo nivel 1/2 cambia la periodicidad.
+    // Un reintento del técnico con los mismos valores no es un cambio: se
+    // acepta sin escribir (el cierre pudo completarse y fallar después).
+    const { data: actual } = await admin
+      .from("contracts")
+      .select("maintenance_periodicity_months, maintenance_months_included")
+      .eq("id", contractId)
+      .eq("company_id", session.company_id)
+      .maybeSingle();
+    const permiso = puedeCambiarPeriodicidad({
+      estadoInstalacion: inst.status,
+      esNivel12: esNivel12(session),
+      actual: actual
+        ? {
+            periodicidad: (actual as { maintenance_periodicity_months: number | null }).maintenance_periodicity_months,
+            meses: (actual as { maintenance_months_included: number | null }).maintenance_months_included,
+          }
+        : null,
+      nuevo: { periodicidad: input.periodicity_months, meses: input.months_included },
+    });
+    if (permiso === "sin_cambios") return { ok: true };
+    if (permiso === "denegado") {
+      return {
+        ok: false,
+        error: "La instalación ya está cerrada: la periodicidad solo la cambia la oficina.",
+      };
     }
 
     const { error } = await admin

@@ -37,6 +37,20 @@ describe("gruposCobro (paso 4, Regla del Total)", () => {
     expect(g.totalHoyCents).toBe(0);
   });
 
+  it("la cuota periódica no suma al total de hoy", () => {
+    const g = gruposCobro([pago({ id: "a" }), pago({ id: "p", moment: "periodic", amount_cents: 2990 })]);
+    expect(g.hoy.map((p) => p.id)).toEqual(["a"]);
+    expect(g.periodicas.map((p) => p.id)).toEqual(["p"]);
+    expect(g.totalHoyCents).toBe(7900);
+  });
+
+  it("anulado y rechazado no salen como cobrados", () => {
+    const g = gruposCobro([pago({ id: "c", status: "cancelled" }), pago({ id: "r", status: "rejected" })]);
+    expect(g.cobrado).toHaveLength(0);
+    expect(g.anulados.map((p) => p.id)).toEqual(["c", "r"]);
+    expect(g.totalHoyCents).toBe(0);
+  });
+
   it("sin pagos, total cero", () => {
     expect(gruposCobro([]).totalHoyCents).toBe(0);
   });
