@@ -31,7 +31,7 @@ export function fechaCita(iso: string | null): string | null {
 }
 
 /** Cliente con «Llamar» y «Cómo llegar» (56 px, Regla de la Mano Mojada). */
-export function TarjetaCliente({ datos, compacta }: { datos: DatosParte; compacta?: boolean }) {
+export function TarjetaCliente({ datos, compacta }: { datos: Pick<DatosParte, "cliente" | "direccion">; compacta?: boolean }) {
   const llegar = urlComoLlegar(datos.direccion);
   const { cliente, direccion } = datos;
   return (

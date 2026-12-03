@@ -11,12 +11,12 @@ import type { AcusePrueba, AcuseRetirada } from "./acuse-otros-servidor";
  * misma presentación que el de la instalación. Sin "use client".
  */
 
-const ICONO = "mt-0.5 h-4 w-4 shrink-0 text-muted-foreground";
-const ICONO_AVISO = "mt-0.5 h-4 w-4 shrink-0 text-amber-600";
-const ICONO_BIEN = "mt-0.5 h-4 w-4 shrink-0 text-success";
-const NO_LEIDO = "No se ha podido leer. Míralo en la ficha.";
+export const ICONO = "mt-0.5 h-4 w-4 shrink-0 text-muted-foreground";
+export const ICONO_AVISO = "mt-0.5 h-4 w-4 shrink-0 text-amber-600";
+export const ICONO_BIEN = "mt-0.5 h-4 w-4 shrink-0 text-success";
+export const NO_LEIDO = "No se ha podido leer. Míralo en la ficha.";
 
-function Linea({ icono, children, tono }: { icono: ReactNode; children: ReactNode; tono?: "aviso" }) {
+export function Linea({ icono, children, tono }: { icono: ReactNode; children: ReactNode; tono?: "aviso" }) {
   return (
     <li className={tono === "aviso" ? "flex items-start gap-2 font-medium text-foreground" : "flex items-start gap-2 text-foreground"}>
       {icono}
@@ -25,7 +25,7 @@ function Linea({ icono, children, tono }: { icono: ReactNode; children: ReactNod
   );
 }
 
-function fechaLarga(iso: string): string {
+export function fechaLarga(iso: string): string {
   return new Date(iso).toLocaleDateString("es-ES", {
     timeZone: "Europe/Madrid",
     weekday: "long",
@@ -34,7 +34,7 @@ function fechaLarga(iso: string): string {
   });
 }
 
-function Marco({
+export function Marco({
   migas,
   cliente,
   clasicoHref,
@@ -42,6 +42,7 @@ function Marco({
   titulo,
   siguiente,
   columna,
+  estado = "Completada",
   children,
 }: {
   migas: string;
@@ -51,6 +52,8 @@ function Marco({
   titulo: string;
   siguiente: AcuseParte["siguiente"];
   columna?: ReactNode;
+  /** Texto de estado de la cabecera (el mantenimiento dice «Completado»). */
+  estado?: string;
   children: ReactNode;
 }) {
   const textoBoton = siguiente ? `Siguiente trabajo: ${siguiente.hora} · ${siguiente.titulo}` : "Volver a Mi día";
@@ -58,7 +61,7 @@ function Marco({
     <Armazon
       migas={migas}
       titulo={cliente}
-      estadoGuardado="Completada"
+      estadoGuardado={estado}
       textoClasico={textoClasico}
       faltan={0}
       salirHref="/mi-dia"

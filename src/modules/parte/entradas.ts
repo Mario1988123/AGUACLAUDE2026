@@ -75,3 +75,19 @@ export function textosEntrada(e: {
   }
   return null;
 }
+
+/**
+ * Mantenimiento (fase 10): solo los estados en los que el clásico deja
+ * trabajar (`scheduled` → «Iniciar», `in_progress` → cierre). En curso no se
+ * promete un número de paso: depende de lo que hay en el dispositivo.
+ */
+export function textosEntradaMant(status: string): TextosEntrada | null {
+  const detalle = "Mantenimiento paso a paso. La ficha clásica sigue abajo.";
+  if (status === "scheduled") {
+    return { verbo: "Empezar mantenimiento", titulo: "Empezar el mantenimiento", detalle, etiqueta: "Parte de mantenimiento" };
+  }
+  if (status === "in_progress") {
+    return { verbo: "Seguir el mantenimiento", titulo: "Seguir el mantenimiento", detalle, etiqueta: "Parte de mantenimiento" };
+  }
+  return null;
+}

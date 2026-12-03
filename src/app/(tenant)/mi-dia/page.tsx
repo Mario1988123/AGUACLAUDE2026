@@ -25,6 +25,7 @@ import {
 import { modeloDeTrabajos } from "@/modules/equipos-modelo/ruta";
 import { ChipModeloEquipo } from "@/modules/equipos-modelo/chip-modelo";
 import { entradasParte } from "@/modules/parte/entradas-servidor";
+import { entradasMant } from "@/modules/parte/entradas-mant-servidor";
 import { BotonParteMiDia } from "@/modules/parte/entradas-ui";
 
 export const dynamic = "force-dynamic";
@@ -97,6 +98,10 @@ export default async function MiDiaPage({
   // entonces cada tarjeta sale exactamente igual que antes.
   const partes = await entradasParte(
     items.filter((it) => it.kind === "installation").map((it) => it.id),
+  );
+  // Parte de mantenimiento (fase 10): mismas llaves; vacío = como siempre.
+  const partesMant = await entradasMant(
+    items.filter((it) => it.kind === "maintenance").map((it) => it.id),
   );
 
   const today = new Date();
@@ -385,7 +390,15 @@ export default async function MiDiaPage({
                         )}
                       </div>
                       <div className="flex w-full shrink-0 flex-row gap-1.5 sm:w-auto sm:flex-col">
-                        <BotonParteMiDia entrada={it.kind === "installation" ? partes.get(it.id) : null}>
+                        <BotonParteMiDia
+                          entrada={
+                            it.kind === "installation"
+                              ? partes.get(it.id)
+                              : it.kind === "maintenance"
+                                ? partesMant.get(it.id)
+                                : null
+                          }
+                        >
                         <Link
                           href={it.href as never}
                           className="flex h-12 flex-1 items-center justify-center gap-1 rounded-xl bg-primary px-3 text-sm font-bold text-primary-foreground hover:opacity-90 sm:flex-none"

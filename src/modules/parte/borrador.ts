@@ -13,6 +13,9 @@ import { useCallback, useEffect, useState } from "react";
  * estado del equipo, desperfecto y destino; tipo de instalación, firmante y
  * firma del cliente de la prueba.
  *
+ * Mantenimiento (fase 10): recambios, alcance, decisión y cobro, con la
+ * clave `claveBorrador(empresa, usuario, "mant:" + id)`.
+ *
  * Todo acceso a `localStorage` va en try/catch: en privado, sin espacio o en
  * la app sin almacenamiento, el parte funciona igual (solo no recuerda).
  */
@@ -28,6 +31,8 @@ export type BorradorParte = {
   retirada?: BorradorRetirada;
   /** Solo en una prueba gratuita (fase 11). */
   prueba?: BorradorPrueba;
+  /** Solo en un mantenimiento (fase 10); las notas del técnico van en `notas`. */
+  mant?: BorradorMant;
 };
 
 /** Valores de estado del equipo del parte clásico (`uninstall-wizard.tsx`, STATES). */
@@ -55,6 +60,62 @@ export type BorradorPrueba = {
 };
 
 export const PRUEBA_VACIA: BorradorPrueba = { provisional: null, firmante: "", dni: "", firmaCliente: null };
+
+/**
+ * Mantenimiento (fase 10): lo que el formulario clásico (`complete-form.tsx`)
+ * solo tiene en el navegador hasta «Completar mantenimiento».
+ */
+export type BorradorMant = {
+  items: Array<{ product_id: string; quantity: number }>;
+  /** Alcance de ósmosis o tarifa del cobro; null = sin elegir. */
+  alcance: "solo_filtros" | "filtros_membrana" | null;
+  alcanceMotivo: string;
+  /** Visita extra «pendiente de decidir»; null = sin elegir. */
+  decision: "cobrar" | "garantia" | null;
+  cobro: { cobrado: boolean | null; metodo: "cash" | "card" | null; importe: string; motivo: string };
+  /** El técnico ha pasado por Trabajo / Cobro con «Siguiente». */
+  vistoTrabajo: boolean;
+  vistoCobro: boolean;
+};
+
+export const MANT_VACIO: BorradorMant = {
+  items: [],
+  alcance: null,
+  alcanceMotivo: "",
+  decision: null,
+  cobro: { cobrado: null, metodo: null, importe: "", motivo: "" },
+  vistoTrabajo: false,
+  vistoCobro: false,
+};
+
+function leerMant(v: unknown): BorradorMant | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const o = v as Record<string, unknown>;
+  const items = Array.isArray(o.items)
+    ? (o.items as unknown[]).flatMap((x) => {
+        const it = (x ?? {}) as Record<string, unknown>;
+        const q = Number(it.quantity);
+        return typeof it.product_id === "string" && it.product_id && Number.isInteger(q) && q >= 1 && q <= 999
+          ? [{ product_id: it.product_id, quantity: q }]
+          : [];
+      })
+    : [];
+  const c = (o.cobro && typeof o.cobro === "object" ? o.cobro : {}) as Record<string, unknown>;
+  return {
+    items,
+    alcance: o.alcance === "solo_filtros" || o.alcance === "filtros_membrana" ? o.alcance : null,
+    alcanceMotivo: typeof o.alcanceMotivo === "string" ? o.alcanceMotivo : "",
+    decision: o.decision === "cobrar" || o.decision === "garantia" ? o.decision : null,
+    cobro: {
+      cobrado: typeof c.cobrado === "boolean" ? c.cobrado : null,
+      metodo: c.metodo === "cash" || c.metodo === "card" ? c.metodo : null,
+      importe: typeof c.importe === "string" ? c.importe : "",
+      motivo: typeof c.motivo === "string" ? c.motivo : "",
+    },
+    vistoTrabajo: o.vistoTrabajo === true,
+    vistoCobro: o.vistoCobro === true,
+  };
+}
 
 const ESTADOS_EQUIPO: EstadoEquipoRetirada[] = ["operative", "damaged", "needs_review"];
 
@@ -103,6 +164,7 @@ export function leerBorrador(texto: string | null, ahora: number): BorradorParte
       alcance: o.alcance === "todo" ? "todo" : "esta",
       retirada: leerRetirada(o.retirada),
       prueba: leerPrueba(o.prueba),
+      mant: leerMant(o.mant),
     };
   } catch {
     return BORRADOR_VACIO;

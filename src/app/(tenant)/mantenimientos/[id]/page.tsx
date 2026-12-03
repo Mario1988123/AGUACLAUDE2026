@@ -35,6 +35,8 @@ import {
   type DecisionCobro,
 } from "@/modules/mant-por-maquina/logica";
 import { esOficinaMant } from "@/shared/lib/auth/role-scope";
+import { AccesoAsistente } from "@/modules/asistente/entradas-ui";
+import { entradasMant } from "@/modules/parte/entradas-mant-servidor";
 
 export const dynamic = "force-dynamic";
 
@@ -337,10 +339,23 @@ export default async function MaintenanceDetailPage({
     quantity: number;
   }>;
 
+  // Parte nuevo del técnico (fase 10): solo con las dos llaves de servidor y
+  // el mantenimiento en un estado que se pueda trabajar; si no, null y la
+  // ficha queda como siempre.
+  const entradaParte = (await entradasMant([job.id])).get(job.id) ?? null;
+
   return (
     <div className="space-y-6">
       {/* Modal auto-abrir con avisos operativos al entrar a la ficha */}
       <MaintenanceAlertsModal maintenanceId={id} alerts={jobAlerts} />
+      {entradaParte && (
+        <AccesoAsistente
+          href={entradaParte.href}
+          titulo={entradaParte.titulo}
+          detalle={entradaParte.detalle}
+          etiqueta={entradaParte.etiqueta}
+        />
+      )}
 
       <div className="flex flex-wrap sm:flex-nowrap items-start justify-between gap-3">
         <div>

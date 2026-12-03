@@ -240,13 +240,22 @@ export async function leerAcuse(
  * que se acaba de cerrar. Con el parte nuevo abierto, su enlace; si no, el
  * de siempre. null = «Volver a Mi día».
  */
-export async function siguienteTrabajo(idCerrado: string): Promise<AcuseParte["siguiente"]> {
+export async function siguienteTrabajo(
+  idCerrado: string,
+  /** Qué se acaba de cerrar (fase 10: también un mantenimiento). */
+  tipoCerrado: "installation" | "maintenance" = "installation",
+): Promise<AcuseParte["siguiente"]> {
   try {
     const { getMyDayItems } = await import("@/modules/my-day/actions");
     const items = await getMyDayItems();
-    const sig = items.find((it) => !(it.kind === "installation" && it.id === idCerrado));
+    const sig = items.find((it) => !(it.kind === tipoCerrado && it.id === idCerrado));
     if (!sig) return null;
-    const partes = sig.kind === "installation" ? await entradasParte([sig.id]) : new Map();
+    const partes =
+      sig.kind === "installation"
+        ? await entradasParte([sig.id])
+        : sig.kind === "maintenance"
+          ? await (await import("./entradas-mant-servidor")).entradasMant([sig.id])
+          : new Map();
     return {
       href: partes.get(sig.id)?.href ?? sig.href,
       hora: new Date(sig.scheduled_at).toLocaleTimeString("es-ES", {
