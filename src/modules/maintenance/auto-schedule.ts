@@ -3,7 +3,7 @@
 // invocables desde el navegador con cualquier id de contrato o empresa.
 
 import { createAdminClient } from "@/shared/lib/supabase/admin";
-import { sumarMesesMadrid } from "@/modules/scheduling/fechas-madrid";
+import { fechaVisitaMadrid, sumarMesesMadrid } from "@/modules/scheduling/fechas-madrid";
 import {
   fechasTeoricasContrato,
   serieEquipo,
@@ -233,7 +233,8 @@ async function programarPorMaquina(
 
   const ahora = new Date();
   const plan = planSerieMaquinas({
-    ancla: new Date(c.service_start_date!),
+    // Fecha sin hora → 09:00 de Madrid (superauditoría 2026-12-03, I1).
+    ancla: fechaVisitaMadrid(c.service_start_date!),
     ahora,
     hasta: sumarMesesMadrid(ahora, monthsAhead),
     maquinas,
@@ -360,7 +361,9 @@ export async function ensureMaintenanceWindow(
   // (la deduplicación solo tolera ±2 días). El cron diario y el cierre de la
   // instalación vuelven a llamar a esta función cuando ya hay fecha.
   if (!c.service_start_date) return 0;
-  const baseDate = new Date(c.service_start_date);
+  // service_start_date es solo fecha: la serie va a las 09:00 de Madrid y no a
+  // la medianoche UTC (01:00/02:00), superauditoría 2026-12-03, I1.
+  const baseDate = fechaVisitaMadrid(c.service_start_date);
 
   // Construir las fechas teóricas del contrato y elegir las que caen en
   // la ventana [hoy, hoy + monthsAhead].
@@ -475,7 +478,8 @@ export async function generateEquipmentMaintenanceWindow(input: {
   // Construir fechas: firstDue, +periodicity, ... mientras quepan en la
   // ventana. Sin desbordar el día ni mover la hora de Madrid (auditoría I35).
   const candidates = serieEquipo({
-    primera: input.firstDue,
+    // Fecha sin hora → 09:00 de Madrid (superauditoría 2026-12-03, I1).
+    primera: fechaVisitaMadrid(input.firstDue),
     periodicidadMeses: input.periodicity_months,
     ahora: now,
     hasta: windowEnd,

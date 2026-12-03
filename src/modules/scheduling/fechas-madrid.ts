@@ -161,3 +161,49 @@ export function sumarMesesMadrid(instante: Date | string, meses: number): Date {
   if (!iso) throw new Error("Fecha no válida");
   return new Date(iso);
 }
+
+/**
+ * Hora por defecto de una visita que se programa solo con fecha
+ * (superauditoría 2026-12-03, I1). Antes una fecha sin hora se guardaba como
+ * medianoche UTC, que en Madrid son las 01:00 (invierno) o las 02:00 (verano),
+ * y así salía en la agenda y en el correo al cliente.
+ */
+export const HORA_VISITA_POR_DEFECTO = "09:00";
+
+const RE_SOLO_FECHA = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Instante de las 09:00 de Madrid del día indicado ("YYYY-MM-DD"). DST correcto. */
+export function nueveMadrid(clave: string): Date {
+  partirClave(clave); // valida
+  const iso = madridLocalToUtcISO(`${clave}T${HORA_VISITA_POR_DEFECTO}:00`);
+  if (!iso) throw new Error(`Clave de día no válida: ${clave}`);
+  return new Date(iso);
+}
+
+/**
+ * ¿El instante es una hora «sin fijar»? Son las que deja una fecha sin hora:
+ * exactamente las 00:00, 01:00 o 02:00 de Madrid (medianoche UTC, medianoche
+ * de Madrid o una de ellas arrastrada por `sumarMesesMadrid` al otro horario).
+ */
+export function esHoraSinFijar(instante: Date): boolean {
+  if (isNaN(instante.getTime())) return false;
+  if (instante.getUTCSeconds() !== 0 || instante.getUTCMilliseconds() !== 0) return false;
+  const p = madridParts(instante);
+  return p.minute === 0 && (p.hour === 0 || p.hour === 1 || p.hour === 2);
+}
+
+/**
+ * Fecha de una visita teórica: si llega solo la fecha ("YYYY-MM-DD") o un
+ * instante con la hora sin fijar, devuelve las 09:00 de Madrid de ese día; si
+ * trae una hora de verdad, la respeta. Fechas no válidas: se devuelven tal cual
+ * (Invalid Date) para que el llamador las descarte como hasta ahora.
+ */
+export function fechaVisitaMadrid(valor: string | Date): Date {
+  if (typeof valor === "string") {
+    const s = valor.trim();
+    if (RE_SOLO_FECHA.test(s)) return nueveMadrid(s);
+  }
+  const d = typeof valor === "string" ? new Date(valor) : new Date(valor.getTime());
+  if (isNaN(d.getTime())) return d;
+  return esHoraSinFijar(d) ? nueveMadrid(claveDiaMadrid(d)) : d;
+}

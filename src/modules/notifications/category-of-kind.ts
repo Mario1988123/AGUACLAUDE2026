@@ -44,6 +44,9 @@ export function categoryOfKind(kind: string): "alert" | "event" {
     // Mantenimientos — acciones requeridas
     "maintenance.tomorrow",
     "maintenance.customer_postponed",
+    // Visita cercana sin técnico y visita vencida sin cerrar (2026-12-03)
+    "maintenance.sin_tecnico",
+    "maintenance.vencida",
     // Wallet — validación pendiente
     "wallet.pending_validation",
     // Agenda — tareas asignadas/movidas

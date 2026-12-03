@@ -174,7 +174,21 @@ export async function GET(req: NextRequest) {
     tracker.error("avisos-pruebas", e);
   }
 
+  // Vigilante de crons (superauditoría 2026-12-03, I6): compara cron_runs con
+  // los horarios de vercel.json y avisa al superadmin de los que no se han
+  // ejecutado, se quedaron sin terminar o terminaron con errores.
+  let vigilante: Record<string, unknown> | null = null;
+  try {
+    const { revisarCrons } = await import("@/shared/lib/cron/vigilante");
+    const r = await revisarCrons();
+    vigilante = { revisados: r.revisados, problemas: r.problemas.length, avisados: r.avisados };
+    for (const err of r.errores) tracker.error("vigilante", new Error(err));
+  } catch (e) {
+    tracker.error("vigilante", e);
+  }
+
   const stats = {
+    vigilante,
     avisos_pruebas: avisosPruebas,
     punches_closed: punchesClosed,
     notified_users: notifiedUsers,

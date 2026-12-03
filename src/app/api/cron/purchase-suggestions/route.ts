@@ -1,6 +1,7 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { verifyCronAuth } from "@/shared/lib/auth/cron";
+import { startCronRun } from "@/shared/lib/cron/telemetry";
 import { recomputeSuggestionsForCompany } from "@/modules/warehouses/purchase-suggestions-actions";
 import { empresasConAvisosStockApagados } from "@/modules/notifications/avisos-desactivados";
 import {
@@ -21,6 +22,8 @@ export const maxDuration = 300;
 export async function GET(req: NextRequest) {
   const denied = verifyCronAuth(req);
   if (denied) return denied;
+  // Telemetría (superauditoría 2026-12-03, I6).
+  const tracker = await startCronRun("purchase-suggestions");
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const admin = createAdminClient() as any;
@@ -28,21 +31,23 @@ export async function GET(req: NextRequest) {
   // Empresas EN SERVICIO (trial o active): las pausadas y las de baja no
   // generan nada automático (Mario 2026-11-28). Falla cerrado.
   const enServicio = await empresasEnServicio(admin).catch((e) => {
-    console.error("[cron] empresas en servicio:", e);
+    tracker.error("empresas-en-servicio", e);
     return null;
   });
   if (!enServicio) {
+    await tracker.finish({ ok: false, summary: { abortado: MOTIVO_SIN_EMPRESAS } });
     return NextResponse.json({ ok: false, error: MOTIVO_SIN_EMPRESAS }, { status: 500 });
   }
   const EN = idsParaFiltro(enServicio);
 
   // Empresas con warehouses activo (o sin registro → asumir activo)
-  const { data: cms } = await admin
+  const { data: cms, error: errCms } = await admin
     .from("company_modules")
     .select("company_id")
     .eq("module_key", "warehouses")
     .eq("is_active", true)
     .in("company_id", EN);
+  if (errCms) tracker.error("modulos", errCms);
 
   // Empresas que apagaron los avisos de stock (Configuración → Notificaciones,
   // Mario 2026-11-26): ni se recalculan sugerencias ni se avisa.
@@ -84,10 +89,11 @@ export async function GET(req: NextRequest) {
         }
       }
     } catch (e) {
-      console.error("[cron purchase-suggestions]", companyId, e);
+      tracker.error(`empresa ${companyId}`, e);
     }
   }
 
+  await tracker.finish({ summary: { companies: companyIds.length, total_created: totalCreated } });
   return NextResponse.json({
     ok: true,
     stats: { companies: companyIds.length, total_created: totalCreated, per_company: perCompany },

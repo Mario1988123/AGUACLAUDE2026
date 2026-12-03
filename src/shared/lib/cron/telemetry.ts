@@ -47,9 +47,29 @@ export async function startCronRun(job: string): Promise<CronTracker> {
       console.error(`[cron:${job}] ${section}:`, msg);
     },
     async finish(opts?: { ok?: boolean; summary?: Record<string, unknown> }) {
-      if (!id) return;
       const duration_ms = Date.now() - startedAt;
       const ok = opts?.ok ?? errors.length === 0;
+      // Aviso al superadmin si el cron falla o acumula errores internos
+      // (superauditoría 2026-12-03, I6). Una vez por cron y día. Nunca rompe
+      // el cron.
+      if (!ok || errors.length > 0) {
+        try {
+          const { avisarSuperadminCron } = await import("./vigilante");
+          await avisarSuperadminCron(
+            job,
+            errors.length > 0
+              ? `terminó con ${errors.length} error(es) (${errors
+                  .slice(0, 3)
+                  .map((x) => x.section)
+                  .join(", ")})`
+              : "terminó con ok=false",
+            { errores: errors.slice(0, 20), resumen: opts?.summary ?? null },
+          );
+        } catch (e) {
+          console.error(`[cron:${job}] aviso al superadmin:`, errorMessage(e));
+        }
+      }
+      if (!id) return;
       try {
         await admin
           .from("cron_runs")

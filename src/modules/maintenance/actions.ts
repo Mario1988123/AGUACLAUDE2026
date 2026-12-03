@@ -13,6 +13,7 @@ import { awardPoints, getPointsSettings } from "@/modules/points/award";
 import { parseOrFriendly } from "@/shared/lib/zod-friendly";
 import { computeMaintenanceJobAlerts } from "./alerts";
 import { toActionError } from "@/shared/lib/actions/safe-error";
+import { nueveMadrid } from "@/modules/scheduling/fechas-madrid";
 import { cargarEquiposConModelo, modeloEquipoDisponible } from "@/modules/equipos-modelo/datos";
 import { alcanceObligatorio } from "@/modules/equipos-modelo/logica";
 import {
@@ -564,7 +565,11 @@ export async function createMaintenanceAction(input: unknown) {
     contract_id: parsed.contract_id || null,
     kind: parsed.kind,
     status: "scheduled",
-    scheduled_at: parsed.scheduled_at,
+    // Solo fecha → 09:00 de Madrid (superauditoría 2026-12-03, I1). Con hora,
+    // se respeta la elegida.
+    scheduled_at: /^\d{4}-\d{2}-\d{2}$/.test(parsed.scheduled_at.trim())
+      ? nueveMadrid(parsed.scheduled_at.trim()).toISOString()
+      : parsed.scheduled_at,
     technician_user_id: parsed.technician_user_id || null,
     is_charged: parsed.is_charged,
     charge_cents: parsed.charge_cents ?? null,
@@ -879,6 +884,28 @@ export async function completeMaintenanceAction(input: unknown) {
     },
     actor_user_id: session.user_id,
   });
+
+  // Siguiente revisión del equipo SIN contrato (superauditoría 2026-12-03,
+  // C1): sin esto el equipo se quedaba sin visita futura al cerrar la anual.
+  // Sirve igual para el parte clásico y el nuevo (los dos cierran por aquí).
+  // Fail-soft: la visita ya está cerrada; si falla, se registra y la oficina
+  // la puede programar a mano.
+  try {
+    const { programarSiguienteVisitaTrasCierre } = await import("./siguiente-visita");
+    const sig = await programarSiguienteVisitaTrasCierre(session.company_id, parsed.id, now);
+    if (sig.creada) {
+      await supabase.from("events").insert({
+        company_id: session.company_id,
+        subject_type: "maintenance",
+        subject_id: parsed.id,
+        kind: "maintenance.next_preprogrammed",
+        payload: { siguiente_id: sig.id, fecha: sig.fecha },
+        actor_user_id: session.user_id,
+      });
+    }
+  } catch (e) {
+    console.error("[completeMaintenance] siguiente visita:", e);
+  }
 
   // Puntos al técnico
   if (session.company_id) {

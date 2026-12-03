@@ -6,6 +6,7 @@ import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { requireSession } from "@/shared/lib/auth/session";
 import { toActionError } from "@/shared/lib/actions/safe-error";
 import { madridLocalToUtcISO } from "@/shared/lib/format-date";
+import { fechaVisitaMadrid } from "@/modules/scheduling/fechas-madrid";
 import {
   HORA_LLAMADA,
   descripcionLlamada,
@@ -638,7 +639,8 @@ export async function addCustomerEquipmentAction(input: {
         customer_equipment_id: equipmentId,
         kind: "contracted",
         status: "scheduled",
-        scheduled_at: new Date(input.next_maintenance_at).toISOString(),
+        // Fecha sin hora → 09:00 de Madrid (superauditoría 2026-12-03, I1).
+        scheduled_at: fechaVisitaMadrid(input.next_maintenance_at).toISOString(),
         notes: "Programado al registrar el equipo.",
       });
     } catch (e) {

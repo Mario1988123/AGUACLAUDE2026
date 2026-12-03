@@ -1,6 +1,7 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { verifyCronAuth } from "@/shared/lib/auth/cron";
+import { startCronRun } from "@/shared/lib/cron/telemetry";
 import { notifyByRoles } from "@/modules/notifications/notifier";
 import { sendViaSmtp } from "@/modules/mailing/smtp";
 import { sumarGastoGoogleUsd } from "@/shared/lib/google-maps/gasto";
@@ -33,6 +34,8 @@ const WARN_PCT = 0.8;
 export async function GET(req: NextRequest) {
   const denied = verifyCronAuth(req);
   if (denied) return denied;
+  // Telemetría (superauditoría 2026-12-03, I6).
+  const tracker = await startCronRun("gmaps-budget-alert");
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const admin = createAdminClient() as any;
@@ -40,10 +43,11 @@ export async function GET(req: NextRequest) {
   // Empresas EN SERVICIO (trial o active): las pausadas y las de baja no
   // generan nada automático (Mario 2026-11-28). Falla cerrado.
   const enServicio = await empresasEnServicio(admin).catch((e) => {
-    console.error("[cron] empresas en servicio:", e);
+    tracker.error("empresas-en-servicio", e);
     return null;
   });
   if (!enServicio) {
+    await tracker.finish({ ok: false, summary: { abortado: MOTIVO_SIN_EMPRESAS } });
     return NextResponse.json({ ok: false, error: MOTIVO_SIN_EMPRESAS }, { status: 500 });
   }
   const EN = idsParaFiltro(enServicio);
@@ -56,13 +60,14 @@ export async function GET(req: NextRequest) {
     skipped_already_sent: 0,
   };
 
-  const { data: companies } = await admin
+  const { data: companies, error: errCompanies } = await admin
     .from("companies")
     .select(
       "id, name, gmaps_mode, gmaps_monthly_cap_usd, gmaps_daily_cap_usd",
     )
     .neq("gmaps_mode", "disabled")
     .in("id", EN);
+  if (errCompanies) tracker.error("empresas", errCompanies);
 
   for (const c of (companies ?? []) as Array<{
     id: string;
@@ -178,7 +183,7 @@ export async function GET(req: NextRequest) {
           triggerEvent: "gmaps_budget_alert",
         });
       } catch (e) {
-        console.error("[gmaps-budget-alert] email failed", c.id, e);
+        tracker.error(`email ${c.id}`, e);
       }
     }
 
@@ -205,5 +210,6 @@ export async function GET(req: NextRequest) {
     }
   }
 
+  await tracker.finish({ summary: stats });
   return NextResponse.json({ ok: true, stats });
 }

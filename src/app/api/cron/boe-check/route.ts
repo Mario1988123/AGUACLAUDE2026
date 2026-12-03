@@ -1,6 +1,7 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { verifyCronAuth } from "@/shared/lib/auth/cron";
+import { startCronRun } from "@/shared/lib/cron/telemetry";
 import {
   MOTIVO_SIN_EMPRESAS,
   empresasEnServicio,
@@ -112,6 +113,9 @@ function extractBoeId(item: { link: string; guid: string }): string | null {
 export async function GET(req: NextRequest) {
   const denied = verifyCronAuth(req);
   if (denied) return denied;
+  // Telemetría (superauditoría 2026-12-03, I6): sin registro en cron_runs el
+  // vigilante del cron horario no podía saber si este cron se ejecutaba.
+  const tracker = await startCronRun("boe-check");
 
   let inserted = 0;
   let total = 0;
@@ -131,10 +135,11 @@ export async function GET(req: NextRequest) {
   // Empresas EN SERVICIO (trial o active): las pausadas y las de baja no
   // generan nada automático (Mario 2026-11-28). Falla cerrado.
   const enServicio = await empresasEnServicio(admin).catch((e) => {
-    console.error("[cron] empresas en servicio:", e);
+    tracker.error("empresas-en-servicio", e);
     return null;
   });
   if (!enServicio) {
+    await tracker.finish({ ok: false, summary: { abortado: MOTIVO_SIN_EMPRESAS } });
     return NextResponse.json({ ok: false, error: MOTIVO_SIN_EMPRESAS }, { status: 500 });
   }
   const EN = idsParaFiltro(enServicio);
@@ -181,7 +186,7 @@ export async function GET(req: NextRequest) {
         if (r.error) {
           // Conflict en boe_id → ya está, no contamos
           if (!/duplicate|unique/i.test(r.error.message ?? "")) {
-            console.error("[boe-check insert]", r.error.message);
+            tracker.error("insert", new Error(r.error.message));
           }
           continue;
         }
@@ -220,16 +225,19 @@ export async function GET(req: NextRequest) {
               }
             }
           } catch (e) {
-            console.error("[boe-check notify]", e);
+            tracker.error("notify", e);
           }
         }
       }
       break; // un feed válido es suficiente
     } catch (e) {
-      console.error("[boe-check fetch]", url, e);
+      tracker.error(`fetch ${url}`, e);
     }
   }
 
+  // Ningún feed válido: se registra como error para que el vigilante avise.
+  if (!usedFeed) tracker.error("feeds", new Error("Ningún feed del BOE respondió"));
+  await tracker.finish({ summary: { feed: usedFeed, total, inserted, notified } });
   return NextResponse.json({
     ok: true,
     stats: { feed: usedFeed, total, inserted, notified },

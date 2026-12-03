@@ -7,6 +7,18 @@ import { renderTemplate, buildEmailHtml } from "@/modules/mailing/templates";
 import { getSystemTemplateByKey } from "@/modules/mailing/system-templates";
 import { ensureConfirmationToken } from "@/modules/maintenance/public-confirmation-actions";
 import { startCronRun } from "@/shared/lib/cron/telemetry";
+import { notifyByRoles } from "@/modules/notifications/notifier";
+import {
+  ESTADOS_SIN_CERRAR,
+  KIND_SIN_TECNICO,
+  KIND_VENCIDA,
+  ROLES_OFICINA_MANT,
+  destinoRecordatorio,
+  pendientesDeAviso,
+  tituloSinTecnico,
+  tituloVencida,
+} from "@/modules/maintenance/avisos-visitas";
+import { inicioDiaMadridUtc } from "@/modules/scheduling/fechas-madrid";
 import {
   MOTIVO_SIN_EMPRESAS,
   empresasEnServicio,
@@ -40,6 +52,10 @@ export const maxDuration = 300;
  * Idempotente: cada job tiene `customer_reminder_sent_at` y
  * `customer_day_before_sent_at` que evitan duplicados.
  *
+ * Sin técnico asignado NO se escribe al cliente (superauditoría 2026-12-03,
+ * I2): en su lugar se avisa a administración y dirección técnica una sola vez
+ * por visita. Además, aviso de visitas vencidas sin cerrar (una vez por visita).
+ *
  * Auth: header `x-cron-secret` o `Authorization: Bearer CRON_SECRET`.
  */
 export async function GET(req: NextRequest) {
@@ -49,7 +65,15 @@ export async function GET(req: NextRequest) {
   const tracker = await startCronRun("maintenance-reminders");
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const admin = createAdminClient() as any;
-  const stats = { confirm_request: 0, day_before: 0, errors: 0 };
+  const stats = {
+    confirm_request: 0,
+    day_before: 0,
+    errors: 0,
+    sin_tecnico_avisadas: 0,
+    vencidas_avisadas: 0,
+  };
+  // Visitas sin técnico que se avisarán a la oficina (de las dos secciones).
+  const sinTecnico: Array<{ id: string; company_id: string; scheduled_at: string }> = [];
   // Empresas EN SERVICIO (trial o active): las pausadas y las de baja no
   // generan nada automático (Mario 2026-11-28). Falla cerrado.
   const enServicio = await empresasEnServicio(admin).catch((e) => {
@@ -88,6 +112,10 @@ export async function GET(req: NextRequest) {
       technician_user_id: string | null;
     }>) {
       if (maintenanceDisabled.has(j.company_id)) continue;
+      if (destinoRecordatorio(j) === "oficina_sin_tecnico") {
+        sinTecnico.push(j);
+        continue;
+      }
       const sent = await sendMaintenanceReminder(
         admin,
         j,
@@ -130,6 +158,10 @@ export async function GET(req: NextRequest) {
       technician_user_id: string | null;
     }>) {
       if (maintenanceDisabled.has(j.company_id)) continue;
+      if (destinoRecordatorio(j) === "oficina_sin_tecnico") {
+        sinTecnico.push(j);
+        continue;
+      }
       const sent = await sendMaintenanceReminder(
         admin,
         j,
@@ -149,8 +181,91 @@ export async function GET(req: NextRequest) {
     tracker.error("day-before", e);
   }
 
+  // === 3) Visitas a 14 días o mañana SIN técnico → aviso a la oficina ===
+  try {
+    stats.sin_tecnico_avisadas = await avisarOficinaUnaVez(
+      admin,
+      KIND_SIN_TECNICO,
+      sinTecnico,
+      tituloSinTecnico,
+      "Asigna un técnico. Al cliente no se le escribe hasta que tenga técnico.",
+    );
+  } catch (e) {
+    tracker.error("sin-tecnico", e);
+  }
+
+  // === 4) Visitas vencidas sin cerrar → aviso a la oficina (una vez) ===
+  try {
+    const hoy = inicioDiaMadridUtc(claveDiaMadrid(new Date()));
+    const { data: vencidas, error: errV } = await admin
+      .from("maintenance_jobs")
+      .select("id, company_id, scheduled_at")
+      .in("status", ESTADOS_SIN_CERRAR)
+      .lt("scheduled_at", hoy)
+      .in("company_id", EN)
+      .order("scheduled_at", { ascending: true })
+      .limit(500);
+    if (errV) throw new Error(errV.message);
+    const filas = ((vencidas ?? []) as Array<{ id: string; company_id: string; scheduled_at: string }>)
+      .filter((j) => !maintenanceDisabled.has(j.company_id));
+    stats.vencidas_avisadas = await avisarOficinaUnaVez(
+      admin,
+      KIND_VENCIDA,
+      filas,
+      tituloVencida,
+      "Ciérrala, reprográmala o cancélala.",
+    );
+  } catch (e) {
+    tracker.error("vencidas", e);
+  }
+
   await tracker.finish({ summary: stats });
   return NextResponse.json({ ok: true, stats });
+}
+
+/**
+ * Avisa a administración y dirección técnica de cada visita UNA sola vez: si
+ * ya existe una notificación de ese tipo para la visita (de cualquier día), no
+ * se repite. Devuelve cuántas visitas se han avisado.
+ */
+async function avisarOficinaUnaVez(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  admin: any,
+  kind: string,
+  visitas: Array<{ id: string; company_id: string; scheduled_at: string }>,
+  titulo: (scheduledAt: string) => string,
+  cuerpo: string,
+): Promise<number> {
+  if (visitas.length === 0) return 0;
+  const ids = visitas.map((v) => v.id);
+  const ya: Array<string | null> = [];
+  for (let i = 0; i < ids.length; i += 100) {
+    const { data, error } = await admin
+      .from("notifications")
+      .select("subject_id")
+      .eq("kind", kind)
+      .in("subject_id", ids.slice(i, i + 100));
+    // Sin poder comprobar no se avisa: mejor un aviso de menos que repetidos.
+    if (error) throw new Error(error.message);
+    for (const r of (data ?? []) as Array<{ subject_id: string | null }>) ya.push(r.subject_id);
+  }
+  const pendientes = new Set(pendientesDeAviso(ids, ya));
+  let n = 0;
+  for (const v of visitas) {
+    if (!pendientes.has(v.id)) continue;
+    pendientes.delete(v.id);
+    await notifyByRoles(v.company_id, ROLES_OFICINA_MANT, {
+      kind,
+      severity: "warning",
+      title: titulo(v.scheduled_at),
+      body: cuerpo,
+      subject_type: "maintenance",
+      subject_id: v.id,
+      action_url: `/mantenimientos/${v.id}`,
+    });
+    n++;
+  }
+  return n;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

@@ -14,8 +14,10 @@ import { fetchAllRows } from "@/shared/lib/supabase/fetch-all";
 import { registrarCuotaMensualContrato } from "@/modules/invoices/create-core";
 import { madridHour, madridLocalToUtcISO } from "@/shared/lib/format-date";
 import {
+  claveDiaMadrid,
   diaMananaCron,
   diaReferenciaCron,
+  nueveMadrid,
   rangoDiaMadridUtc,
   sumarDiasClave,
 } from "@/modules/scheduling/fechas-madrid";
@@ -68,6 +70,8 @@ export async function GET(req: NextRequest) {
     leads_aviso_comercial: 0,
     leads_resumen_admin: 0,
     installations_tomorrow: 0,
+    installation_reminder_email: 0,
+    installation_reminder_whatsapp: 0,
     maintenance_tomorrow: 0,
     stock_low: 0,
     contracts_activated_today: 0,
@@ -315,7 +319,7 @@ export async function GET(req: NextRequest) {
       }
     }
   } catch (e) {
-    console.error("[cron daily] schedule incidents failed:", e);
+    tracker.error("schedule incidents failed", e);
   }
 
   // 0) Contratos con service_start_date <= hoy y status=signed → activar y
@@ -433,105 +437,21 @@ export async function GET(req: NextRequest) {
     }
     stats.installations_tomorrow += 1;
 
-    // Email recordatorio al cliente (víspera) con datos de la cita.
-    // Fail-soft: si falta plantilla o cliente sin email, no rompe el cron.
+    // Recordatorio de la víspera al cliente (correo y WhatsApp). Antes el
+    // embed del instalador a auth.users fallaba y se saltaba en silencio
+    // (superauditoría 2026-12-03, I5). Idempotente por instalación y día.
     try {
-      const { data: instFull } = await admin
-        .from("installations")
-        .select(
-          `customer_id, address_id, installer:installer_user_id(full_name, phone)`,
-        )
-        .eq("id", inst.id)
-        .maybeSingle();
-      if (!instFull?.customer_id) continue;
-
-      const { data: cust } = await admin
-        .from("customers")
-        .select("email, first_name, last_name, legal_name, trade_name, party_kind")
-        .eq("id", instFull.customer_id)
-        .maybeSingle();
-      if (!cust?.email) continue;
-
-      let address = "";
-      if (instFull.address_id) {
-        const { data: addr } = await admin
-          .from("addresses")
-          .select("street_type, street, street_number, city")
-          .eq("id", instFull.address_id)
-          .maybeSingle();
-        if (addr) {
-          address = `${addr.street_type ?? ""} ${addr.street ?? ""} ${addr.street_number ?? ""}, ${addr.city ?? ""}`.trim();
-        }
+      const { enviarRecordatorioInstalacionCliente } = await import(
+        "@/modules/installations/recordatorio-cliente"
+      );
+      const r = await enviarRecordatorioInstalacionCliente(admin, inst, tomorrowKey, time);
+      for (const f of r.errores) {
+        tracker.error(`installation-reminder ${f.seccion} ${inst.id}`, f.error);
       }
-
-      const installer = instFull.installer as {
-        full_name?: string;
-        phone?: string;
-      } | null;
-      const customerFirstName =
-        cust.party_kind === "company"
-          ? cust.trade_name ?? cust.legal_name ?? "Cliente"
-          : cust.first_name ?? "Cliente";
-
-      // Envío SIN sesión: sendTransactionalEmail exige requireSession() y en
-      // el cron lanzaba siempre, así que este recordatorio no salía nunca.
-      // El fallo del correo NO debe impedir el WhatsApp de abajo.
-      try {
-        const { enviarCorreoAutomatico } = await import(
-          "@/modules/mailing/envio-automatico"
-        );
-        const r = await enviarCorreoAutomatico({
-          companyId: inst.company_id,
-          templateKey: "installation_reminder",
-          toEmail: cust.email,
-          toName: customerFirstName,
-          customerId: instFull.customer_id,
-          variables: {
-            customer_first_name: customerFirstName,
-            appointment_date: inst.scheduled_at,
-            appointment_time: time,
-            customer_address: address || "—",
-            technician_name: installer?.full_name ?? "Nuestro técnico",
-            technician_phone: installer?.phone ?? "—",
-          },
-          triggerEvent: "appointment_reminder",
-          relatedType: "installation",
-          relatedId: inst.id,
-        });
-        if (!r.ok) {
-          console.error("[cron/daily] installation_reminder email:", r.error);
-        }
-      } catch (e) {
-        console.error("[cron/daily] installation_reminder email failed:", e);
-      }
-
-      // WhatsApp paralelo (si hay phone + Twilio configurado)
-      try {
-        const { data: phoneRow } = await admin
-          .from("customers")
-          .select("phone_primary")
-          .eq("id", instFull.customer_id)
-          .maybeSingle();
-        if (phoneRow?.phone_primary) {
-          const { isWhatsAppConfigured, sendWhatsApp } = await import(
-            "@/modules/mailing/whatsapp"
-          );
-          if (isWhatsAppConfigured()) {
-            const fullDate = new Date(inst.scheduled_at).toLocaleDateString(
-              "es-ES",
-              { day: "numeric", month: "long" },
-            );
-            await sendWhatsApp({
-              to_phone: phoneRow.phone_primary,
-              body: `Hola ${customerFirstName} 👋\n\nTe recordamos que *mañana ${fullDate} a las ${time}* tenemos tu instalación.\n\n📍 ${address || "Tu dirección"}\n👷 ${installer?.full_name ?? "Nuestro técnico"}\n\n¡Hasta mañana!`,
-            });
-          }
-        }
-      } catch (e) {
-        console.error("[cron/daily] installation_reminder whatsapp failed:", e);
-      }
+      if (r.correo === "ok") stats.installation_reminder_email += 1;
+      if (r.whatsapp === "ok") stats.installation_reminder_whatsapp += 1;
     } catch (e) {
-      console.error("[cron/daily] installation_reminder email failed:", e);
+      tracker.error(`installation-reminder ${inst.id}`, e);
     }
   }
 
@@ -669,7 +589,7 @@ export async function GET(req: NextRequest) {
     geocodeStats.failed = r.failed;
     geocodeStats.exhausted = r.exhausted;
   } catch (e) {
-    console.error("[cron/daily] geocode backlog failed:", e);
+    tracker.error("geocode backlog failed", e);
   }
 
   // 4a-bis) Extender ventana de mantenimientos preprogrammed para todos los
@@ -733,7 +653,7 @@ export async function GET(req: NextRequest) {
       else stockAlertsStats.failed += 1;
     }
   } catch (e) {
-    console.error("[cron/daily] stock alerts recompute failed:", e);
+    tracker.error("stock alerts recompute failed", e);
   }
 
   // Procesar cola Verifactu pendiente (envíos a AEAT). En Vercel Hobby
@@ -780,7 +700,7 @@ export async function GET(req: NextRequest) {
       }
     }
   } catch (e) {
-    console.error("[cron/daily] verifactu queue failed:", e);
+    tracker.error("verifactu queue failed", e);
   }
 
   // GoCardless — reintentar pagos fallidos + webhook events no procesados
@@ -798,7 +718,7 @@ export async function GET(req: NextRequest) {
     // pasado en el banco (no generan nada) y perderlos descuadraría cobros.
     gcRetry.webhooks = await retryFailedWebhookEvents();
   } catch (e) {
-    console.error("[cron/daily] gocardless retry failed:", e);
+    tracker.error("gocardless retry failed", e);
   }
 
   // SLA INCIDENCIAS — escalado progresivo (decisión usuario 2026-05-10):
@@ -926,7 +846,7 @@ export async function GET(req: NextRequest) {
               );
               await sendIncidentEmailFromCron(inc.id, "incident_sla_warning");
             } catch (e) {
-              console.error("[cron/daily] sla email failed:", e);
+              tracker.error("sla email failed", e);
             }
           }
         } catch {
@@ -935,7 +855,7 @@ export async function GET(req: NextRequest) {
       }
     }
   } catch (e) {
-    console.error("[cron/daily] SLA escalation:", e);
+    tracker.error("SLA escalation", e);
   }
 
   // ============================================================================
@@ -1028,7 +948,7 @@ export async function GET(req: NextRequest) {
       ).catch(() => null);
     }
   } catch (e) {
-    console.error("[cron/daily] points cycles pending failed:", e);
+    tracker.error("points cycles pending failed", e);
   }
 
   // ============================================================================
@@ -1047,7 +967,7 @@ export async function GET(req: NextRequest) {
       .select("id");
     mailingPurged = ((r.data ?? []) as Array<unknown>).length;
   } catch (e) {
-    console.error("[cron/daily] mailing purge failed:", e);
+    tracker.error("mailing purge failed", e);
   }
 
   // ============================================================================
@@ -1081,7 +1001,7 @@ export async function GET(req: NextRequest) {
       .select("id");
     phase2.proposals_expired = ((expired ?? []) as Array<unknown>).length;
   } catch (e) {
-    console.error("[phase2/expire-proposals]", e);
+    tracker.error("phase2/expire-proposals", e);
   }
 
   // P2-B) Notificar al comercial propuestas sent >7d sin respuesta (una vez)
@@ -1125,7 +1045,7 @@ export async function GET(req: NextRequest) {
       }
     }
   } catch (e) {
-    console.error("[phase2/followup]", e);
+    tracker.error("phase2/followup", e);
   }
 
   // P2-C) Marcar pruebas gratuitas caducadas (expires_at < hoy, status installed)
@@ -1161,7 +1081,7 @@ export async function GET(req: NextRequest) {
       }
     }
   } catch (e) {
-    console.error("[phase2/free-trials-expire]", e);
+    tracker.error("phase2/free-trials-expire", e);
   }
 
   // P2-D) Programar siguiente mantenimiento para contratos activos con
@@ -1212,10 +1132,12 @@ export async function GET(req: NextRequest) {
         ?? todayDate2;
       // +6 meses sin desbordar (31-ago → 28-feb, no 3-mar) y conservando la
       // hora de Madrid (auditoría I35).
-      const next = sumarMesesMadrid(baseDate, 6);
+      // Visita teórica: solo cuenta el día; va a las 09:00 de Madrid
+      // (superauditoría 2026-12-03, I1; antes 01:00/02:00 o la hora del cron).
+      let next = nueveMadrid(claveDiaMadrid(sumarMesesMadrid(baseDate, 6)));
       if (next < new Date()) {
         // Si por fechas raras quedaría en el pasado, lo programamos en +14d.
-        next.setTime(Date.now() + 14 * 86400000);
+        next = nueveMadrid(sumarDiasClave(diaReferenciaCron(), 14));
       }
       const { error: errNext } = await admin.from("maintenance_jobs").insert({
         company_id: c.company_id,
@@ -1230,7 +1152,7 @@ export async function GET(req: NextRequest) {
       else phase2.next_maintenance_scheduled += 1;
     }
   } catch (e) {
-    console.error("[phase2/next-maintenance]", e);
+    tracker.error("phase2/next-maintenance", e);
   }
 
   // P2-E) Avisar de instalaciones del día que siguen in_progress después de
@@ -1276,7 +1198,7 @@ export async function GET(req: NextRequest) {
       }
     }
   } catch (e) {
-    console.error("[phase2/installations-forgotten]", e);
+    tracker.error("phase2/installations-forgotten", e);
   }
 
   // SCRAPER PRECIOS AGUA — solo el día 1 del mes
@@ -1291,7 +1213,7 @@ export async function GET(req: NextRequest) {
       scraperStats = await refreshAllScraperPrices(adminCli, undefined, enServicio);
       console.log(`[cron/daily] savings scraper:`, scraperStats);
     } catch (e) {
-      console.error("[cron/daily] savings scraper failed:", e);
+      tracker.error("savings scraper failed", e);
     }
   }
 
@@ -1395,7 +1317,7 @@ export async function GET(req: NextRequest) {
         }
       }
     } catch (e) {
-      console.error("[phase2/monthly-invoicing]", e);
+      tracker.error("phase2/monthly-invoicing", e);
     }
   }
 
@@ -1433,11 +1355,11 @@ export async function GET(req: NextRequest) {
           if (!r.ok) rrssAuto.errors += 1;
         } catch (e) {
           rrssAuto.errors += 1;
-          console.error("[cron/daily] rrss auto-generate failed for", ss.company_id, e);
+          tracker.error(`rrss auto-generate failed for ${ss.company_id}`, e);
         }
       }
     } catch (e) {
-      console.error("[cron/daily] rrss outer failed:", e);
+      tracker.error("rrss outer failed", e);
     }
   }
 
@@ -1469,12 +1391,12 @@ export async function GET(req: NextRequest) {
         walletReconcile.payments_propagated += r.payments_propagated;
         walletReconcile.errors += r.errors.length;
       } catch (e) {
-        console.error("[cron/daily] wallet reconcile failed for", c.id, e);
+        tracker.error(`wallet reconcile failed for ${c.id}`, e);
         walletReconcile.errors += 1;
       }
     }
   } catch (e) {
-    console.error("[cron/daily] wallet reconcile outer failed:", e);
+    tracker.error("wallet reconcile outer failed", e);
   }
 
   // ============================================================================
@@ -1557,11 +1479,11 @@ export async function GET(req: NextRequest) {
         }
       } catch (e) {
         pausedMaintenance.errors += 1;
-        console.error("[cron/daily] paused-rental maintenance failed:", e);
+        tracker.error("paused-rental maintenance failed", e);
       }
     }
   } catch (e) {
-    console.error("[cron/daily] paused-rental scan outer failed:", e);
+    tracker.error("paused-rental scan outer failed", e);
   }
 
   // ============================================================================
@@ -1612,12 +1534,12 @@ export async function GET(req: NextRequest) {
           }
         }
       } catch (e) {
-        console.error("[cron/daily] sales reconcile failed for", c.id, e);
+        tracker.error(`sales reconcile failed for ${c.id}`, e);
         salesReconcile.errors += 1;
       }
     }
   } catch (e) {
-    console.error("[cron/daily] sales reconcile outer failed:", e);
+    tracker.error("sales reconcile outer failed", e);
   }
 
   // ===== Score CHURN: movido a /api/cron/churn (auditoría 2026-10-01, C2) =====
