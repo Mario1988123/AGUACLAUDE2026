@@ -14,18 +14,12 @@ import { fetchAllRows } from "@/shared/lib/supabase/fetch-all";
 import { registrarCuotaMensualContrato } from "@/modules/invoices/create-core";
 import { madridHour, madridLocalToUtcISO } from "@/shared/lib/format-date";
 import {
-  claveDiaMadrid,
   diaMananaCron,
   diaReferenciaCron,
-  nueveMadrid,
   rangoDiaMadridUtc,
   sumarDiasClave,
 } from "@/modules/scheduling/fechas-madrid";
-import {
-  mesMadrid,
-  sumarMesesClave,
-  sumarMesesMadrid,
-} from "@/modules/scheduling/fechas-madrid";
+import { mesMadrid, sumarMesesClave } from "@/modules/scheduling/fechas-madrid";
 import { caminoDeContrato } from "@/modules/mant-por-maquina/datos";
 
 export const dynamic = "force-dynamic";
@@ -497,81 +491,50 @@ export async function GET(req: NextRequest) {
   }
 
   // 4) Stock bajo --------------------------------------------------------------
-  const { data: stocks } = await admin.rpc("get_low_stock_products");
-  // Si no existe la RPC, hacemos query manual
-  let lowStockRows: Array<{
-    company_id: string;
-    product_id: string;
-    name: string;
-    quantity: number;
-    stock_min: number;
-  }> = [];
-  if (Array.isArray(stocks)) {
-    lowStockRows = stocks as typeof lowStockRows;
-  } else {
-    const { data: prods } = await admin
-      .from("products")
-      .select("id, company_id, name, stock_min")
-      .eq("stock_managed", true)
-      .is("deleted_at", null)
-      .in("company_id", EN);
-    for (const p of (prods ?? []) as Array<{
-      id: string;
-      company_id: string;
-      name: string;
-      stock_min: number;
-    }>) {
-      const { data: ws } = await admin
-        .from("warehouse_stock")
-        .select("quantity")
-        .eq("product_id", p.id);
-      const total = ((ws ?? []) as Array<{ quantity: number }>).reduce(
-        (s, r) => s + r.quantity,
-        0,
-      );
-      if (total <= p.stock_min) {
-        lowStockRows.push({
-          company_id: p.company_id,
-          product_id: p.id,
-          name: p.name,
-          quantity: total,
-          stock_min: p.stock_min,
+  // Superauditoría 2026-12-03, I7: solo productos con mínimo > 0 y existencias
+  // por debajo; una vez por producto hasta que se reponga; lectura en lote
+  // (la RPC get_low_stock_products no existe en producción y ya no se llama).
+  try {
+    const { calcularAvisosStockBajo, guardarMarcasStockBajo } = await import(
+      "@/modules/warehouses/aviso-stock-bajo"
+    );
+    // EN ya deja fuera las empresas que no están en servicio.
+    const apagadas = new Set<string>([...offAvisosStock, ...offWarehouses]);
+    const { plan, conMarca } = await calcularAvisosStockBajo(admin, EN, apagadas);
+    const avisados: string[] = [];
+    for (const ls of plan.avisar) {
+      if (fueraDeTiempo("stock-low")) break;
+      try {
+        if (!conMarca) {
+          // Sin la migración 20261203160000: deduplicación de 24 h de antes.
+          const since = new Date(Date.now() - 24 * 3600 * 1000);
+          const { count } = await admin
+            .from("notifications")
+            .select("id", { count: "exact", head: true })
+            .eq("company_id", ls.company_id)
+            .eq("kind", "stock.low")
+            .eq("subject_id", ls.product_id)
+            .gte("created_at", since.toISOString());
+          if ((count ?? 0) > 0) continue;
+        }
+        await notifyByRoles(ls.company_id, ["company_admin", "technical_director"], {
+          kind: "stock.low",
+          severity: "warning",
+          title: "Stock bajo",
+          body: `${ls.name}: ${ls.quantity}/${ls.stock_min} mín.`,
+          subject_type: "product",
+          subject_id: ls.product_id,
+          action_url: `/productos/${ls.product_id}`,
         });
+        avisados.push(ls.product_id);
+        stats.stock_low += 1;
+      } catch (e) {
+        tracker.error("stock-low/aviso", e);
       }
     }
-  }
-
-  for (const ls of lowStockRows) {
-    if (fueraDeTiempo("stock-low")) break;
-    if (offWarehouses.has(ls.company_id)) continue;
-    if (offAvisosStock.has(ls.company_id)) continue;
-    if (!enServicio.has(ls.company_id)) continue;
-    try {
-      // Idempotencia: solo notifica si no ha habido otra notif del mismo producto en 24h
-      const since = new Date();
-      since.setHours(since.getHours() - 24);
-      const { count } = await admin
-        .from("notifications")
-        .select("id", { count: "exact", head: true })
-        .eq("company_id", ls.company_id)
-        .eq("kind", "stock.low")
-        .eq("subject_id", ls.product_id)
-        .gte("created_at", since.toISOString());
-      if ((count ?? 0) > 0) continue;
-
-      await notifyByRoles(ls.company_id, ["company_admin", "technical_director"], {
-        kind: "stock.low",
-        severity: "warning",
-        title: "Stock bajo",
-        body: `${ls.name}: ${ls.quantity}/${ls.stock_min} mín.`,
-        subject_type: "product",
-        subject_id: ls.product_id,
-        action_url: `/productos/${ls.product_id}`,
-      });
-      stats.stock_low += 1;
-    } catch {
-      /* no-op */
-    }
+    if (conMarca) await guardarMarcasStockBajo(admin, avisados, plan.limpiar);
+  } catch (e) {
+    tracker.error("stock-low", e);
   }
 
   // 4a-ter) Procesar backlog de geocoding: direcciones sin lat/lng que
@@ -1084,69 +1047,105 @@ export async function GET(req: NextRequest) {
     tracker.error("phase2/free-trials-expire", e);
   }
 
-  // P2-D) Programar siguiente mantenimiento para contratos activos con
-  // maintenance_included que no tengan job futuro programado.
+  // P2-D) Siguiente visita de los contratos «por contrato» con mantenimiento
+  // incluido que se han quedado sin ninguna visita viva. Respeta la regla de
+  // cobertura y la periodicidad del contrato, como la serie 4a-bis
+  // (superauditoría 2026-12-03, I4; antes: cada 6 meses fijos y sin fin).
   try {
-    const todayDate2 = rangoDiaMadridUtc(diaReferenciaCron()).desde;
-    const { data: activeContracts } = await admin
+    const { decidirVisitaContratoP2D } = await import(
+      "@/modules/maintenance/siguiente-visita-contrato"
+    );
+    const { equipoMantenimientoDeContrato } = await import(
+      "@/modules/maintenance/auto-schedule"
+    );
+    const { data: activeContracts, error: errP2d } = await admin
       .from("contracts")
-      .select("id, company_id, customer_id, service_start_date")
+      .select(
+        "id, company_id, customer_id, service_start_date, maintenance_periodicity_months, maintenance_months_included, duration_months",
+      )
       .in("company_id", EN)
       .eq("status", "active")
       .eq("maintenance_included", true)
       .is("deleted_at", null);
+    if (errP2d) throw new Error(errP2d.message);
     for (const c of (activeContracts ?? []) as Array<{
       id: string;
       company_id: string;
       customer_id: string;
       service_start_date: string | null;
+      maintenance_periodicity_months: number | null;
+      maintenance_months_included: number | null;
+      duration_months: number | null;
     }>) {
       if (fueraDeTiempo("next-maintenance")) break;
       if (offMaintenance.has(c.company_id)) continue;
-      // ¿Tiene job futuro? Incluimos 'preprogrammed' y 'needs_callback' además
-      // de scheduled/in_progress: el bloque 4a-bis (ensureMaintenanceWindow) ya
-      // crea jobs 'preprogrammed' 12 meses por delante. Sin esto, P2-D no los
-      // veía y DUPLICABA con un job 'scheduled' (doble programación).
-      const { count } = await admin
+      // Salidas baratas antes de leer nada más.
+      if (!c.maintenance_periodicity_months || !c.service_start_date) continue;
+      // Viva de CUALQUIER fecha (también la vencida sin cerrar): no duplicar.
+      const { count: vivas, error: errVivas } = await admin
         .from("maintenance_jobs")
         .select("id", { count: "exact", head: true })
         .eq("contract_id", c.id)
-        .in("status", ["scheduled", "in_progress", "preprogrammed", "needs_callback"])
-        .gte("scheduled_at", todayDate2);
-      if ((count ?? 0) > 0) continue;
+        .in("status", ["preprogrammed", "needs_callback", "scheduled", "in_progress", "rescheduled"]);
+      if (errVivas) {
+        tracker.error("next-maintenance/vivas", new Error(errVivas.message));
+        continue;
+      }
+      if ((vivas ?? 0) > 0) continue;
       // Mantenimiento por máquina (2026-12-02): esos contratos ya programan
       // la serie de cada máquina (4a-bis) con sus propias condiciones; aquí
       // se crearía una visita sin máquina fuera de ellas. Solo los de siempre.
       if ((await caminoDeContrato(admin, c.id)) !== "por_contrato") continue;
-      // Crear próximo job a 6 meses del último completado (o desde service_start_date).
-      const { data: last } = await admin
+      const { data: consumidas, error: errCons } = await admin
         .from("maintenance_jobs")
-        .select("completed_at")
+        .select("completed_at, scheduled_at")
         .eq("contract_id", c.id)
-        .eq("status", "completed")
-        .order("completed_at", { ascending: false })
-        .limit(1)
-        .maybeSingle();
-      const baseDate = (last as { completed_at: string | null } | null)?.completed_at
-        ?? c.service_start_date
-        ?? todayDate2;
-      // +6 meses sin desbordar (31-ago → 28-feb, no 3-mar) y conservando la
-      // hora de Madrid (auditoría I35).
-      // Visita teórica: solo cuenta el día; va a las 09:00 de Madrid
-      // (superauditoría 2026-12-03, I1; antes 01:00/02:00 o la hora del cron).
-      let next = nueveMadrid(claveDiaMadrid(sumarMesesMadrid(baseDate, 6)));
-      if (next < new Date()) {
-        // Si por fechas raras quedaría en el pasado, lo programamos en +14d.
-        next = nueveMadrid(sumarDiasClave(diaReferenciaCron(), 14));
+        .eq("kind", "contracted")
+        .in("status", ["completed", "cancelled"]);
+      if (errCons) {
+        tracker.error("next-maintenance/consumidas", new Error(errCons.message));
+        continue;
       }
+      const filas = (consumidas ?? []) as Array<{
+        completed_at: string | null;
+        scheduled_at: string | null;
+      }>;
+      const ultima = filas
+        .map((f) => f.completed_at ?? f.scheduled_at)
+        .filter((x): x is string => !!x)
+        .sort()
+        .pop() ?? null;
+      const { data: cli } = await admin
+        .from("customers")
+        .select("is_active")
+        .eq("id", c.customer_id)
+        .maybeSingle();
+      const decision = decidirVisitaContratoP2D({
+        periodicidadMeses: c.maintenance_periodicity_months,
+        mesesIncluidos: c.maintenance_months_included,
+        duracionMeses: c.duration_months,
+        inicioServicio: c.service_start_date,
+        clienteActivo: (cli as { is_active: boolean | null } | null)?.is_active !== false,
+        visitasVivas: vivas ?? 0,
+        visitasConsumidas: filas.length,
+        ultimaConsumida: ultima,
+      });
+      if (!decision.crear) continue;
+      // El equipo que lleva el mantenimiento (nunca un Horeca ni un extra).
+      const equipo = await equipoMantenimientoDeContrato(admin, c);
+      if (equipo.sinMantenimiento) continue;
+      // [decide] 'preprogrammed' (por confirmar) y sin técnico, como la serie
+      // 4a-bis y la siguiente visita sin contrato: la oficina la confirma.
       const { error: errNext } = await admin.from("maintenance_jobs").insert({
         company_id: c.company_id,
         customer_id: c.customer_id,
+        customer_equipment_id: equipo.id,
         contract_id: c.id,
         kind: "contracted",
-        status: "scheduled",
-        scheduled_at: next.toISOString(),
-        original_scheduled_at: next.toISOString(),
+        status: "preprogrammed",
+        scheduled_at: decision.fecha.toISOString(),
+        original_scheduled_at: decision.fecha.toISOString(),
+        is_charged: false,
       });
       if (errNext) tracker.error("next-maintenance", new Error(errNext.message));
       else phase2.next_maintenance_scheduled += 1;

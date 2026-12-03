@@ -207,3 +207,17 @@ export function fechaVisitaMadrid(valor: string | Date): Date {
   if (isNaN(d.getTime())) return d;
   return esHoraSinFijar(d) ? nueveMadrid(claveDiaMadrid(d)) : d;
 }
+
+/**
+ * Instante de la hora en punto `hora` (0-23) de Madrid del día indicado
+ * ("YYYY-MM-DD"). DST correcto. Lo usa la reprogramación pública del cliente
+ * (superauditoría 2026-12-03, M1): `new Date("YYYY-MM-DDT10:00:00")` en el
+ * servidor (UTC) dejaba la «mañana» a las 11:00 o las 12:00 de Madrid.
+ */
+export function horaEnPuntoMadrid(clave: string, hora: number): Date {
+  partirClave(clave); // valida
+  if (!Number.isInteger(hora) || hora < 0 || hora > 23) throw new Error(`Hora no válida: ${hora}`);
+  const iso = madridLocalToUtcISO(`${clave}T${String(hora).padStart(2, "0")}:00:00`);
+  if (!iso) throw new Error(`Clave de día no válida: ${clave}`);
+  return new Date(iso);
+}

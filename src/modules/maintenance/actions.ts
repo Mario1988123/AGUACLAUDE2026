@@ -14,6 +14,7 @@ import { parseOrFriendly } from "@/shared/lib/zod-friendly";
 import { computeMaintenanceJobAlerts } from "./alerts";
 import { toActionError } from "@/shared/lib/actions/safe-error";
 import { nueveMadrid } from "@/modules/scheduling/fechas-madrid";
+import { sincronizarCitaMantenimiento } from "./sincronizar-cita";
 import { cargarEquiposConModelo, modeloEquipoDisponible } from "@/modules/equipos-modelo/datos";
 import { alcanceObligatorio } from "@/modules/equipos-modelo/logica";
 import {
@@ -112,6 +113,10 @@ export async function reassignMaintenanceAction(
       .eq("id", id)
       .eq("company_id", session.company_id); // defensa en profundidad
     if (error) return { ok: false, error: error.message };
+    // La agenda enseña su evento, no la visita: que cambie también (I3).
+    await sincronizarCitaMantenimiento(admin, session.company_id!, id, {
+      technicianId: newTechnicianUserId,
+    });
 
     await admin.from("events").insert({
       company_id: session.company_id!,
@@ -229,6 +234,12 @@ export async function validateMaintenanceJobAction(input: {
       .eq("id", input.id)
       .eq("company_id", session.company_id); // defensa en profundidad
     if (error) return { ok: false, error: error.message };
+    await sincronizarCitaMantenimiento(admin, session.company_id, input.id, {
+      ...(typeof updates.scheduled_at === "string" ? { scheduledAt: updates.scheduled_at } : {}),
+      ...(input.technician_user_id !== undefined
+        ? { technicianId: input.technician_user_id }
+        : {}),
+    });
 
     await admin.from("events").insert({
       company_id: session.company_id,
@@ -318,6 +329,9 @@ export async function rescheduleMaintenanceProposalAction(input: {
       .eq("id", input.id)
       .eq("company_id", session.company_id); // defensa en profundidad
     if (error) return { ok: false, error: error.message };
+    await sincronizarCitaMantenimiento(admin, session.company_id, input.id, {
+      scheduledAt: newIso,
+    });
 
     await admin.from("events").insert({
       company_id: session.company_id,
@@ -639,7 +653,8 @@ export async function createMaintenanceAction(input: unknown) {
       title: customerLabel
         ? `Mantenimiento · ${customerLabel}`
         : "Mantenimiento programado",
-      starts_at: parsed.scheduled_at,
+      // La misma hora que la visita (solo fecha → 09:00 Madrid), no la cruda.
+      starts_at: payload.scheduled_at,
       assigned_user_id: parsed.technician_user_id,
       subject_type: "maintenance",
       subject_id: id,

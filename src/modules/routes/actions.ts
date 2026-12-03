@@ -7,6 +7,11 @@ import { getMyDayItems } from "@/modules/my-day/actions";
 import { nearestNeighborRoute, totalDistanceKm, type RoutePoint } from "./haversine";
 import { optimizeRouteWithGoogle } from "@/shared/lib/google-maps/routes";
 import { toActionError } from "@/shared/lib/actions/safe-error";
+import { createAdminClient } from "@/shared/lib/supabase/admin";
+import {
+  sincronizarCitaDesdeEvento,
+  sincronizarCitaMantenimiento,
+} from "@/modules/maintenance/sincronizar-cita";
 
 export interface DayRouteItem {
   id: string;
@@ -171,17 +176,30 @@ export async function applyMyDayRouteAction(
         .eq("id", id)
         .eq("installer_user_id", session.user_id);
     } else if (it.kind === "maintenance") {
-      await supabase
+      const { data: movidas } = await supabase
         .from("maintenance_jobs")
         .update({ scheduled_at: newIso })
         .eq("id", id)
-        .eq("technician_user_id", session.user_id);
+        .eq("technician_user_id", session.user_id)
+        .select("id");
+      // Solo si de verdad era suya y se movió: que la agenda la siga (I3).
+      if (session.company_id && (movidas ?? []).length > 0) {
+        await sincronizarCitaMantenimiento(createAdminClient(), session.company_id, id, {
+          scheduledAt: newIso,
+        });
+      }
     } else if (it.kind === "agenda") {
-      await supabase
+      const { data: movidos } = await supabase
         .from("agenda_events")
         .update({ starts_at: newIso })
         .eq("id", id)
-        .eq("assigned_user_id", session.user_id);
+        .eq("assigned_user_id", session.user_id)
+        .select("id");
+      if (session.company_id && (movidos ?? []).length > 0) {
+        await sincronizarCitaDesdeEvento(createAdminClient(), session.company_id, id, {
+          scheduledAt: newIso,
+        });
+      }
     }
   }
   revalidatePath("/mi-dia");

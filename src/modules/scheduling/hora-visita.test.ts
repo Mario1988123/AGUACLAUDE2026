@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   esHoraSinFijar,
   fechaVisitaMadrid,
+  horaEnPuntoMadrid,
   nueveMadrid,
   sumarMesesMadrid,
 } from "./fechas-madrid";
@@ -70,5 +71,17 @@ describe("fechaVisitaMadrid", () => {
   it("una serie anclada a las 09:00 sigue a las 09:00 al cruzar el cambio de hora", () => {
     const ancla = fechaVisitaMadrid("2026-06-15"); // verano
     expect(sumarMesesMadrid(ancla, 6).toISOString()).toBe("2026-12-15T08:00:00.000Z"); // invierno, 09:00
+  });
+});
+
+describe("horaEnPuntoMadrid (reprogramación pública, M1)", () => {
+  it("«mañana» (10:00) y «tarde» (16:00) en hora de Madrid, no del servidor", () => {
+    expect(horaEnPuntoMadrid("2026-12-15", 10).toISOString()).toBe("2026-12-15T09:00:00.000Z");
+    expect(horaEnPuntoMadrid("2027-07-15", 10).toISOString()).toBe("2027-07-15T08:00:00.000Z");
+    expect(horaEnPuntoMadrid("2027-07-15", 16).toISOString()).toBe("2027-07-15T14:00:00.000Z");
+  });
+  it("rechaza fechas u horas no válidas", () => {
+    expect(() => horaEnPuntoMadrid("15-12-2026", 10)).toThrow();
+    expect(() => horaEnPuntoMadrid("2026-12-15", 24)).toThrow();
   });
 });

@@ -1764,6 +1764,12 @@ export async function reassignAgendaEventAction(
       .update({ technician_user_id: newUserId || null })
       .eq("id", realId)
       .eq("company_id", session.company_id);
+    {
+      const { sincronizarCitaMantenimiento } = await import("@/modules/maintenance/sincronizar-cita");
+      await sincronizarCitaMantenimiento(admin2, session.company_id, realId, {
+        technicianId: newUserId || null,
+      });
+    }
     revalidatePath("/agenda");
     revalidatePath(`/mantenimientos/${realId}`);
     return;
@@ -1913,6 +1919,12 @@ async function rescheduleMaintenanceFromAgenda(
       status: "scheduled",
     })
     .eq("id", maintenanceId);
+  {
+    const { sincronizarCitaMantenimiento } = await import("@/modules/maintenance/sincronizar-cita");
+    await sincronizarCitaMantenimiento(admin, session.company_id, maintenanceId, {
+      scheduledAt: new Date(newStartsAtIso).toISOString(),
+    });
+  }
   revalidatePath("/agenda");
   revalidatePath("/mantenimientos");
   revalidatePath(`/mantenimientos/${maintenanceId}`);
@@ -2124,6 +2136,18 @@ async function sincronizarOrigenDeCita(
       .maybeSingle();
     const ev = data as { subject_type: string | null; subject_id: string | null } | null;
     if (!ev?.subject_id) return;
+    // Mantenimiento (superauditoría 2026-12-03, I3): la visita manda en el
+    // correo al cliente, el «mañana» del técnico y el parte.
+    if (ev.subject_type === "maintenance") {
+      const { sincronizarCitaMantenimiento } = await import("@/modules/maintenance/sincronizar-cita");
+      await sincronizarCitaMantenimiento(admin, companyId, ev.subject_id, {
+        ...(cambio.scheduledAt !== undefined ? { scheduledAt: cambio.scheduledAt } : {}),
+        ...(cambio.installerId !== undefined ? { technicianId: cambio.installerId } : {}),
+      });
+      revalidatePath("/mantenimientos");
+      revalidatePath(`/mantenimientos/${ev.subject_id}`);
+      return;
+    }
     const mod = await import("@/modules/free-trials/instalacion-prueba");
     if (ev.subject_type === "free_trial") {
       await mod.copiarCitaAPrueba(admin, { companyId, trialId: ev.subject_id, ...cambio });

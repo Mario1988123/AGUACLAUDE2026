@@ -10,6 +10,7 @@ import {
   type Slot,
 } from "@/modules/scheduling/availability";
 import { toActionError } from "@/shared/lib/actions/safe-error";
+import { horaEnPuntoMadrid } from "@/modules/scheduling/fechas-madrid";
 
 /** Resuelve el input del motor de fechas ofrecibles desde el token de mantenimiento. */
 async function engineInputForMaintenanceToken(
@@ -426,7 +427,8 @@ export async function customerRescheduleAction(
       message: "Esa fecha ya no está disponible. Vuelve a abrir el enlace y elige otra.",
     };
   }
-  const dt = new Date(`${date}T${String(slotHour(slot)).padStart(2, "0")}:00:00`);
+  // Hora de Madrid, no del servidor (UTC) (superauditoría 2026-12-03, M1).
+  const dt = horaEnPuntoMadrid(date, slotHour(slot));
 
   const r = await consumeToken(token, "rescheduled");
   if (!r.ok) return { ok: false, message: r.error };
@@ -441,6 +443,13 @@ export async function customerRescheduleAction(
       customer_called_at: nowIso,
     })
     .eq("id", r.jobId);
+  // Que la agenda también la mueva (superauditoría 2026-12-03, I3).
+  {
+    const { sincronizarCitaMantenimiento } = await import("./sincronizar-cita");
+    await sincronizarCitaMantenimiento(admin, r.companyId, r.jobId, {
+      scheduledAt: dt.toISOString(),
+    });
+  }
   await admin.from("events").insert({
     company_id: r.companyId,
     subject_type: "maintenance",
@@ -463,7 +472,7 @@ export async function customerRescheduleAction(
         title: "Cliente ha pedido otra fecha",
         body: `Un cliente ha cambiado su próxima visita a ${dt.toLocaleDateString(
           "es-ES",
-          { day: "numeric", month: "long", year: "numeric" },
+          { day: "numeric", month: "long", year: "numeric", timeZone: "Europe/Madrid" },
         )}. Revisa disponibilidad técnico y confírmasela.`,
         subject_type: "maintenance",
         subject_id: r.jobId,

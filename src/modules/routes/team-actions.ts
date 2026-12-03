@@ -7,6 +7,10 @@ import { nearestNeighborRoute, totalDistanceKm, type RoutePoint } from "./havers
 import { optimizeRouteWithGoogle } from "@/shared/lib/google-maps/routes";
 import type { DayRoutePlan, DayRouteItem } from "./actions";
 import { toActionError } from "@/shared/lib/actions/safe-error";
+import {
+  sincronizarCitaDesdeEvento,
+  sincronizarCitaMantenimiento,
+} from "@/modules/maintenance/sincronizar-cita";
 
 interface TeamMember {
   user_id: string;
@@ -514,12 +518,19 @@ export async function applyTeamDayRouteSafeAction(input: {
           .update({ scheduled_at: newIso })
           .eq("id", it.id)
           .eq("technician_user_id", input.user_id);
+        // Que la agenda la siga (superauditoría 2026-12-03, I3).
+        await sincronizarCitaMantenimiento(admin, session.company_id, it.id, {
+          scheduledAt: newIso,
+        });
       } else if (it.kind === "agenda") {
         await admin
           .from("agenda_events")
           .update({ starts_at: newIso })
           .eq("id", it.id)
           .eq("assigned_user_id", input.user_id);
+        await sincronizarCitaDesdeEvento(admin, session.company_id, it.id, {
+          scheduledAt: newIso,
+        });
       }
     }
     revalidatePath("/rutas/equipo");
