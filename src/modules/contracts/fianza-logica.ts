@@ -3,7 +3,10 @@
  * alquiler y el botón «Reintegrar fianza» de la ficha del contrato.
  *
  * Convenciones de conceptos en contract_payments (las de siempre):
- *  - "Fianza…"                         → fianza cobrada (validada o cobrada pendiente de validar).
+ *  - "Fianza…"                         → fianza cobrada. Solo cuenta la VALIDADA
+ *                                        (M6, superauditoría 2026-12-03): la cobrada
+ *                                        sin validar va aparte (`porValidar`) y no se
+ *                                        puede devolver hasta que el banco la confirme.
  *  - "Devolución fianza"               → salida (importe negativo).
  *  - "Retención fianza (penalización)" → la empresa se la queda.
  */
@@ -29,15 +32,20 @@ export function resumenFianza(pagos: PagoFianza[]): {
   devuelta: number;
   retenida: number;
   pendiente: number;
+  /** Fianza cobrada que el banco aún no ha confirmado (no se puede devolver). */
+  porValidar: number;
 } {
   let cobrada = 0;
   let devuelta = 0;
   let retenida = 0;
+  let porValidar = 0;
   for (const p of pagos) {
     const c = norm(p.concept ?? "");
     if (c.startsWith("fianza")) {
-      if (p.status === "validated" || p.status === "collected_pending_validation") {
+      if (p.status === "validated") {
         cobrada += p.amount_cents;
+      } else if (p.status === "collected_pending_validation") {
+        porValidar += p.amount_cents;
       }
     } else if (c.startsWith("devolucion fianza")) {
       if (p.status !== "cancelled") devuelta += Math.abs(p.amount_cents);
@@ -45,7 +53,7 @@ export function resumenFianza(pagos: PagoFianza[]): {
       if (p.status !== "cancelled") retenida += Math.abs(p.amount_cents);
     }
   }
-  return { cobrada, devuelta, retenida, pendiente: Math.max(0, cobrada - devuelta - retenida) };
+  return { cobrada, devuelta, retenida, pendiente: Math.max(0, cobrada - devuelta - retenida), porValidar };
 }
 
 /** Estados de contrato en los que se decide la fianza pendiente (Mario 2026-11-09). */

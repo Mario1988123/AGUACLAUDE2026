@@ -19,6 +19,7 @@ import { siguienteReferencia } from "@/modules/scheduling/referencias";
 import { mesMadrid } from "@/modules/scheduling/fechas-madrid";
 import { insertarRegistrosVenta, resolverVendedorVenta } from "@/modules/sales/vendedor-venta";
 import { tienePermisoBd } from "@/shared/lib/auth/permiso-bd";
+import { importesPorRegistroVenta } from "@/modules/sales/reparto-venta";
 
 export async function listContracts(filters?: {
   status?: string;
@@ -1539,7 +1540,8 @@ export async function markContractSigned(id: string) {
 
     // Si no hay items (raro), creamos 1 sales_record genérico para que
     // el contrato cuente al menos como 1 unidad.
-    const recordRows = (items.length > 0 ? items : [null]).map((it) => ({
+    const reparto = importesPorRegistroVenta(totalCents, cf.monthly_cents, items.length);
+    const recordRows = (items.length > 0 ? items : [null]).map((it, idx) => ({
       company_id: session.company_id!,
       contract_id: id,
       contract_item_id: it?.id ?? null,
@@ -1548,11 +1550,9 @@ export async function markContractSigned(id: string) {
       tmk_user_id: tmkUserId,
       installer_user_id: null,
       plan_type: cf.plan_type,
-      total_cents:
-        items.length > 0
-          ? Math.round(totalCents / items.length) // reparto simple
-          : totalCents,
-      monthly_cents: cf.monthly_cents,
+      // M2: total y cuota repartidos entre las líneas (suma exacta).
+      total_cents: reparto[idx]!.total_cents,
+      monthly_cents: reparto[idx]!.monthly_cents,
       duration_months: cf.duration_months,
       period_year: periodYear,
       period_month: periodMonth,

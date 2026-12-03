@@ -18,7 +18,14 @@ export function InvoiceFromWalletButton({ walletId }: { walletId: string }) {
         notify.error("No se pudo facturar", r.error);
         return;
       }
-      notify.success("Factura creada", "Borrador listo para revisar.");
+      if (r.enlazada_a) {
+        notify.success(
+          "Cobro enlazado",
+          `La venta ya tenía factura (${r.enlazada_a}): el cobro se ha enlazado a ella, no se ha creado otra.`,
+        );
+      } else {
+        notify.success("Factura creada", "Borrador listo para revisar.");
+      }
       router.push(`/facturas/${r.invoice_id}` as never);
     });
   }

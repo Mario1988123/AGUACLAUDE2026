@@ -11,7 +11,8 @@ import {
   registrarCuotaMensualContrato,
 } from "./create-core";
 import { registrarCobroFactura } from "./cobros";
-import { pendienteFactura } from "./importes";
+import { anularCobroCuotaDeFactura } from "./anular-cuota";
+import { fechasAlEmitir, pendienteFactura } from "./importes";
 import { madridDateKey } from "@/shared/lib/format-date";
 
 export type InvoiceKind = "invoice" | "credit_note" | "proforma" | "delivery_note";
@@ -90,6 +91,9 @@ export interface InvoiceDetail {
   customer_fiscal_snapshot: Record<string, unknown> | null;
   company_fiscal_snapshot: Record<string, unknown> | null;
   contract_id: string | null;
+  /** Periodo AAAA-MM si es la factura de una cuota mensual. */
+  billing_period?: string | null;
+  maintenance_contract_id?: string | null;
   corrects_invoice_id: string | null;
   issue_date: string;
   due_date: string | null;
@@ -275,7 +279,7 @@ export async function getInvoice(id: string): Promise<InvoiceDetail> {
   const { data: inv } = await admin
     .from("invoices")
     .select(
-      "id, full_reference, kind, status, series_id, number, fiscal_year, customer_id, financier_id, customer_fiscal_snapshot, company_fiscal_snapshot, contract_id, corrects_invoice_id, issue_date, due_date, paid_at, subtotal_cents, tax_cents, withholdings_cents, total_cents, notes, company_id, verifactu_qr_url",
+      "id, full_reference, kind, status, series_id, number, fiscal_year, customer_id, financier_id, customer_fiscal_snapshot, company_fiscal_snapshot, contract_id, billing_period, maintenance_contract_id, corrects_invoice_id, issue_date, due_date, paid_at, subtotal_cents, tax_cents, withholdings_cents, total_cents, notes, company_id, verifactu_qr_url",
     )
     .eq("id", id)
     .maybeSingle();
@@ -374,13 +378,29 @@ export async function markInvoiceIssuedAction(invoiceId: string): Promise<void> 
   const session = await ensureAdmin();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const admin = createAdminClient() as any;
-  const { data: emitidas } = await admin
+  // M1: al emitir, la fecha de la factura es HOY (Madrid), no la del
+  // borrador; el vencimiento no queda antes de la emisión.
+  const { data: borrador } = await admin
     .from("invoices")
-    .update({ status: "issued", issued_at: new Date().toISOString() })
+    .select("issue_date, due_date")
+    .eq("id", invoiceId)
+    .eq("company_id", session.company_id)
+    .maybeSingle();
+  const fechas = fechasAlEmitir(
+    (borrador as { issue_date: string | null; due_date: string | null } | null) ?? {
+      issue_date: null,
+      due_date: null,
+    },
+    madridDateKey(new Date()),
+  );
+  const { data: emitidas, error: emErr } = await admin
+    .from("invoices")
+    .update({ status: "issued", issued_at: new Date().toISOString(), ...fechas })
     .eq("id", invoiceId)
     .eq("company_id", session.company_id)
     .eq("status", "draft")
     .select("id");
+  if (emErr) throw new Error(emErr.message);
 
   // VeriFactu vía Verifacti: si la empresa lo tiene activado, la factura se
   // registra al emitirse (Verifacti solo acepta la fecha de hoy, por eso se
@@ -487,7 +507,11 @@ export async function markInvoicePaidAction(
  * rectificativa). El borrador anulado conserva su número para no dejar
  * huecos sin explicar.
  */
-export async function cancelInvoiceAction(invoiceId: string, reason?: string): Promise<void> {
+export async function cancelInvoiceAction(
+  invoiceId: string,
+  reason?: string,
+  opciones?: { regenerarCuota?: boolean },
+): Promise<void> {
   const session = await ensureAdmin();
   if (!session.company_id) throw new Error("Sin empresa");
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -534,8 +558,17 @@ export async function cancelInvoiceAction(invoiceId: string, reason?: string): P
   if (((r.data ?? []) as unknown[]).length === 0) {
     throw new Error("La factura ha cambiado de estado; recarga la página");
   }
+  // I3: si es una cuota mensual, su cobro domiciliado deja de cobrarse.
+  await anularCobroCuotaDeFactura({
+    admin,
+    companyId: session.company_id,
+    invoiceId,
+    usuarioId: session.user_id,
+    regenerar: !!opciones?.regenerarCuota,
+  });
   revalidatePath(`/facturas/${invoiceId}`);
   revalidatePath("/facturas");
+  revalidatePath("/wallet");
 }
 
 /**
@@ -617,6 +650,14 @@ export async function deleteOrRectifyInvoiceAction(
     if ((pagos ?? 0) > 0) {
       throw new Error("La factura tiene cobros registrados: no se puede borrar");
     }
+    // I3: si es una cuota mensual, su cobro domiciliado deja de cobrarse
+    // (antes de borrarla: después no se sabría qué cobros eran suyos).
+    await anularCobroCuotaDeFactura({
+      admin,
+      companyId: session.company_id,
+      invoiceId,
+      usuarioId: session.user_id,
+    });
     // El cobro de la cuota (wallet) que apuntaba a este borrador vuelve a
     // "pendiente de facturar" en vez de quedar apuntando a una factura borrada.
     await admin
@@ -657,25 +698,9 @@ export async function deleteOrRectifyInvoiceAction(
     throw new Error("La factura ya está anulada");
   }
 
-  // Caso 3: emitida → rectificativa por diferencias que la anula entera.
+  // Caso 3: emitida → rectificativa por diferencias que la anula entera (la
+  // original no cobrada se marca cancelada dentro de createCreditNoteAction).
   const creditId = await createCreditNoteAction(invoiceId);
-  // La original deja de ser una deuda: si no estaba cobrada se marca
-  // cancelada (sigue existiendo, con su número, y la rectificativa la
-  // anula contablemente). Si estaba cobrada, se queda "paid": la
-  // devolución del dinero al cliente es un movimiento aparte.
-  if (i.status !== "paid") {
-    const { error: uErr } = await admin
-      .from("invoices")
-      .update({
-        status: "cancelled",
-        cancelled_at: new Date().toISOString(),
-        cancelled_by: session.user_id,
-        cancelled_reason: "Anulada por rectificativa",
-      })
-      .eq("id", invoiceId)
-      .eq("company_id", session.company_id);
-    if (uErr) throw new Error(uErr.message);
-  }
   revalidatePath("/facturas");
   return { deleted: false, credit_note_id: creditId };
 }
@@ -688,7 +713,10 @@ export async function deleteOrRectifyInvoiceAction(
  *
  * Solo sobre facturas emitidas (issued/overdue/paid) y una sola vez.
  */
-export async function createCreditNoteAction(originalId: string): Promise<string> {
+export async function createCreditNoteAction(
+  originalId: string,
+  opciones?: { regenerarCuota?: boolean },
+): Promise<string> {
   const session = await ensureAdmin();
   if (!session.company_id) throw new Error("Sin empresa");
   const orig = await getInvoice(originalId);
@@ -743,6 +771,36 @@ export async function createCreditNoteAction(originalId: string): Promise<string
       })),
     },
   });
+  // La original deja de ser una deuda: si no estaba cobrada se marca
+  // cancelada (sigue existiendo, con su número, y la rectificativa la anula
+  // contablemente). Si estaba cobrada, se queda "paid": la devolución del
+  // dinero al cliente es un movimiento aparte. Antes esto solo lo hacía
+  // «Borrar o rectificar» del listado; «Crear rectificativa» de la ficha
+  // dejaba la original pendiente y acababa en recordatorios de impago.
+  if (orig.status !== "paid") {
+    const { error: uErr } = await admin
+      .from("invoices")
+      .update({
+        status: "cancelled",
+        cancelled_at: new Date().toISOString(),
+        cancelled_by: session.user_id,
+        cancelled_reason: "Anulada por rectificativa",
+      })
+      .eq("id", originalId)
+      .eq("company_id", session.company_id)
+      .in("status", ["issued", "overdue"]);
+    if (uErr) throw new Error(uErr.message);
+    // I3: si era una cuota mensual, su cobro domiciliado deja de cobrarse.
+    await anularCobroCuotaDeFactura({
+      admin,
+      companyId: session.company_id,
+      invoiceId: originalId,
+      usuarioId: session.user_id,
+      regenerar: !!opciones?.regenerarCuota,
+    });
+    revalidatePath(`/facturas/${originalId}`);
+    revalidatePath("/wallet");
+  }
   revalidatePath("/facturas");
   return id;
 }
@@ -920,11 +978,39 @@ export async function createInvoiceFromContractAction(contractId: string): Promi
           },
         ];
 
-  return createInvoiceAction({
+  const invoiceId = await createInvoiceAction({
     customer_id: con.customer_id,
     contract_id: contractId,
     lines,
   });
+
+  // I2 (superauditoría 2026-12-03): el cobro «Pago contado» de esta venta se
+  // enlaza a ESTA factura (y se aplica si ya está confirmado). Antes quedaba
+  // suelto: salía en «Pendientes de facturar» y «Facturar» creaba otra
+  // factura por la misma venta mientras esta seguía pendiente.
+  try {
+    const { esConceptoPagoContado } = await import("@/modules/wallet/reglas-cobro");
+    const { enlazarWalletAFactura } = await import("@/modules/wallet/enlazar-factura");
+    const { data: ws } = await admin
+      .from("wallet_entries")
+      .select("id, concept, amount_cents, status")
+      .eq("company_id", session.company_id)
+      .eq("contract_id", contractId)
+      .is("invoice_id", null)
+      .not("status", "in", "(rejected,cancelled)")
+      .order("created_at", { ascending: true });
+    const cobros = ((ws ?? []) as Array<{ id: string; concept: string; amount_cents: number; status: string }>).filter(
+      (w) => esConceptoPagoContado(w.concept),
+    );
+    for (const w of cobros) {
+      const r = await enlazarWalletAFactura(admin, session.company_id, session.user_id, w, invoiceId);
+      if (!r.ok) console.error("[createInvoiceFromContract] enlazar cobro", w.id, r.error);
+    }
+    if (cobros.length > 0) revalidatePath("/wallet");
+  } catch (e) {
+    console.error("[createInvoiceFromContract] enlazar cobros de la venta:", e);
+  }
+  return invoiceId;
 }
 
 /**
@@ -1134,9 +1220,10 @@ export async function markInvoicePaidSafeAction(
 export async function cancelInvoiceSafeAction(
   id: string,
   reason: string,
+  opciones?: { regenerarCuota?: boolean },
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
-    await cancelInvoiceAction(id, reason);
+    await cancelInvoiceAction(id, reason, opciones);
     return { ok: true };
   } catch (e) {
     return { ok: false, error: toActionError(e) };
@@ -1145,9 +1232,10 @@ export async function cancelInvoiceSafeAction(
 
 export async function createCreditNoteSafeAction(
   invoiceId: string,
+  opciones?: { regenerarCuota?: boolean },
 ): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
   try {
-    const id = await createCreditNoteAction(invoiceId);
+    const id = await createCreditNoteAction(invoiceId, opciones);
     return { ok: true, id: id as unknown as string };
   } catch (e) {
     return { ok: false, error: toActionError(e) };

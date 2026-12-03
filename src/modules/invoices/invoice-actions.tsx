@@ -26,17 +26,22 @@ export function InvoiceActions({
   status,
   kind,
   pendingCents,
+  esCuota = false,
 }: {
   invoiceId: string;
   status: InvoiceStatus;
   kind: InvoiceKind;
   pendingCents: number;
+  /** Factura de una cuota mensual de contrato (billing_period): al anularla
+   *  se cancela su cobro domiciliado y se puede pedir que se regenere (I3). */
+  esCuota?: boolean;
 }) {
   const [pending, startTransition] = useTransition();
   const [paying, setPaying] = useState(false);
   const [amountCents, setAmountCents] = useState<number>(pendingCents);
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelReason, setCancelReason] = useState("");
+  const [regenerarCuota, setRegenerarCuota] = useState(false);
   const router = useRouter();
   const ask = useConfirm();
 
@@ -77,7 +82,7 @@ export function InvoiceActions({
   function confirmCancel() {
     const reason = cancelReason.trim();
     startTransition(async () => {
-      const r = await cancelInvoiceSafeAction(invoiceId, reason);
+      const r = await cancelInvoiceSafeAction(invoiceId, reason, { regenerarCuota: esCuota && regenerarCuota });
       if (!r.ok) {
         notify.error("No se pudo cancelar", r.error);
         return;
@@ -85,6 +90,7 @@ export function InvoiceActions({
       notify.success("Factura cancelada");
       setCancelOpen(false);
       setCancelReason("");
+      setRegenerarCuota(false);
       router.refresh();
     });
   }
@@ -97,8 +103,20 @@ export function InvoiceActions({
       variant: "warning",
     });
     if (!ok) return;
+    // I3: una cuota sin cobrar que se anula deja de domiciliarse. ¿Se vuelve
+    // a generar ese mes (p. ej. porque la factura tenía un error) o no?
+    const regenerar =
+      esCuota && status !== "paid"
+        ? await ask({
+            message:
+              "Es la factura de una cuota mensual: su cobro domiciliado se cancela. ¿Quieres que el proceso nocturno vuelva a generar la cuota de este mes? Si no, ese mes queda sin cobrar.",
+            confirmText: "Sí, volver a generarla",
+            cancelText: "No",
+            variant: "warning",
+          })
+        : false;
     startTransition(async () => {
-      const r = await createCreditNoteSafeAction(invoiceId);
+      const r = await createCreditNoteSafeAction(invoiceId, { regenerarCuota: regenerar });
       if (!r.ok) {
         notify.error("No se pudo crear rectificativa", r.error);
         return;
@@ -187,6 +205,20 @@ export function InvoiceActions({
                 placeholder="Motivo de la cancelación…"
                 className="w-full resize-none rounded-xl border border-input bg-background px-3 py-2 text-base md:text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
               />
+              {esCuota && (
+                <label className="flex items-start gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={regenerarCuota}
+                    onChange={(e) => setRegenerarCuota(e.target.checked)}
+                    className="mt-0.5 h-5 w-5 shrink-0"
+                  />
+                  <span>
+                    Volver a generar la cuota de este mes. Su cobro domiciliado se cancela
+                    igualmente; si no lo marcas, ese mes queda sin cobrar.
+                  </span>
+                </label>
+              )}
             </div>
             <div className="flex shrink-0 justify-end gap-2 border-t bg-muted/20 p-3">
               <Button

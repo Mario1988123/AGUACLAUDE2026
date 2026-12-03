@@ -4,6 +4,16 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/shared/lib/supabase/server";
 import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { requireSession } from "@/shared/lib/auth/session";
+import {
+  ESTADO_PAGO_FINANCIERA_CONFIRMABLE,
+  ESTADO_RESERVA_PENDIENTE,
+  confirmarPagoFinancieraSchema,
+  liberarReservaSchema,
+} from "./financier-payments-logica";
+
+function primerError(e: { issues: Array<{ message: string }> }): string {
+  return e.issues[0]?.message ?? "Datos no válidos";
+}
 
 export interface FinancierPaymentRow {
   contract_id: string;
@@ -146,6 +156,10 @@ export async function confirmFinancierPaymentAction(input: {
     const { session, allowed } = await ensureAdminOrLevel2();
     if (!allowed) return { ok: false, error: "Solo admin / director" };
     if (!session.company_id) return { ok: false, error: "Sin empresa" };
+    // M7: importe entero y positivo, fecha y contrato válidos.
+    const v = confirmarPagoFinancieraSchema.safeParse(input);
+    if (!v.success) return { ok: false, error: primerError(v.error) };
+    input = v.data;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const admin = createAdminClient() as any;
     const state = input.has_reserve_pending
@@ -162,10 +176,16 @@ export async function confirmFinancierPaymentAction(input: {
       })
       .eq("id", input.contract_id)
       .eq("company_id", session.company_id)
+      // M7: solo desde «pendiente»; un pago ya confirmado no se reescribe
+      // (doble clic o dos pestañas).
+      .eq("payment_state", ESTADO_PAGO_FINANCIERA_CONFIRMABLE)
       .select("id");
     if (r.error) return { ok: false, error: r.error.message };
     if (!r.data?.length)
-      return { ok: false, error: "Contrato no encontrado o no pertenece a tu empresa" };
+      return {
+        ok: false,
+        error: "Este pago ya estaba confirmado o el contrato no es de tu empresa. Recarga la página.",
+      };
 
     await admin.from("events").insert({
       company_id: session.company_id,
@@ -202,29 +222,45 @@ export async function confirmReserveReleaseAction(input: {
     const { session, allowed } = await ensureAdminOrLevel2();
     if (!allowed) return { ok: false, error: "Solo admin / director" };
     if (!session.company_id) return { ok: false, error: "Sin empresa" };
+    // M7: importe entero y positivo, fecha y contrato válidos.
+    const v = liberarReservaSchema.safeParse(input);
+    if (!v.success) return { ok: false, error: primerError(v.error) };
+    input = v.data;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const admin = createAdminClient() as any;
     // SEGURIDAD: admin salta RLS → filtrar por company_id.
     const { data } = await admin
       .from("contracts")
-      .select("financier_paid_amount_cents")
+      .select("financier_paid_amount_cents, payment_state")
       .eq("id", input.contract_id)
       .eq("company_id", session.company_id)
       .maybeSingle();
     if (!data)
       return { ok: false, error: "Contrato no encontrado o no pertenece a tu empresa" };
-    const previous =
-      (data as { financier_paid_amount_cents: number | null } | null)
-        ?.financier_paid_amount_cents ?? 0;
-    const upd = await admin
+    const fila = data as { financier_paid_amount_cents: number | null; payment_state: string | null };
+    if (fila.payment_state !== ESTADO_RESERVA_PENDIENTE) {
+      return { ok: false, error: "La reserva ya se había liberado. Recarga la página." };
+    }
+    const previous = fila.financier_paid_amount_cents ?? 0;
+    // M7: compare-and-set sobre el estado Y el importe leído. Un doble clic
+    // sumaba la reserva dos veces.
+    let q = admin
       .from("contracts")
       .update({
         payment_state: "paid_financier",
         financier_paid_amount_cents: previous + input.paid_amount_cents,
       })
       .eq("id", input.contract_id)
-      .eq("company_id", session.company_id);
+      .eq("company_id", session.company_id)
+      .eq("payment_state", ESTADO_RESERVA_PENDIENTE);
+    q = fila.financier_paid_amount_cents == null
+      ? q.is("financier_paid_amount_cents", null)
+      : q.eq("financier_paid_amount_cents", fila.financier_paid_amount_cents);
+    const upd = await q.select("id");
     if (upd.error) return { ok: false, error: upd.error.message };
+    if (!upd.data?.length) {
+      return { ok: false, error: "La reserva ya se había liberado. Recarga la página." };
+    }
     await admin.from("events").insert({
       company_id: session.company_id,
       subject_type: "contract",

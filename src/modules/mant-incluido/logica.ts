@@ -264,6 +264,37 @@ export function totalConIva(baseCents: number, ivaPct: number): number {
   return Math.round((baseCents * (100 + ivaPct)) / 100);
 }
 
+/**
+ * I9 (superauditoría 2026-12-03) · Lo que falta por cobrar, IVA incluido,
+ * cuando el técnico cobra MENOS de lo debido (base + IVA). 0 si cobró lo
+ * debido o más, o si la visita no tiene precio (no hay con qué comparar).
+ * Antes la diferencia desaparecía: se guardaba «cobrado» y pendiente = nada.
+ */
+export function faltaPorCobrar(baseCents: number | null, ivaPct: number, cobradoCents: number): number {
+  if (baseCents == null || baseCents <= 0) return 0;
+  return Math.max(0, totalConIva(baseCents, ivaPct) - Math.max(0, cobradoCents));
+}
+
+/**
+ * Base sin IVA de un importe con IVA (redondeada al céntimo). La deuda de una
+ * visita (`importe_pendiente_cents`) se guarda en BASE: la oficina la ve como
+ * «X € + IVA», igual que un mantenimiento sin cobrar.
+ */
+export function baseDeTotalConIva(totalCents: number, ivaPct: number): number {
+  return Math.round((totalCents * 100) / (100 + ivaPct));
+}
+
+/** Motivo que queda en la visita cuando el cobro fue parcial. */
+export function motivoCobroParcial(
+  cobradoCents: number,
+  debidoCents: number,
+  motivo: string | null | undefined,
+): string {
+  const base = `Cobro parcial: ${eur(cobradoCents)} de ${eur(debidoCents)}`;
+  const m = (motivo ?? "").trim();
+  return (m ? `${base}. ${m}` : base).slice(0, 500);
+}
+
 /** «75,00 €» */
 export function eur(cents: number): string {
   return new Intl.NumberFormat("es-ES", { style: "currency", currency: "EUR" }).format(cents / 100);

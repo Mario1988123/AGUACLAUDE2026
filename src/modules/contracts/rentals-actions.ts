@@ -2,6 +2,28 @@
 
 import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { requireSession } from "@/shared/lib/auth/session";
+import { fetchAllRows } from "@/shared/lib/supabase/fetch-all";
+
+/**
+ * I10 (superauditoría 2026-12-03): lee por tramos de ids y paginado. Antes
+ * `.in(...)` con todos los contratos de una vez: PostgREST corta en 1.000
+ * filas sin avisar y cientos de ids pueden pasarse de la longitud de URL.
+ */
+async function leerPorTramos<T>(
+  ids: string[],
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  construir: (tramo: string[]) => any,
+  etiqueta: string,
+): Promise<T[]> {
+  const out: T[] = [];
+  for (let i = 0; i < ids.length; i += 150) {
+    const tramo = ids.slice(i, i + 150);
+    out.push(
+      ...(await fetchAllRows<T>((from, to) => construir(tramo).range(from, to), { label: etiqueta })),
+    );
+  }
+  return out;
+}
 
 export interface RentalRow {
   id: string;
@@ -123,10 +145,16 @@ export async function getRentalsDashboard(): Promise<RentalsDashboard> {
 
   // Nombres de cliente
   const customerIds = Array.from(new Set(contracts.map((c) => c.customer_id)));
-  const { data: cs } = await admin
-    .from("customers")
-    .select("id, party_kind, legal_name, trade_name, first_name, last_name")
-    .in("id", customerIds);
+  const cs = await leerPorTramos<unknown>(
+    customerIds,
+    (tramo) =>
+      admin
+        .from("customers")
+        .select("id, party_kind, legal_name, trade_name, first_name, last_name")
+        .in("id", tramo)
+        .order("id"),
+    "cartera-alquileres-clientes",
+  );
   type CC = {
     id: string;
     party_kind: "individual" | "company";
@@ -153,13 +181,21 @@ export async function getRentalsDashboard(): Promise<RentalsDashboard> {
   // Esto evita el bug "wallet validado · cartera dice pendiente" si la
   // propagación falló por algún motivo (cobro pre-fix, migración, etc.).
   const contractIds = contracts.map((c) => c.id);
-  const { data: payments } = await admin
-    .from("contract_payments")
-    .select(
-      "id, contract_id, amount_cents, status, collected_at, created_at, concept, wallet_entry_id",
-    )
-    .in("contract_id", contractIds)
-    .order("created_at", { ascending: false });
+  // Orden por contrato y fecha descendente: el primero de cada contrato es el
+  // último cobro (los tramos separan contratos, no los parten).
+  const payments = await leerPorTramos<unknown>(
+    contractIds,
+    (tramo) =>
+      admin
+        .from("contract_payments")
+        .select(
+          "id, contract_id, amount_cents, status, collected_at, created_at, concept, wallet_entry_id",
+        )
+        .in("contract_id", tramo)
+        .order("created_at", { ascending: false })
+        .order("id"),
+    "cartera-alquileres-pagos",
+  );
   type P = {
     id: string;
     contract_id: string;
@@ -176,11 +212,12 @@ export async function getRentalsDashboard(): Promise<RentalsDashboard> {
     .filter((v): v is string => !!v);
   const walletStatusById = new Map<string, string>();
   if (walletEntryIds.length > 0) {
-    const { data: wes } = await admin
-      .from("wallet_entries")
-      .select("id, status")
-      .in("id", walletEntryIds);
-    for (const w of ((wes ?? []) as Array<{ id: string; status: string }>)) {
+    const wes = await leerPorTramos<{ id: string; status: string }>(
+      walletEntryIds,
+      (tramo) => admin.from("wallet_entries").select("id, status").in("id", tramo).order("id"),
+      "cartera-alquileres-wallet",
+    );
+    for (const w of wes) {
       walletStatusById.set(w.id, w.status);
     }
   }
@@ -229,10 +266,16 @@ export async function getRentalsDashboard(): Promise<RentalsDashboard> {
   }
 
   // Mantenimientos asociados (count por status)
-  const { data: mjobs } = await admin
-    .from("maintenance_jobs")
-    .select("contract_id, status")
-    .in("contract_id", contractIds);
+  const mjobs = await leerPorTramos<unknown>(
+    contractIds,
+    (tramo) =>
+      admin
+        .from("maintenance_jobs")
+        .select("id, contract_id, status")
+        .in("contract_id", tramo)
+        .order("id"),
+    "cartera-alquileres-mantenimientos",
+  );
   type MJ = { contract_id: string; status: string };
   const maintCount = new Map<string, { pending: number; done: number }>();
   for (const j of ((mjobs ?? []) as MJ[])) {

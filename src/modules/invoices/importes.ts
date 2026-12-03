@@ -284,3 +284,18 @@ export function validarCobroFactura(args: {
   }
   return null;
 }
+
+/**
+ * M1 (superauditoría 2026-12-03) · Fechas de una factura al EMITIRLA: la
+ * fecha de expedición es la del día en que se emite (hora de Madrid), no la
+ * del borrador. Las cuotas del cron nacen en borrador el día 1 y, si se
+ * emitían en diciembre, salían fechadas en octubre. El vencimiento nunca
+ * queda antes de la emisión.
+ */
+export function fechasAlEmitir(
+  borrador: { issue_date: string | null; due_date: string | null },
+  hoyMadrid: string,
+): { issue_date: string; due_date: string } {
+  const vence = borrador.due_date && borrador.due_date >= hoyMadrid ? borrador.due_date : hoyMadrid;
+  return { issue_date: hoyMadrid, due_date: vence };
+}

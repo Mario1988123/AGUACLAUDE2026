@@ -12,6 +12,7 @@ import {
   revertirContratoCompletado,
 } from "./finalizar-contrato-nucleo";
 import { registrarDevolucionFianza, registrarRetencionFianza } from "./fianza-nucleo";
+import { resumenFianza } from "./fianza-logica";
 
 /**
  * Cierre de contrato de alquiler. A diferencia de cancelContract (que es
@@ -93,10 +94,17 @@ export async function finalizeRentalContractAction(
       .eq("company_id", session.company_id)
       .ilike("concept", "Fianza%");
     type D = { amount_cents: number; status: string; concept: string };
-    const depositRows = ((deps ?? []) as D[]).filter(
-      (d) => d.status === "validated" || d.status === "collected_pending_validation",
-    );
-    const depositTotal = depositRows.reduce((s, d) => s + d.amount_cents, 0);
+    // M6 (superauditoría 2026-12-03): solo se devuelve o retiene la fianza
+    // VALIDADA. Antes contaba también la cobrada sin validar: se podía
+    // devolver una fianza cuyo cobro el banco no había confirmado.
+    const fianza = resumenFianza((deps ?? []) as D[]);
+    const depositTotal = fianza.cobrada;
+    if (parsed.deposit_action !== "none" && fianza.porValidar > 0) {
+      return {
+        ok: false,
+        error: `Hay ${(fianza.porValidar / 100).toFixed(2)} € de fianza cobrada sin validar. Valida ese cobro en el wallet antes de devolverla o retenerla (o finaliza sin decidir la fianza).`,
+      };
+    }
 
     // 2) Calcular importes según modo
     let returnCents = 0;

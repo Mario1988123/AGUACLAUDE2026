@@ -101,7 +101,16 @@ describe("resumenFianza", () => {
         { concept: "Fianza alquiler", amount_cents: 5000, status: "pending" },
         { concept: "Cuota mensual · 2026-10", amount_cents: 3000, status: "validated" },
       ]),
-    ).toEqual({ cobrada: 10000, devuelta: 0, retenida: 0, pendiente: 10000 });
+    ).toEqual({ cobrada: 10000, devuelta: 0, retenida: 0, pendiente: 10000, porValidar: 0 });
+  });
+  it("M6 · la fianza cobrada sin validar no se puede devolver: va aparte", () => {
+    const r = resumenFianza([
+      { concept: "Fianza · Senda", amount_cents: 7900, status: "collected_pending_validation" },
+      { concept: "Fianza · Otro", amount_cents: 5000, status: "validated" },
+    ]);
+    expect(r.cobrada).toBe(5000);
+    expect(r.pendiente).toBe(5000);
+    expect(r.porValidar).toBe(7900);
   });
   it("tras reintegrar no queda nada (no se reintegra dos veces)", () => {
     const r = resumenFianza([

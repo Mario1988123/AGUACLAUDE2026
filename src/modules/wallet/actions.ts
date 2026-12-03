@@ -9,6 +9,16 @@ import { parseOrFriendly } from "@/shared/lib/zod-friendly";
 import { notifyPaymentPendingValidation } from "@/modules/notifications/notifier";
 import { toActionError } from "@/shared/lib/actions/safe-error";
 import { cancelarCobrosWallet } from "./cancelar";
+import { enlazarWalletAFactura } from "./enlazar-factura";
+import { fetchAllRows } from "@/shared/lib/supabase/fetch-all";
+import { mesMadrid, rangoMesMadridUtc } from "@/modules/scheduling/fechas-madrid";
+import {
+  esConceptoFianza,
+  esConceptoPagoContado,
+  estadoPagoContratoTrasRechazo,
+  motivoNoPuedeValidarPropio,
+  motivoNoRechazable,
+} from "./reglas-cobro";
 
 export interface WalletEntryRow {
   id: string;
@@ -145,35 +155,74 @@ export async function listWalletEntries(filters?: {
  */
 export async function getWalletSummary(input?: { year?: number; month?: number }) {
   const session = await requireSession();
-  const now = new Date();
-  const year = input?.year ?? now.getFullYear();
-  const month = input?.month ?? now.getMonth() + 1; // 1-12
-  const monthStart = new Date(year, month - 1, 1).toISOString();
-  const monthEnd = new Date(year, month, 1).toISOString();
+  // M3: mes de Madrid (en UTC lo liquidado entre las 00:00 y las 02:00 del
+  // día 1 contaba en el mes anterior).
+  const actual = mesMadrid();
+  const year = input?.year ?? actual.anio;
+  const month = input?.month ?? actual.mes; // 1-12
+  const { desde: monthStart, hasta: monthEnd } = rangoMesMadridUtc(year, month);
+
+  const isAllSeer =
+    session.is_superadmin ||
+    session.roles.includes("company_admin") ||
+    session.roles.includes("commercial_director");
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const supabase = (await createClient()) as any;
-  const { data, error } = await supabase
-    .from("wallet_entries")
-    .select(
-      "status, amount_cents, collected_by_user_id, settled_at, validated_at, created_at",
-    );
-  if (error) throw error;
-  const rows = (data ?? []) as Array<{
+  type Fila = {
+    id: string;
     status: string;
     amount_cents: number;
     collected_by_user_id: string | null;
     settled_at: string | null;
     validated_at: string | null;
     created_at: string;
-  }>;
-  const isAllSeer =
-    session.is_superadmin ||
-    session.roles.includes("company_admin") ||
-    session.roles.includes("commercial_director");
-  const filtered = isAllSeer
-    ? rows
-    : rows.filter((r) => r.collected_by_user_id === session.user_id);
+  };
+  // I10: antes se leía TODO el wallet de una vez y PostgREST lo cortaba en
+  // 1.000 filas sin avisar. Ahora se pide solo lo que cuenta (pendientes
+  // acumulados + lo cerrado en el mes) y paginado.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const base = (q: any) => {
+    let r = q;
+    if (session.company_id) r = r.eq("company_id", session.company_id);
+    if (!isAllSeer) r = r.eq("collected_by_user_id", session.user_id);
+    return r;
+  };
+  const COLS = "id, status, amount_cents, collected_by_user_id, settled_at, validated_at, created_at";
+  const [pendientes, liquidados, validados] = await Promise.all([
+    fetchAllRows<Fila>(
+      (from, to) =>
+        base(supabase.from("wallet_entries").select(COLS))
+          .in("status", ["pending", "collected", "pending_settlement"])
+          .order("created_at", { ascending: true })
+          .order("id")
+          .range(from, to),
+      { label: "wallet-resumen-pendientes" },
+    ),
+    fetchAllRows<Fila>(
+      (from, to) =>
+        base(supabase.from("wallet_entries").select(COLS))
+          .eq("status", "settled")
+          .gte("settled_at", monthStart)
+          .lt("settled_at", monthEnd)
+          .order("settled_at", { ascending: true })
+          .order("id")
+          .range(from, to),
+      { label: "wallet-resumen-liquidados" },
+    ),
+    fetchAllRows<Fila>(
+      (from, to) =>
+        base(supabase.from("wallet_entries").select(COLS))
+          .eq("status", "validated")
+          .gte("validated_at", monthStart)
+          .lt("validated_at", monthEnd)
+          .order("validated_at", { ascending: true })
+          .order("id")
+          .range(from, to),
+      { label: "wallet-resumen-validados" },
+    ),
+  ]);
+  const filtered = [...pendientes, ...liquidados, ...validados];
 
   // Pendientes: acumulado (no se filtran por fecha)
   const sumStatus = (st: string) =>
@@ -234,24 +283,39 @@ export async function getWalletYearlyHistory(input?: {
     session.roles.includes("commercial_director");
   if (!isAdmin) return [];
 
-  const year = input?.year ?? new Date().getFullYear();
-  const yearStart = new Date(year, 0, 1).toISOString();
-  const yearEnd = new Date(year + 1, 0, 1).toISOString();
+  // M3: año y meses de Madrid, no del servidor (UTC).
+  const year = input?.year ?? mesMadrid().anio;
+  const yearStart = rangoMesMadridUtc(year, 1).desde;
+  const yearEnd = rangoMesMadridUtc(year + 1, 1).desde;
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const admin = createAdminClient() as any;
-  let q = admin
-    .from("wallet_entries")
-    .select("status, amount_cents, settled_at, validated_at, collected_by_user_id")
-    .eq("company_id", session.company_id);
-  if (input?.user_id) q = q.eq("collected_by_user_id", input.user_id);
-  const { data } = await q;
-  const rows = ((data as Array<{
+  const companyId = session.company_id;
+  // I10: paginado (antes se cortaba en 1.000 filas sin avisar) y solo lo
+  // cerrado en el año: liquidado por settled_at, validado por validated_at.
+  type FilaAnual = {
+    id: string;
     status: string;
     amount_cents: number;
     settled_at: string | null;
     validated_at: string | null;
-  }> | null) ?? []);
+  };
+  const leerAnual = (estado: "settled" | "validated", columna: "settled_at" | "validated_at") =>
+    fetchAllRows<FilaAnual>(
+      (from, to) => {
+        let q = admin
+          .from("wallet_entries")
+          .select("id, status, amount_cents, settled_at, validated_at")
+          .eq("company_id", companyId)
+          .eq("status", estado)
+          .gte(columna, yearStart)
+          .lt(columna, yearEnd);
+        if (input?.user_id) q = q.eq("collected_by_user_id", input.user_id);
+        return q.order(columna, { ascending: true }).order("id").range(from, to);
+      },
+      { label: `wallet-historico-${estado}` },
+    );
+  const rows = [...(await leerAnual("settled", "settled_at")), ...(await leerAnual("validated", "validated_at"))];
 
   const monthly: WalletMonthlyRow[] = Array.from({ length: 12 }, (_, i) => ({
     month: i + 1,
@@ -261,17 +325,12 @@ export async function getWalletYearlyHistory(input?: {
   }));
 
   for (const r of rows) {
-    if (r.status === "settled" && r.settled_at && r.settled_at >= yearStart && r.settled_at < yearEnd) {
-      const m = new Date(r.settled_at).getMonth();
+    if (r.status === "settled" && r.settled_at) {
+      const m = mesMadrid(r.settled_at).mes - 1;
       monthly[m]!.settled_cents += r.amount_cents;
       monthly[m]!.total_final_cents += r.amount_cents;
-    } else if (
-      r.status === "validated" &&
-      r.validated_at &&
-      r.validated_at >= yearStart &&
-      r.validated_at < yearEnd
-    ) {
-      const m = new Date(r.validated_at).getMonth();
+    } else if (r.status === "validated" && r.validated_at) {
+      const m = mesMadrid(r.validated_at).mes - 1;
       monthly[m]!.validated_cents += r.amount_cents;
       monthly[m]!.total_final_cents += r.amount_cents;
     }
@@ -491,6 +550,13 @@ export async function validateWalletEntryAction(id: string) {
       `No se puede validar este cobro (estado actual: ${e.status}). Solo se valida desde 'cobrado' o 'pendiente de liquidación'.`,
     );
   }
+  // M4: el director comercial no valida ni liquida su propio cobro.
+  const motivoPropio = motivoNoPuedeValidarPropio({
+    esAdmin: session.is_superadmin || session.roles.includes("company_admin"),
+    cobradorId: e.collected_by_user_id,
+    usuarioId: session.user_id,
+  });
+  if (motivoPropio) throw new Error(motivoPropio);
   // Efectivo NUNCA llega al banco — el comercial entrega físicamente al
   // admin → estado final = settled (liquidado).
   // Tarjeta/transfer/bizum/SEPA → admin verifica en banco → validated.
@@ -669,7 +735,7 @@ export async function rejectWalletEntryAction(id: string, reason: string) {
   const admin = createAdminClient() as any;
   const { data: entry } = await admin
     .from("wallet_entries")
-    .select("id, collected_by_user_id, concept, amount_cents")
+    .select("id, collected_by_user_id, concept, amount_cents, status, contract_id, contract_payment_id")
     .eq("id", id)
     .eq("company_id", session.company_id)
     .maybeSingle();
@@ -679,9 +745,17 @@ export async function rejectWalletEntryAction(id: string, reason: string) {
         collected_by_user_id: string | null;
         concept: string;
         amount_cents: number;
+        status: string;
+        contract_id: string | null;
+        contract_payment_id: string | null;
       }
     | null;
   if (!e) throw new Error("Entrada no encontrada o no pertenece a tu empresa");
+  // I5: solo se rechaza lo que espera confirmación. Antes se podía rechazar un
+  // cobro validado (incluso aplicado a una factura) y el efectivo desaparecía
+  // de la caja con la factura pagada y el pago del contrato validado.
+  const noRechazable = motivoNoRechazable(e.status);
+  if (noRechazable) throw new Error(noRechazable);
   const r = await admin
     .from("wallet_entries")
     .update({
@@ -691,8 +765,43 @@ export async function rejectWalletEntryAction(id: string, reason: string) {
       validated_at: new Date().toISOString(),
     })
     .eq("id", id)
-    .eq("company_id", session.company_id);
+    .eq("company_id", session.company_id)
+    // Compare-and-set: si otro lo validó entre medias, no se rechaza.
+    .in("status", ["collected", "pending_settlement"])
+    .select("id");
   if (r.error) throw new Error(r.error.message);
+  if (((r.data ?? []) as unknown[]).length === 0) {
+    throw new Error("El cobro ha cambiado de estado; recarga la página");
+  }
+  // I5: el pago del contrato que respaldaba vuelve a deberse. Se mantiene el
+  // enlace al wallet para que «Marcar cobrado» lo vuelva a mover.
+  const avisos: string[] = [];
+  if (e.contract_payment_id) {
+    const { data: cp } = await admin
+      .from("contract_payments")
+      .select("id, status")
+      .eq("id", e.contract_payment_id)
+      .eq("company_id", session.company_id)
+      .maybeSingle();
+    const nuevo = estadoPagoContratoTrasRechazo((cp as { status: string } | null)?.status);
+    if (nuevo) {
+      const { error: cpErr } = await admin
+        .from("contract_payments")
+        .update({ status: nuevo, collected_at: null, collected_by_user_id: null })
+        .eq("id", e.contract_payment_id)
+        .eq("company_id", session.company_id)
+        .eq("status", "collected_pending_validation");
+      if (cpErr) avisos.push(`no se actualizó el pago del contrato: ${cpErr.message}`);
+    }
+  }
+  // Cobros antiguos (antes del arreglo I6) pudieron quedar aplicados a una
+  // factura sin estar validados: se deshace ese cobro y la factura se reabre.
+  try {
+    const { anularCobroDeWallet } = await import("@/modules/invoices/cobros");
+    await anularCobroDeWallet({ admin, companyId: session.company_id, walletEntryId: id });
+  } catch (err) {
+    avisos.push(`no se pudo reabrir su factura: ${err instanceof Error ? err.message : String(err)}`);
+  }
   await admin.from("events").insert({
     company_id: session.company_id,
     subject_type: "wallet_entry",
@@ -719,6 +828,11 @@ export async function rejectWalletEntryAction(id: string, reason: string) {
     }
   }
   revalidatePath("/wallet");
+  revalidatePath("/facturas");
+  if (e.contract_id) revalidatePath(`/contratos/${e.contract_id}`);
+  if (avisos.length > 0) {
+    throw new Error(`Cobro rechazado, pero ${avisos.join("; ")}. Revísalo.`);
+  }
 }
 
 /**
@@ -876,8 +990,14 @@ export async function cancelWalletEntryAction(id: string, reason: string) {
 // =============================================================================
 
 export type InvoiceFromWalletResult =
-  | { ok: true; invoice_id: string }
+  | {
+      ok: true;
+      invoice_id: string;
+      /** I2: no se creó factura; el cobro se enlazó a esta (venta ya facturada). */
+      enlazada_a?: string;
+    }
   | { ok: false; error: string };
+
 
 /**
  * Crea una factura borrador a partir de un wallet entry cobrado.
@@ -927,6 +1047,50 @@ export async function createInvoiceFromWalletAction(
       };
     }
     if (w.invoice_id) return { ok: false, error: "Este cobro ya está facturado" };
+    // I1: la fianza es un depósito que se devuelve al acabar el alquiler, no
+    // una venta: no se factura ni lleva IVA.
+    if (esConceptoFianza(w.concept)) {
+      return {
+        ok: false,
+        error: "Una fianza no se factura: es un depósito que se devuelve al cliente al acabar el alquiler.",
+      };
+    }
+    if (!["collected", "pending_settlement", "validated", "settled"].includes(w.status)) {
+      return {
+        ok: false,
+        error: `Solo se factura un cobro confirmado (estado actual: ${w.status})`,
+      };
+    }
+
+    // I2: el «Pago contado» de una venta cuya factura ya se hizo desde el
+    // contrato NO crea otra factura: se enlaza a la existente (y, si el cobro
+    // está confirmado, se aplica a ella).
+    if (w.contract_id && esConceptoPagoContado(w.concept)) {
+      const { data: venta } = await admin
+        .from("invoices")
+        .select("id, full_reference")
+        .eq("company_id", session.company_id)
+        .eq("contract_id", w.contract_id)
+        .eq("kind", "invoice")
+        .is("financier_id", null)
+        .is("billing_period", null)
+        .is("maintenance_contract_id", null)
+        .not("status", "in", "(cancelled,void)")
+        .is("deleted_at", null)
+        .order("created_at", { ascending: true })
+        .limit(1)
+        .maybeSingle();
+      const fv = venta as { id: string; full_reference: string } | null;
+      if (fv) {
+        const r = await enlazarWalletAFactura(admin, session.company_id, session.user_id, w, fv.id);
+        if (!r.ok) return r;
+        revalidatePath("/wallet");
+        revalidatePath("/facturas");
+        revalidatePath(`/facturas/${fv.id}`);
+        revalidatePath(`/contratos/${w.contract_id}`);
+        return { ok: true, invoice_id: fv.id, enlazada_a: fv.full_reference };
+      }
+    }
 
     // Guard: AEAT exige domicilio fiscal. Si el cliente no tiene dirección
     // ni tax_id, la factura quedaría inválida. Validar antes de generarla.
@@ -961,12 +1125,6 @@ export async function createInvoiceFromWalletAction(
         ok: false,
         error:
           "El cliente no tiene dirección. Añade una dirección fiscal antes de facturar.",
-      };
-    }
-    if (!["collected", "pending_settlement", "validated", "settled"].includes(w.status)) {
-      return {
-        ok: false,
-        error: `Solo se factura un cobro confirmado (estado actual: ${w.status})`,
       };
     }
 
@@ -1027,42 +1185,11 @@ export async function createInvoiceFromWalletAction(
       ],
     });
 
-    // Vincular wallet → factura (solo si nadie la vinculó entre medias).
-    const { data: linked, error: linkErr } = await admin
-      .from("wallet_entries")
-      .update({ invoice_id: invoiceId })
-      .eq("id", w.id)
-      .eq("company_id", session.company_id)
-      .is("invoice_id", null)
-      .select("id");
-    if (linkErr) throw new Error(linkErr.message);
-    if (((linked ?? []) as unknown[]).length === 0) {
-      return {
-        ok: false,
-        error: "Este cobro se facturó a la vez desde otra pestaña. Revisa el borrador duplicado en Facturas.",
-      };
-    }
-
-    // Registrar el cobro y marcar la factura pagada (el wallet ya estaba
-    // cobrado: la factura nace pagada porque corresponde a un cobro real).
-    try {
-      const { registrarCobroFactura } = await import("@/modules/invoices/cobros");
-      await registrarCobroFactura({
-        admin,
-        companyId: session.company_id,
-        invoiceId,
-        importeCents: w.amount_cents,
-        walletEntryId: w.id,
-        usuarioId: session.user_id,
-        permitirBorrador: true,
-        notas: w.concept,
-      });
-    } catch (e) {
-      console.error("[createInvoiceFromWallet] registrar cobro falló:", e);
-      return {
-        ok: false,
-        error: `Factura creada, pero no se pudo marcar cobrada: ${e instanceof Error ? e.message : String(e)}`,
-      };
+    const r = await enlazarWalletAFactura(admin, session.company_id, session.user_id, w, invoiceId);
+    if (!r.ok) {
+      return r.error.startsWith("Este cobro se facturó")
+        ? { ok: false, error: "Este cobro se facturó a la vez desde otra pestaña. Revisa el borrador duplicado en Facturas." }
+        : { ok: false, error: `Factura creada, pero ${r.error}` };
     }
 
     revalidatePath("/wallet");
@@ -1103,6 +1230,8 @@ export async function listPendingInvoiceWalletEntries(): Promise<PendingInvoiceR
     .eq("company_id", session.company_id)
     .is("invoice_id", null)
     .in("status", ["collected", "pending_settlement", "validated", "settled"])
+    // I1: las fianzas no se facturan (depósito, no venta).
+    .not("concept", "ilike", "%fianza%")
     .order("collected_at", { ascending: false })
     .limit(100);
   if (error) {
@@ -1110,7 +1239,7 @@ export async function listPendingInvoiceWalletEntries(): Promise<PendingInvoiceR
     throw error;
   }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const rows = ((data as any[]) ?? []);
+  const rows = ((data as any[]) ?? []).filter((r) => !esConceptoFianza(r.concept));
   const userIds = Array.from(
     new Set(rows.map((r) => r.collected_by_user_id).filter(Boolean) as string[]),
   );

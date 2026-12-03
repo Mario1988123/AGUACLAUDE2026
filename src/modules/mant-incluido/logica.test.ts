@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  baseDeTotalConIva,
+  faltaPorCobrar,
+  motivoCobroParcial,
   centimosAEuros,
   cobroTrasQuitarPagado,
   combinarPagoOficina,
@@ -301,5 +304,27 @@ describe("cobroTrasQuitarPagado (I2)", () => {
       is_charged: true,
       importe_pendiente_cents: null,
     });
+  });
+});
+
+describe("I9 · cobro del técnico por debajo de lo debido", () => {
+  it("50 € + 21 % = 60,50 €; si cobra 6,05 € faltan 54,45 €", () => {
+    expect(faltaPorCobrar(5000, 21, 605)).toBe(5445);
+  });
+  it("si cobra lo debido o más, no falta nada", () => {
+    expect(faltaPorCobrar(5000, 21, 6050)).toBe(0);
+    expect(faltaPorCobrar(5000, 21, 7000)).toBe(0);
+  });
+  it("sin precio definido no se puede comparar", () => {
+    expect(faltaPorCobrar(null, 21, 100)).toBe(0);
+    expect(faltaPorCobrar(0, 21, 100)).toBe(0);
+  });
+  it("la deuda se guarda en base (se enseña «+ IVA»)", () => {
+    expect(baseDeTotalConIva(5445, 21)).toBe(4500);
+    expect(baseDeTotalConIva(6050, 21)).toBe(5000);
+  });
+  it("el motivo deja constancia del importe cobrado y del debido", () => {
+    expect(motivoCobroParcial(605, 6050, null)).toBe("Cobro parcial: 6,05 € de 60,50 €");
+    expect(motivoCobroParcial(605, 6050, "  no llevaba más  ")).toMatch(/\. no llevaba más$/);
   });
 });

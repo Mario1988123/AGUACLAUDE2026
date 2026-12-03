@@ -72,7 +72,15 @@ async function prepararDecisionFianza(contractId: string): Promise<
     return resumenFianza((data ?? []) as PagoFianza[]);
   };
   const r = await leer();
-  if (r.pendiente <= 0) return { ok: false, error: "No hay fianza pendiente en este contrato" };
+  if (r.pendiente <= 0) {
+    return {
+      ok: false,
+      error:
+        r.porValidar > 0
+          ? "La fianza aún no está validada en el wallet: valida su cobro antes de devolverla o retenerla"
+          : "No hay fianza pendiente en este contrato",
+    };
+  }
   return {
     ok: true,
     admin,

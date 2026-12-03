@@ -5,8 +5,11 @@ import { cargarMantVisita, type MantVisita } from "./datos";
 import type { DecisionCierre } from "@/modules/mant-por-maquina/logica";
 import {
   ETIQUETA_TARIFA,
+  baseDeTotalConIva,
   diferenciaMembrana,
   eur,
+  faltaPorCobrar,
+  motivoCobroParcial,
   totalConIva,
   type PagoEstado,
   type Tarifa,
@@ -165,19 +168,26 @@ export async function aplicarCobroCierre(
 
   if (plan.cobro.cobrado) {
     const cents = plan.cobro.cents!;
+    // I9: si cobra menos de lo debido, la diferencia queda pendiente para la
+    // oficina (como un «no cobrado» por ese importe) y se le avisa. Antes se
+    // guardaba «cobrado» y la deuda desaparecía.
+    const falta = faltaPorCobrar(plan.baseCents, plan.iva, cents);
+    const parcial = falta > 0 && plan.baseCents != null;
     const upd = await admin
       .from("maintenance_jobs")
       .update({
-        pago_estado: "cobrado_tecnico",
+        pago_estado: parcial ? (plan.diferencia ? "pendiente" : "no_cobrado") : "cobrado_tecnico",
         alcance: plan.tarifa,
         ...(plan.diferencia ? {} : { importe_base_cents: plan.baseCents }),
         iva_porcentaje: plan.iva,
-        importe_pendiente_cents: null,
+        importe_pendiente_cents: parcial ? baseDeTotalConIva(falta, plan.iva) : null,
         cobrado_metodo: plan.cobro.metodo,
         cobrado_cents: cents,
         cobrado_por: session.user_id,
         cobrado_at: ahora,
-        no_cobrado_motivo: null,
+        no_cobrado_motivo: parcial
+          ? motivoCobroParcial(cents, totalConIva(plan.baseCents!, plan.iva), plan.cobro.motivo)
+          : null,
         is_charged: true,
         ...(plan.diferencia ? {} : { charge_cents: plan.baseCents }),
       })
@@ -221,6 +231,18 @@ export async function aplicarCobroCierre(
       if (status === "collected") {
         await notifyPaymentPendingValidation(companyId, ins.data.id, cents, concepto, String(plan.cobro.metodo));
       }
+      if (parcial) {
+        await notifyByRoles(companyId, ["company_admin", "technical_director"], {
+          kind: "maintenance.cobro_parcial",
+          category: "alert",
+          severity: "warning",
+          title: "Mantenimiento cobrado de menos",
+          body: `${motivoCobroParcial(cents, totalConIva(plan.baseCents!, plan.iva), plan.cobro.motivo)}. Faltan ${eur(falta)} por cobrar.`,
+          subject_type: "maintenance",
+          subject_id: jobId,
+          action_url: `/mantenimientos/${jobId}`,
+        });
+      }
       if (plan.baseCents == null) {
         await notifyByRoles(companyId, ["company_admin", "technical_director"], {
           kind: "maintenance.cobro_sin_precio",
@@ -236,7 +258,9 @@ export async function aplicarCobroCierre(
     } catch {
       /* fail-soft: el cobro ya está guardado */
     }
-    return null;
+    return parcial
+      ? `Has cobrado menos de lo que cuesta (faltan ${eur(falta)}): queda pendiente y se ha avisado a la oficina.`
+      : null;
   }
 
   // No cobrado → queda pendiente para la oficina.

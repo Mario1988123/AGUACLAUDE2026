@@ -1,6 +1,7 @@
 import "server-only";
 
-import { validarCobroFactura } from "./importes";
+import { fechasAlEmitir, validarCobroFactura } from "./importes";
+import { madridDateKey } from "@/shared/lib/format-date";
 
 /**
  * COBROS DE FACTURAS — camino único (sin sesión; NO es "use server")
@@ -60,17 +61,29 @@ export async function registrarCobroFactura(
   // Si un cobro automático va a pasar un BORRADOR a pagada, esa es su
   // emisión: después se registra en VeriFactu (Verifacti) si procede.
   let eraBorrador = false;
+  let fechasBorrador: { issue_date: string | null; due_date: string | null } | null = null;
   if (args.permitirBorrador) {
     const { data: prev } = await admin
       .from("invoices")
-      .select("status")
+      .select("status, issue_date, due_date")
       .eq("id", args.invoiceId)
       .eq("company_id", args.companyId)
       .maybeSingle();
-    eraBorrador = (prev as { status: string } | null)?.status === "draft";
+    const p = prev as { status: string; issue_date: string | null; due_date: string | null } | null;
+    eraBorrador = p?.status === "draft";
+    fechasBorrador = p ? { issue_date: p.issue_date, due_date: p.due_date } : null;
   }
   const resultado = await registrarCobroSinVerifacti(args);
   if (eraBorrador && resultado.status && resultado.status !== "draft") {
+    // M1: cobrar un borrador es emitirlo: su fecha pasa a ser la de hoy.
+    const fechas = fechasAlEmitir(fechasBorrador ?? { issue_date: null, due_date: null }, madridDateKey(new Date()));
+    const { error: fErr } = await admin
+      .from("invoices")
+      .update(fechas)
+      .eq("id", args.invoiceId)
+      .eq("company_id", args.companyId)
+      .neq("status", "draft");
+    if (fErr) console.error("[registrarCobroFactura] fecha de emisión:", fErr.message);
     const { registrarAltaVerifactiSiProcede } = await import(
       "./external-providers/verifacti-envio"
     );

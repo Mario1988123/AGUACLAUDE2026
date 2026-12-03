@@ -226,6 +226,7 @@ export default async function InvoiceDetailPage({
               status={inv.status}
               kind={inv.kind}
               pendingCents={inv.pending_cents}
+              esCuota={!!inv.billing_period && !!inv.contract_id && !inv.maintenance_contract_id}
             />
             {/* Cobro por GoCardless: solo si la factura NO está pagada
                 (status !== paid) y hay importe pendiente. Antes salía si

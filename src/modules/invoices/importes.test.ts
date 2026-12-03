@@ -3,6 +3,7 @@ import {
   calcularLinea,
   desglosarIvaIncluido,
   dividirRedondeando,
+  fechasAlEmitir,
   pendienteFactura,
   precioUnitarioAGuardar,
   splitMonthlyFee,
@@ -217,5 +218,23 @@ describe("pendiente de una factura", () => {
     expect(pendienteFactura({ kind: "credit_note", status: "issued", total_cents: -10000, pagado_cents: 0 })).toBe(0);
     expect(pendienteFactura({ kind: "invoice", status: "cancelled", total_cents: 10000, pagado_cents: 0 })).toBe(0);
     expect(pendienteFactura({ kind: "invoice", status: "issued", total_cents: 10000, pagado_cents: 2500 })).toBe(7500);
+  });
+});
+
+describe("M1 · fechas al emitir", () => {
+  it("la fecha de la factura es la de emisión, no la del borrador", () => {
+    expect(fechasAlEmitir({ issue_date: "2026-10-01", due_date: "2026-10-31" }, "2026-12-03")).toEqual({
+      issue_date: "2026-12-03",
+      due_date: "2026-12-03",
+    });
+  });
+  it("conserva el vencimiento si sigue siendo posterior", () => {
+    expect(fechasAlEmitir({ issue_date: "2026-12-01", due_date: "2026-12-31" }, "2026-12-03")).toEqual({
+      issue_date: "2026-12-03",
+      due_date: "2026-12-31",
+    });
+  });
+  it("sin vencimiento, vence el día de emisión", () => {
+    expect(fechasAlEmitir({ issue_date: null, due_date: null }, "2026-12-03").due_date).toBe("2026-12-03");
   });
 });

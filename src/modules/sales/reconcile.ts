@@ -9,6 +9,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { insertarRegistrosVenta, resolverVendedorVenta } from "@/modules/sales/vendedor-venta";
 import { fetchAllRows } from "@/shared/lib/supabase/fetch-all";
+import { importesPorRegistroVenta } from "@/modules/sales/reparto-venta";
 
 export interface ReconcileResult {
   contracts_scanned: number;
@@ -200,7 +201,8 @@ export async function reconcileSalesRecordsForCompany(
 
       // Vendedor: comercial/admin, u Oficina; si no hay, el creador.
       const vendedor = await resolverVendedorVenta(adminAny, cf.id, companyId);
-      const recordRows = (items.length > 0 ? items : [null]).map((it) => ({
+      const reparto = importesPorRegistroVenta(totalCents, cf.monthly_cents, items.length);
+      const recordRows = (items.length > 0 ? items : [null]).map((it, idx) => ({
         company_id: companyId,
         contract_id: cf.id,
         contract_item_id: it?.id ?? null,
@@ -209,11 +211,9 @@ export async function reconcileSalesRecordsForCompany(
         tmk_user_id: tmkUserId,
         installer_user_id: null,
         plan_type: cf.plan_type,
-        total_cents:
-          items.length > 0
-            ? Math.round(totalCents / items.length)
-            : totalCents,
-        monthly_cents: cf.monthly_cents,
+        // M2: total y cuota repartidos entre las líneas (suma exacta).
+        total_cents: reparto[idx]!.total_cents,
+        monthly_cents: reparto[idx]!.monthly_cents,
         duration_months: cf.duration_months,
         period_year: periodYear,
         period_month: periodMonth,

@@ -13,6 +13,7 @@ import {
 } from "./importes";
 
 import { PATRON_PRIMERA_CUOTA, cuotaPendienteTrasPrimeraCuota } from "./primera-cuota";
+import { cuotaMesYaGestionada } from "./cuotas-logica";
 
 export { splitMonthlyFee } from "./importes";
 
@@ -584,13 +585,17 @@ export async function registrarCuotaMensualContrato(args: {
     .is("deleted_at", null);
   if (e1) throw new Error(e1.message);
   if ((yaFactura ?? 0) > 0) return { estado: "ya_existia" };
-  const { count: yaCobro, error: e2 } = await admin
+  // I3: una cuota cancelada al anular su factura no cuenta si la oficina pidió
+  // regenerarla (marca en notes); sin marca, el mes queda gestionado.
+  const { data: cobrosMes, error: e2 } = await admin
     .from("contract_payments")
-    .select("id", { count: "exact", head: true })
+    .select("id, status, notes")
     .eq("contract_id", contract.id)
     .ilike("concept", `Cuota mensual%${monthLabel}%`);
   if (e2) throw new Error(e2.message);
-  if ((yaCobro ?? 0) > 0) return { estado: "ya_existia" };
+  if (cuotaMesYaGestionada((cobrosMes ?? []) as Array<{ status: string; notes: string | null }>)) {
+    return { estado: "ya_existia" };
+  }
 
   // «1ª cuota» cobrada al firmar: paga el mes de inicio del servicio; ese mes
   // no se vuelve a cobrar entero (auditoría 2026-12-03, primera-cuota.ts).

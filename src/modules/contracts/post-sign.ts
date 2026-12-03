@@ -11,6 +11,7 @@ import { siguienteReferencia } from "@/modules/scheduling/referencias";
 import { mesMadrid } from "@/modules/scheduling/fechas-madrid";
 import { leerOrigenPack, relinkCopiedItems } from "@/shared/lib/packs/link-items";
 import { insertarRegistrosVenta, resolverVendedorVenta } from "@/modules/sales/vendedor-venta";
+import { importesPorRegistroVenta } from "@/modules/sales/reparto-venta";
 
 /**
  * Efectos secundarios que deben ocurrir cuando un contrato pasa a firmado,
@@ -386,7 +387,8 @@ export async function runPostSignSideEffects(opts: {
       const { anio: periodYear, mes: periodMonth } = mesMadrid();
       // Vendedor: comercial/admin, u Oficina; si no hay, el creador.
       const vendedor = await resolverVendedorVenta(admin, contractId, companyId);
-      const recordRows = (items.length > 0 ? items : [null]).map((it) => ({
+      const reparto = importesPorRegistroVenta(totalCents, cf.monthly_cents, items.length);
+      const recordRows = (items.length > 0 ? items : [null]).map((it, idx) => ({
         company_id: companyId,
         contract_id: contractId,
         contract_item_id: it?.id ?? null,
@@ -395,9 +397,9 @@ export async function runPostSignSideEffects(opts: {
         tmk_user_id: tmkUserId,
         installer_user_id: null,
         plan_type: cf.plan_type,
-        total_cents:
-          items.length > 0 ? Math.round(totalCents / items.length) : totalCents,
-        monthly_cents: cf.monthly_cents,
+        // M2: total y cuota repartidos entre las líneas (suma exacta).
+        total_cents: reparto[idx]!.total_cents,
+        monthly_cents: reparto[idx]!.monthly_cents,
         duration_months: cf.duration_months,
         period_year: periodYear,
         period_month: periodMonth,

@@ -11,7 +11,6 @@ import {
 } from "@/shared/lib/empresas/en-servicio";
 import { companiesWithModuleDisabled } from "@/shared/lib/auth/module-guard";
 import { fetchAllRows } from "@/shared/lib/supabase/fetch-all";
-import { registrarCuotaMensualContrato } from "@/modules/invoices/create-core";
 import { madridHour, madridLocalToUtcISO } from "@/shared/lib/format-date";
 import {
   diaMananaCron,
@@ -19,7 +18,6 @@ import {
   rangoDiaMadridUtc,
   sumarDiasClave,
 } from "@/modules/scheduling/fechas-madrid";
-import { mesMadrid, sumarMesesClave } from "@/modules/scheduling/fechas-madrid";
 import { caminoDeContrato } from "@/modules/mant-por-maquina/datos";
 
 export const dynamic = "force-dynamic";
@@ -1217,107 +1215,61 @@ export async function GET(req: NextRequest) {
   }
 
   // ============================================================================
-  // FASE 2 — AUTO-MENSUALIDAD FACTURACIÓN RENTING/RENTAL — día 1 de cada mes
+  // FASE 2 — CUOTAS MENSUALES RENTING/RENTAL — TODOS LOS DÍAS
   // ============================================================================
-  // Además de la factura draft, generamos `contract_payment` "Cuota mensual"
-  // y `wallet_entry` vinculado en estado pending. Así la cartera de
-  // alquileres ve el "último cobro" y al validar la factura/cobro, el
-  // contador de meses cobrados refleja la realidad.
+  // Factura + `contract_payment` "Cuota mensual" + `wallet_entry` enlazado
+  // (registrarCuotaMensualContrato, auditoría 2026-10-01 C3).
+  // I4 (superauditoría 2026-12-03): antes solo el día 1; si ese día fallaba,
+  // el mes no se cobraba nunca. Ahora corre a diario y recupera las cuotas que
+  // falten del mes en curso y de los 2 anteriores (idempotente por contrato y
+  // mes). Los fallos se avisan al admin de cada empresa.
   let monthlyInvoicing: {
     contracts: number;
     generated: number;
+    recovered: number;
     errors: number;
     payments_created: number;
   } | null = null;
-  if (today.getDate() === 1) {
-    monthlyInvoicing = { contracts: 0, generated: 0, errors: 0, payments_created: 0 };
-    try {
-      // Mes de Madrid "AAAA-MM". El cron corre a las 22:00 UTC del día 1
-      // (00:00 del día 2 en verano, 23:00 del día 1 en invierno): siempre el
-      // mismo mes que el día UTC.
-      const { anio: anioCuota, mes: mesCuota } = mesMadrid(today);
-      const monthLabel = `${anioCuota}-${String(mesCuota).padStart(2, "0")}`;
-      // Último día del mes como vencimiento (igual que antes).
-      const monthDueDate = sumarDiasClave(
-        sumarMesesClave(`${monthLabel}-01`, 1),
-        -1,
-      );
-      // Query defensiva — paused_at y billing_starts_at se añadieron en
-      // migraciones tardías. Probamos con todo y vamos quitando si falta.
-      let activeContractsRaw: unknown[] | null = null;
-      const runSel = (cols: string) =>
-        admin
-          .from("contracts")
-          .select(cols)
-          .eq("status", "active")
-          .in("plan_type", ["renting", "rental"])
-          .gt("monthly_cents", 0)
-          .is("deleted_at", null)
-          .in("company_id", EN);
-      let q = await runSel(
-        "id, company_id, customer_id, monthly_cents, reference_code, plan_type, paused_at, billing_starts_at",
-      );
-      if (q.error && /billing_starts_at/i.test(q.error.message ?? "")) {
-        q = await runSel(
-          "id, company_id, customer_id, monthly_cents, reference_code, plan_type, paused_at",
-        );
-      }
-      if (q.error && /paused_at/i.test(q.error.message ?? "")) {
-        q = await runSel(
-          "id, company_id, customer_id, monthly_cents, reference_code, plan_type",
-        );
-      }
-      activeContractsRaw = q.data;
-      const activeContracts = activeContractsRaw;
-      for (const c of ((activeContracts ?? []) as Array<{
-        id: string;
-        company_id: string;
-        customer_id: string;
-        monthly_cents: number;
-        reference_code: string | null;
-        paused_at?: string | null;
-        billing_starts_at?: string | null;
-      }>)) {
-        // Skip pausados — no se factura mientras esté en pausa.
-        if (c.paused_at) continue;
-        // Skip si la facturación aún no ha empezado (contrato heredado con
-        // "factura desde" en el futuro): no cobrar antes de su mes de inicio.
-        if (c.billing_starts_at && new Date(c.billing_starts_at) > today) continue;
-        // Skip empresas con módulo invoicing OFF.
-        if (offInvoicing.has(c.company_id)) continue;
-        monthlyInvoicing.contracts += 1;
-        // Factura + contract_payment + wallet ENLAZADO a la factura en un
-        // solo sitio (registrarCuotaMensualContrato, módulo de facturación;
-        // auditoría 2026-10-01 C3): antes el wallet se creaba sin invoice_id
-        // y al validar el cobro se podía facturar el mismo mes dos veces.
-        // Es idempotente por (contrato, mes) y deshace lo creado si falla.
-        try {
-          const r = await registrarCuotaMensualContrato({
-            admin,
-            companyId: c.company_id,
-            contract: {
-              id: c.id,
-              customer_id: c.customer_id,
-              monthly_cents: c.monthly_cents,
-              reference_code: c.reference_code,
-            },
-            monthLabel,
-            dueDate: monthDueDate,
-          });
-          if (r.estado === "creada") {
-            monthlyInvoicing.generated += 1;
-            monthlyInvoicing.payments_created += 1;
-          } else if (r.estado === "omitida") {
-            console.warn("[phase2/monthly-invoice] omitida:", c.id, r.motivo);
-          }
-        } catch (e) {
-          monthlyInvoicing.errors += 1;
-          tracker.error("monthly-invoice", e);
-        }
-      }
-    } catch (e) {
-      tracker.error("phase2/monthly-invoicing", e);
+  try {
+    const { generarCuotasMensualesCron } = await import("@/modules/invoices/cuotas-cron");
+    const r = await generarCuotasMensualesCron({
+      admin,
+      empresas: EN,
+      sinFacturacion: offInvoicing,
+      ahora: today,
+      alFallar: (etiqueta, e) => tracker.error(etiqueta, e),
+    });
+    monthlyInvoicing = {
+      contracts: r.contracts,
+      generated: r.generated,
+      recovered: r.recovered,
+      errors: r.errors,
+      payments_created: r.payments_created,
+    };
+    const fallosPorEmpresa = new Map<string, typeof r.fallos>();
+    for (const f of r.fallos) {
+      if (!fallosPorEmpresa.has(f.company_id)) fallosPorEmpresa.set(f.company_id, []);
+      fallosPorEmpresa.get(f.company_id)!.push(f);
     }
+    for (const [companyId, fallos] of fallosPorEmpresa) {
+      try {
+        await notifyByRoles(companyId, ["company_admin"], {
+          kind: "invoice.cuotas_fallidas",
+          category: "alert",
+          severity: "warning",
+          title: `No se pudieron generar ${fallos.length} cuota(s) mensuales`,
+          body: fallos
+            .slice(0, 5)
+            .map((f) => `${f.referencia} (${f.mes}): ${f.error.slice(0, 120)}`)
+            .join(" · "),
+          action_url: "/contratos/alquileres",
+        });
+      } catch (e) {
+        tracker.error("monthly-invoice aviso", e);
+      }
+    }
+  } catch (e) {
+    tracker.error("phase2/monthly-invoicing", e);
   }
 
   // ============================================================================
