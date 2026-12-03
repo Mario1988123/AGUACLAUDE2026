@@ -604,7 +604,7 @@ export async function GET(req: NextRequest) {
       .select("id")
       .in("id", EN);
     const { recomputeStockAlertsForCompany } = await import(
-      "@/modules/warehouses/alert-actions"
+      "@/modules/warehouses/alertas-stock-servidor"
     );
     for (const c of (companiesAll ?? []) as Array<{ id: string }>) {
       if (fueraDeTiempo("stock-alerts")) break;

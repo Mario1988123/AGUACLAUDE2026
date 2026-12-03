@@ -2,7 +2,7 @@
 
 import { requireSession } from "@/shared/lib/auth/session";
 import { createAdminClient } from "@/shared/lib/supabase/admin";
-import { ensureInstallationConfirmationToken } from "./public-confirmation-actions";
+import { ensureInstallationConfirmationToken } from "./token-confirmacion";
 import { sendTransactionalEmail } from "@/modules/mailing/actions";
 import { toActionError } from "@/shared/lib/actions/safe-error";
 

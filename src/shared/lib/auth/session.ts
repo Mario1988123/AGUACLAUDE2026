@@ -36,7 +36,7 @@ const DEV_FAKE_SESSION: SessionClaims = {
  * Decodifica payload JWT sin verificar firma (Supabase ya la verificó al
  * emitirlo). Solo para leer custom claims.
  */
-function decodeJwt(token: string): Record<string, unknown> {
+export function decodeJwt(token: string): Record<string, unknown> {
   try {
     const payload = token.split(".")[1];
     if (!payload) return {};
@@ -88,6 +88,7 @@ async function requireSessionUncached(): Promise<SessionClaims> {
   // la tabla no existe o falla, devolvemos valores neutros (no bloqueamos).
   let mustChangePassword = false;
   let profileStatus: string | null = null;
+  let profileCompanyId: string | null = null;
   let companyStatus: string | null = null;
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -100,7 +101,7 @@ async function requireSessionUncached(): Promise<SessionClaims> {
     const [{ data }, { data: companyRow }] = await Promise.all([
       admin
         .from("user_profiles")
-        .select("must_change_password, status")
+        .select("must_change_password, status, company_id")
         .eq("user_id", user.id)
         .maybeSingle(),
       companyPromise,
@@ -110,6 +111,20 @@ async function requireSessionUncached(): Promise<SessionClaims> {
       (data as { must_change_password?: boolean } | null)?.must_change_password,
     );
     profileStatus = (data as { status?: string | null } | null)?.status ?? null;
+    profileCompanyId = (data as { company_id?: string | null } | null)?.company_id ?? null;
+
+    // Superauditoría 2026-12-03 (I2): el hook del JWT ya no pone empresa ni
+    // roles a un usuario desactivado o de una empresa pausada o de baja. Sin
+    // empresa en el token, el estado de la empresa se mira por el perfil
+    // para poder enseñar el motivo correcto.
+    if (!isSuperadmin && !companyId && profileCompanyId) {
+      const { data: filaEmpresa } = await admin
+        .from("companies")
+        .select("status")
+        .eq("id", profileCompanyId)
+        .maybeSingle();
+      companyStatus = (filaEmpresa as { status?: string | null } | null)?.status ?? null;
+    }
 
     // ROBUSTEZ DE ROLES: los roles viven en el JWT, que se "graba" al iniciar
     // sesión. Si a un usuario lo nombran admin (o le cambian roles) DESPUÉS de
@@ -156,6 +171,14 @@ async function requireSessionUncached(): Promise<SessionClaims> {
   const motivoEmpresa = isSuperadmin ? null : motivoBloqueoEmpresa(companyStatus);
   if (motivoEmpresa) {
     redirect(`/acceso-bloqueado?motivo=${motivoEmpresa}` as never);
+  }
+
+  // Token emitido mientras el usuario o la empresa estaban bloqueados (sin
+  // empresa en el JWT) y ya reactivados: se pide un token nuevo en vez de
+  // esperar a que caduque. /renovar-sesion no vuelve aquí si el token nuevo
+  // sigue sin empresa (lleva a /acceso-bloqueado?motivo=sesion).
+  if (!isSuperadmin && !companyId && profileCompanyId) {
+    redirect("/renovar-sesion" as never);
   }
 
   return {

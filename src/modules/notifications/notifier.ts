@@ -1,4 +1,8 @@
-"use server";
+import "server-only";
+
+// Sin "use server" (superauditoría 2026-12-03, I4): crean avisos y push para
+// cualquier usuario o empresa que se les pase. Solo las llaman otras acciones
+// del servidor y los crons, que ya han comprobado la sesión o el CRON_SECRET.
 
 import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { categoryOfKind } from "./category-of-kind";

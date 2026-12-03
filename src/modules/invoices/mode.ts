@@ -1,4 +1,7 @@
-"use server";
+import "server-only";
+
+// Sin "use server" (superauditoría 2026-12-03, I4): recibe companyId y un cliente
+// de servicio por parámetro. Lo usan la página de facturación y create-core.
 
 import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { VERIFACTU_HABILITADO } from "./verifactu-flag";

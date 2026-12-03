@@ -229,6 +229,9 @@ export async function inviteUserAction(
   return { email: parsed.email, temp_password: tempPassword };
 }
 
+/** Duración del bloqueo en Auth de un usuario desactivado (unos 100 años). */
+const BLOQUEO_AUTH_INDEFINIDO = "876000h";
+
 export async function setUserStatus(userId: string, status: "active" | "inactive" | "suspended") {
   const session = await ensureCompanyAdmin();
   if (!["active", "inactive", "suspended"].includes(status)) throw new Error("Estado no válido");
@@ -241,6 +244,19 @@ export async function setUserStatus(userId: string, status: "active" | "inactive
     .eq("user_id", userId)
     .eq("company_id", companyId);
   if (error) throw error;
+
+  // Superauditoría 2026-12-03 (I2): el bloqueo también en Supabase Auth. Un
+  // usuario bloqueado no puede iniciar sesión ni renovar la que tiene, así que
+  // su token actual deja de valer cuando caduca (1 h como mucho); además, el
+  // hook del JWT ya no le pone empresa ni roles. Al reactivarlo se quita el
+  // bloqueo (como hace el portal en acceso-actions.ts). Si Auth falla, el
+  // estado ya está guardado y el hook lo aplica igualmente: solo se registra.
+  const { error: errBloqueo } = await admin.auth.admin.updateUserById(userId, {
+    ban_duration: status === "active" ? "none" : BLOQUEO_AUTH_INDEFINIDO,
+  });
+  if (errBloqueo) {
+    console.error("[setUserStatus] bloqueo en Auth falló:", errBloqueo.message);
+  }
   revalidatePath("/configuracion/usuarios");
 }
 

@@ -62,7 +62,7 @@ export function estadoEmpresa(status: string | null | undefined) {
 }
 
 /** Textos que ve el usuario de la empresa al intentar entrar. */
-export const MENSAJE_BLOQUEO: Record<MotivoBloqueo | "usuario", { titulo: string; texto: string }> = {
+export const MENSAJE_BLOQUEO: Record<MotivoBloqueo | "usuario" | "sesion", { titulo: string; texto: string }> = {
   pausada: {
     titulo: "El acceso de tu empresa está en pausa",
     texto:
@@ -77,5 +77,12 @@ export const MENSAJE_BLOQUEO: Record<MotivoBloqueo | "usuario", { titulo: string
     titulo: "Tu usuario está desactivado",
     texto:
       "El administrador de tu empresa ha desactivado tu acceso. Si crees que es un error, habla con él.",
+  },
+  // La sesión abierta no trae los datos de la empresa y no se ha podido
+  // renovar (ver /renovar-sesion). Volver a entrar lo arregla.
+  sesion: {
+    titulo: "Tienes que volver a entrar",
+    texto:
+      "Tu sesión no se ha podido actualizar. Cierra sesión y vuelve a entrar con tu usuario y contraseña.",
   },
 };

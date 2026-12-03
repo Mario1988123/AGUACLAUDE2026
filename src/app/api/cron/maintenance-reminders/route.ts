@@ -5,7 +5,7 @@ import { companiesWithModuleDisabled } from "@/shared/lib/auth/module-guard";
 import { sendViaSmtp } from "@/modules/mailing/smtp";
 import { renderTemplate, buildEmailHtml } from "@/modules/mailing/templates";
 import { getSystemTemplateByKey } from "@/modules/mailing/system-templates";
-import { ensureConfirmationToken } from "@/modules/maintenance/public-confirmation-actions";
+import { ensureConfirmationToken } from "@/modules/maintenance/token-confirmacion";
 import { startCronRun } from "@/shared/lib/cron/telemetry";
 import { notifyByRoles } from "@/modules/notifications/notifier";
 import {

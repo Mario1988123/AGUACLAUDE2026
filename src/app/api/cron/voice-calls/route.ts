@@ -5,7 +5,7 @@ import { companiesWithModuleDisabled } from "@/shared/lib/auth/module-guard";
 import { startCronRun } from "@/shared/lib/cron/telemetry";
 import { loadVoiceSettings, checkCallAllowed } from "@/modules/voice-agent/settings";
 import { placeCall } from "@/modules/voice-agent/provider";
-import { seedMaintenanceCallQueue } from "@/modules/voice-agent/queue-actions";
+import { seedMaintenanceCallQueue } from "@/modules/voice-agent/cola-servidor";
 import type { CallPurpose } from "@/modules/voice-agent/guardrails";
 import {
   MOTIVO_SIN_EMPRESAS,

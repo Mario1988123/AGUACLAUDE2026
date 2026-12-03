@@ -18,6 +18,7 @@ import { toActionError } from "@/shared/lib/actions/safe-error";
 import { siguienteReferencia } from "@/modules/scheduling/referencias";
 import { mesMadrid } from "@/modules/scheduling/fechas-madrid";
 import { insertarRegistrosVenta, resolverVendedorVenta } from "@/modules/sales/vendedor-venta";
+import { tienePermisoBd } from "@/shared/lib/auth/permiso-bd";
 
 export async function listContracts(filters?: {
   status?: string;
@@ -208,6 +209,7 @@ async function crearContratoDesdePropuesta(
   // 20261002130100).
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const adminCheck = createAdminClient() as any;
+
   const { data: existing } = await adminCheck
     .from("contracts")
     .select("id")
@@ -219,6 +221,15 @@ async function crearContratoDesdePropuesta(
   const existingId = (existing as { id: string } | null)?.id;
   if (existingId) {
     return { contractId: existingId, nuevo: false };
+  }
+
+  // Superauditoría 2026-12-03 (I3): el contrato, sus líneas y su plan de pagos
+  // se escriben con el cliente de servicio (la RLS ya no deja escribirlos con
+  // el JWT del usuario). El permiso que antes exigía la política de INSERT de
+  // `contracts` (app.can('contracts','create')) se comprueba aquí; la
+  // propuesta se sigue leyendo con la RLS del usuario más abajo.
+  if (!(await tienePermisoBd(adminCheck, session, "contracts", "create"))) {
+    throw new Error("No tienes permiso para crear contratos");
   }
 
   // Intentamos primero con los campos del overhaul (chosen_plan_type/
@@ -424,7 +435,7 @@ async function crearContratoDesdePropuesta(
   };
   let createdRow: { id: string } | null = null;
   {
-    const r = await supabase
+    const r = await adminCheck
       .from("contracts")
       .insert(fullContractPayload as never)
       .select("id")
@@ -445,7 +456,7 @@ async function crearContratoDesdePropuesta(
         created_by: session.user_id,
         assigned_user_id: session.user_id,
       };
-      const r2 = await supabase
+      const r2 = await adminCheck
         .from("contracts")
         .insert(minimal as never)
         .select("id")
@@ -571,7 +582,7 @@ async function crearContratoDesdePropuesta(
           ...r,
           ...columnasLineaContrato(ps[idx]!, ahoraMant, durationMonths ?? null),
         }));
-    let insItems = await supabase
+    let insItems = await adminCheck
       .from("contract_items")
       .insert(rowsConMant as never)
       .select("id, display_order");
@@ -581,7 +592,7 @@ async function crearContratoDesdePropuesta(
         `${insItems.error.code ?? ""} ${insItems.error.message ?? ""}`,
       )
     ) {
-      insItems = await supabase
+      insItems = await adminCheck
         .from("contract_items")
         .insert(rows as never)
         .select("id, display_order");
@@ -596,7 +607,7 @@ async function crearContratoDesdePropuesta(
     const origenPack = await leerOrigenPack(supabase, "proposal_items", "proposal_id", p.id);
     if (origenPack) {
       await relinkCopiedItems(
-        supabase,
+        adminCheck,
         "contract_items",
         session.company_id!,
         insertedContractItems as Array<{ id: string; display_order: number | null }>,
@@ -607,7 +618,7 @@ async function crearContratoDesdePropuesta(
     // pasa a contract_items.installation_address_id SOLO si la trae. Lectura
     // aparte y defensiva: sin la columna o sin direcciones no escribe nada.
     hayDireccionesLinea = await copiarDireccionesAlContrato(
-      supabase,
+      adminCheck,
       session.company_id!,
       p.id,
       ps.map((it) => it.display_order),
@@ -668,10 +679,11 @@ async function crearContratoDesdePropuesta(
         maintenance_months_included: monthsIncluded ?? durationMonths ?? 12,
       };
       try {
-        await supabase
+        await adminCheck
           .from("contracts")
           .update(maintenanceUpdate)
-          .eq("id", contractId);
+          .eq("id", contractId)
+          .eq("company_id", session.company_id);
       } catch (e) {
         console.error(
           "[createContractFromProposal] update maintenance flags falló:",
@@ -750,10 +762,11 @@ async function crearContratoDesdePropuesta(
     // veces para el mismo contract_id (race condition, doble click en
     // "Convertir propuesta a contrato"), no debe duplicar contract_payments.
     // Comprobamos si ya existen pagos antes de insertar.
-    const { count: existingPayments } = await supabase
+    const { count: existingPayments } = await adminCheck
       .from("contract_payments")
       .select("id", { count: "exact", head: true })
-      .eq("contract_id", contractId);
+      .eq("contract_id", contractId)
+      .eq("company_id", session.company_id);
     if ((existingPayments ?? 0) === 0) {
       const filasPago = (conLinea: boolean) =>
         payments.map((pay) => ({
@@ -767,11 +780,11 @@ async function crearContratoDesdePropuesta(
           // Solo con direcciones por línea; si no, la clave no se envía.
           ...columnaLineaPago(conLinea && hayDireccionesLinea, pay.linea ?? null, lineasContratoPagos),
         }));
-      let { error: payInsErr } = await supabase.from("contract_payments").insert(filasPago(true) as never);
+      let { error: payInsErr } = await adminCheck.from("contract_payments").insert(filasPago(true) as never);
       // Despliegue no atómico: sin la columna contract_item_id (migración
       // 20261202110000 sin aplicar) se insertan como siempre, sin atar.
       if (payInsErr && hayDireccionesLinea && /contract_item_id/i.test(payInsErr.message ?? "")) {
-        ({ error: payInsErr } = await supabase.from("contract_payments").insert(filasPago(false) as never));
+        ({ error: payInsErr } = await adminCheck.from("contract_payments").insert(filasPago(false) as never));
       }
       if (payInsErr) {
         await deshacerContrato(`plan de pagos (${payInsErr.message})`);
@@ -1137,10 +1150,14 @@ export async function markContractSigned(id: string) {
   // Crear automáticamente wallet entries para todos los contract_payments
   // pendientes que no tengan ya una wallet entry asociada (decisión: al
   // firmar el contrato, los pagos previstos se materializan en Wallet).
-  const { data: payments } = await supabase
+  // Superauditoría 2026-12-03 (I3): con el cliente de servicio y la empresa
+  // de la sesión (el contrato ya se ha comprobado arriba). La RLS ya no deja
+  // crear apuntes «pendiente» ni enlazar pagos con el JWT del usuario.
+  const { data: payments } = await admin
     .from("contract_payments")
     .select("id, concept, amount_cents, method, wallet_entry_id, contract_id")
     .eq("contract_id", id)
+    .eq("company_id", session.company_id)
     .eq("status", "pending")
     .is("wallet_entry_id", null);
 
@@ -1161,12 +1178,12 @@ export async function markContractSigned(id: string) {
     // la entry pero falló al enlazarla, reutilizamos esa entry y reparamos el
     // enlace en vez de duplicar el cobro.
     let entryId = await findLiveWalletEntryForPayment(
-      supabase,
+      admin,
       session.company_id!,
       p.id,
     );
     if (!entryId) {
-      const { data: created } = await supabase
+      const { data: created } = await admin
         .from("wallet_entries")
         .insert({
           company_id: session.company_id!,
@@ -1186,10 +1203,11 @@ export async function markContractSigned(id: string) {
       if (!created) continue;
       entryId = (created as { id: string }).id;
     }
-    await supabase
+    await admin
       .from("contract_payments")
       .update({ wallet_entry_id: entryId })
-      .eq("id", p.id);
+      .eq("id", p.id)
+      .eq("company_id", session.company_id);
   }
 
   // Generar mantenimientos automáticos según frecuencia del contrato.
@@ -2339,6 +2357,13 @@ export async function reassignContractAction(
  * Usado por el editor inline en la ficha contrato.
  */
 /**
+ * Estados en los que admin/director pueden tocar notas y cláusulas: los mismos
+ * que permitía la política `contracts_update_by_scope` cuando se escribía con
+ * el JWT del usuario. Un contrato firmado no cambia sus cláusulas.
+ */
+const ESTADOS_CONTRATO_EDITABLES = ["draft", "pending_data", "pending_signature"] as const;
+
+/**
  * Actualiza las notas del contrato. Solo admin/director.
  */
 export async function updateContractNotesAction(
@@ -2352,9 +2377,17 @@ export async function updateContractNotesAction(
     session.roles.includes("company_admin") ||
     session.roles.includes("commercial_director");
   if (!isUpper) throw new Error("Solo admin o director");
+  // Superauditoría 2026-12-03 (I3): con el cliente de servicio, la empresa de
+  // la sesión y los mismos estados que permitía la RLS de antes (sin firmar).
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const supabase = (await createClient()) as any;
-  await supabase.from("contracts").update({ notes: notes || null }).eq("id", contractId);
+  const admin = createAdminClient() as any;
+  await admin
+    .from("contracts")
+    .update({ notes: notes || null })
+    .eq("id", contractId)
+    .eq("company_id", session.company_id)
+    .is("deleted_at", null)
+    .in("status", [...ESTADOS_CONTRATO_EDITABLES]);
   revalidatePath(`/contratos/${contractId}`);
 }
 
@@ -2370,12 +2403,20 @@ export async function updateContractClausesAction(
     session.roles.includes("commercial_director");
   if (!isUpper) throw new Error("Solo admin o director puede editar cláusulas");
 
+  // Superauditoría 2026-12-03 (I3): con el cliente de servicio, la empresa de
+  // la sesión y solo en contratos sin firmar (lo mismo que dejaba la RLS).
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const supabase = (await createClient()) as any;
-  await supabase
+  const admin = createAdminClient() as any;
+  await admin
     .from("contracts")
     .update({ clauses_snapshot: clauses })
-    .eq("id", contractId);
+    .eq("id", contractId)
+    .eq("company_id", session.company_id)
+    .is("deleted_at", null)
+    .in("status", [...ESTADOS_CONTRATO_EDITABLES]);
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const supabase = (await createClient()) as any;
 
   await supabase.from("events").insert({
     company_id: session.company_id,

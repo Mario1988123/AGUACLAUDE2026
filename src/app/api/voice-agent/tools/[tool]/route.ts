@@ -23,11 +23,11 @@ import { sendVoiceConfirmation } from "@/modules/voice-agent/whatsapp-out";
 import { empresaEstaEnServicio } from "@/shared/lib/empresas/en-servicio";
 import {
   getMaintenanceOfferableSlots,
-  ensureConfirmationToken,
   customerConfirmAction,
   customerRescheduleAction,
   customerPostponeAction,
 } from "@/modules/maintenance/public-confirmation-actions";
+import { ensureConfirmationToken } from "@/modules/maintenance/token-confirmacion";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";

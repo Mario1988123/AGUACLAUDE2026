@@ -5,7 +5,8 @@ export const dynamic = "force-dynamic";
 
 /**
  * Pantalla a la que `requireSession()` manda a quien no puede entrar: su
- * empresa está pausada o de baja, o su usuario está desactivado.
+ * empresa está pausada o de baja, o su usuario está desactivado. También
+ * llega aquí /renovar-sesion cuando el token nuevo sigue sin empresa.
  *
  * NO llama a requireSession (volvería a redirigir aquí). Tampoco es pública:
  * sin sesión, el middleware lleva al login, y tras entrar se vuelve a aquí.
@@ -17,7 +18,10 @@ export default async function AccesoBloqueadoPage({
   searchParams: Promise<{ motivo?: string }>;
 }) {
   const { motivo } = await searchParams;
-  const clave = motivo === "pausada" || motivo === "baja" || motivo === "usuario" ? motivo : "pausada";
+  const clave =
+    motivo === "pausada" || motivo === "baja" || motivo === "usuario" || motivo === "sesion"
+      ? motivo
+      : "pausada";
   const m = MENSAJE_BLOQUEO[clave];
 
   return (

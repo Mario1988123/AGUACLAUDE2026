@@ -33,6 +33,12 @@ describe("authErrorEs", () => {
     );
   });
 
+  it("traduce el bloqueo de un usuario desactivado", () => {
+    expect(authErrorEs("User is banned")).toBe(
+      "Tu acceso está desactivado. Habla con el administrador de tu empresa.",
+    );
+  });
+
   it("nunca devuelve cadena vacía", () => {
     expect(authErrorEs("")).not.toBe("");
     expect(authErrorEs(null)).not.toBe("");

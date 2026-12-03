@@ -2,7 +2,7 @@ import { type NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { verifyCronAuth } from "@/shared/lib/auth/cron";
 import { startCronRun } from "@/shared/lib/cron/telemetry";
-import { recomputeSuggestionsForCompany } from "@/modules/warehouses/purchase-suggestions-actions";
+import { recomputeSuggestionsForCompany } from "@/modules/warehouses/sugerencias-compra-servidor";
 import { empresasConAvisosStockApagados } from "@/modules/notifications/avisos-desactivados";
 import {
   MOTIVO_SIN_EMPRESAS,

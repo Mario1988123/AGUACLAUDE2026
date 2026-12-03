@@ -25,6 +25,7 @@ import type { ProposalDetail, ProposalItem, ProposalListItem } from "./types";
 import { bumpLeadStatus, convertLeadToCustomerAction } from "@/modules/leads/actions";
 import { toActionError } from "@/shared/lib/actions/safe-error";
 import { siguienteReferencia } from "@/modules/scheduling/referencias";
+import { tienePermisoBd } from "@/shared/lib/auth/permiso-bd";
 import {
   evaluatePriceFloors,
   proposalStatusError,
@@ -550,7 +551,15 @@ async function crearPropuesta(input: unknown): Promise<string> {
     "financier_residual_cents",
     "financier_reserve_cents",
   ];
-  let res = await supabase
+  // Superauditoría 2026-12-03 (I3): la propuesta se escribe con el cliente de
+  // servicio (la RLS ya no deja crearla con el JWT del usuario, que podía
+  // ponerle cualquier estado o importe). El permiso que exigía la política de
+  // INSERT (app.can('proposals','create')) se comprueba aquí; estado, importes
+  // y suelos de precio salen de este mismo código.
+  if (!(await tienePermisoBd(adminForCode, session, "proposals", "create"))) {
+    throw new Error("No tienes permiso para crear propuestas");
+  }
+  let res = await adminForCode
     .from("proposals")
     .insert(insertPayload)
     .select("id")
@@ -560,7 +569,7 @@ async function crearPropuesta(input: unknown): Promise<string> {
     /financier_|schema cache|Could not find/i.test(res.error.message ?? "")
   ) {
     for (const k of FIN_KEYS) delete insertPayload[k];
-    res = await supabase
+    res = await adminForCode
       .from("proposals")
       .insert(insertPayload)
       .select("id")
@@ -607,7 +616,7 @@ async function crearPropuesta(input: unknown): Promise<string> {
   // de editar, y una propuesta recién creada puede nacer en pending_approval
   // (bajo mínimo) o por alguien con permiso de crear pero no de editar. La
   // comprobación es la del alta de arriba: proposalId es la propuesta que
-  // esta misma petición acaba de insertar con la RLS del usuario, en su
+  // esta misma petición acaba de insertar (con el permiso comprobado), en su
   // empresa, y cada línea lleva company_id de la sesión.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const adminLineas = createAdminClient() as any;

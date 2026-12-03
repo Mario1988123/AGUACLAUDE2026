@@ -1,4 +1,7 @@
-"use server";
+import "server-only";
+
+// Sin "use server" (superauditoría 2026-12-03, I4): geocodifica direcciones de
+// todas las empresas y gasta cuota. Solo lo llama el cron diario.
 
 import { idsParaFiltro, type EmpresasEnServicio } from "@/shared/lib/empresas/en-servicio";
 import { createAdminClient } from "@/shared/lib/supabase/admin";

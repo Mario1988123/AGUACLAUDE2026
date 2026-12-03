@@ -1,4 +1,8 @@
-"use server";
+import "server-only";
+
+// Sin "use server" (superauditoría 2026-12-03, I4): reciben companyId por
+// parámetro y hacen llamadas de pago con la clave de Google de esa empresa.
+// Como server actions quedarían invocables desde fuera para cualquier empresa.
 
 import { canUseGoogleMaps, trackGoogleApiCall } from "./config";
 

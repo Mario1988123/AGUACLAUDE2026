@@ -1,4 +1,8 @@
-"use server";
+import "server-only";
+
+// Sin "use server" (superauditoría 2026-12-03, I4): reciben companyId por
+// parámetro y usan la clave de Google de servidor de esa empresa.
+// Como server actions quedarían invocables desde fuera para cualquier empresa.
 
 import { canUseGoogleMaps, trackGoogleApiCall } from "./config";
 
@@ -78,37 +82,4 @@ export async function fetchStaticMapPng(args: {
     });
     return null;
   }
-}
-
-/**
- * Genera URL de Street View que devuelve la fachada del punto.
- * Si la empresa no tiene la feature `street_view` activa o no hay key,
- * devuelve null. El cliente puede mostrarla en un <img src=...>.
- *
- * NOTA: Esta función se llama desde server actions que ya descifran la
- * key — devuelve la URL con la key incrustada. Para uso en <img> del
- * cliente, el caller debe convertirla en un endpoint /api/maps/streetview
- * proxy que no exponga la key (ver streetview/route.ts).
- */
-export async function buildStreetViewUrl(args: {
-  companyId: string;
-  lat: number;
-  lng: number;
-  heading?: number;
-  pitch?: number;
-  width?: number;
-  height?: number;
-}): Promise<string | null> {
-  const gm = await canUseGoogleMaps({
-    companyId: args.companyId,
-    feature: "street_view",
-  });
-  if (!gm.ok) return null;
-  const url = new URL("https://maps.googleapis.com/maps/api/streetview");
-  url.searchParams.set("location", `${args.lat},${args.lng}`);
-  url.searchParams.set("size", `${args.width ?? 600}x${args.height ?? 300}`);
-  if (args.heading != null) url.searchParams.set("heading", String(args.heading));
-  if (args.pitch != null) url.searchParams.set("pitch", String(args.pitch));
-  url.searchParams.set("key", gm.key);
-  return url.toString();
 }

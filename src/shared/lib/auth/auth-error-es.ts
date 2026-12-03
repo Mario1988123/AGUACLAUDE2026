@@ -60,6 +60,12 @@ const PATTERNS: Array<[RegExp, (m: RegExpMatchArray) => string]> = [
     () =>
       "Esa contraseña aparece en filtraciones conocidas. Elige otra que no hayas usado en ningún otro sitio.",
   ],
+  [
+    // Usuario desactivado por su empresa (ban_duration en Auth, superauditoría
+    // 2026-12-03 I2). Supabase responde «User is banned».
+    /user is banned|user banned/i,
+    () => "Tu acceso está desactivado. Habla con el administrador de tu empresa.",
+  ],
   [/rate limit/i, () => "Demasiados intentos. Espera un momento y vuelve a probar."],
   [/network|fetch failed/i, () => "No hay conexión con el servidor. Revisa tu red."],
 ];

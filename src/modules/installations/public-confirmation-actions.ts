@@ -1,6 +1,5 @@
 "use server";
 
-import { randomBytes } from "crypto";
 import { createAdminClient } from "@/shared/lib/supabase/admin";
 import {
   computeOfferableSlots,
@@ -112,37 +111,6 @@ interface TokenRow {
   installation_id: string;
   expires_at: string;
   used_at: string | null;
-}
-
-/**
- * Genera (o reutiliza si ya existe vigente) un token público para que el
- * cliente confirme/reagende/posponga su instalación vía email. 30 días.
- */
-export async function ensureInstallationConfirmationToken(
-  installationId: string,
-): Promise<string | null> {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const admin = createAdminClient() as any;
-    const { data: existing } = await admin
-      .from("installation_confirmation_tokens")
-      .select("token, expires_at, used_at")
-      .eq("installation_id", installationId)
-      .is("used_at", null)
-      .gt("expires_at", new Date().toISOString())
-      .limit(1)
-      .maybeSingle();
-    if (existing) return (existing as { token: string }).token;
-    const token = randomBytes(24).toString("base64url");
-    const expires = new Date(Date.now() + 30 * 86400_000).toISOString();
-    const { error } = await admin
-      .from("installation_confirmation_tokens")
-      .insert({ installation_id: installationId, token, expires_at: expires });
-    if (error) return null;
-    return token;
-  } catch {
-    return null;
-  }
 }
 
 interface PublicView {
