@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { requireSession } from "@/shared/lib/auth/session";
 import { toActionError } from "@/shared/lib/actions/safe-error";
+import { exigirUsuarioGestionable } from "./guarda-usuarios";
 
 export interface TeamMemberRow {
   user_id: string;
@@ -172,6 +173,13 @@ export async function assignToTeamAction(
   }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const admin = createAdminClient() as any;
+
+  // C1 (auditoría 2026-12-03): director y miembro tienen que ser de MI empresa.
+  if (!session.company_id) throw new Error("Sin empresa");
+  for (const id of [managerUserId, memberUserId]) {
+    const { companyId } = await exigirUsuarioGestionable(admin, session, id);
+    if (companyId !== session.company_id) throw new Error("Usuario no encontrado en tu empresa");
+  }
 
   // Revocar asignamientos previos del member
   await admin

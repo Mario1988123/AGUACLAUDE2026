@@ -305,6 +305,73 @@ export async function entrarComo(destino: { userId?: unknown; companyId?: unknow
   return { ok: true, destino: "/" };
 }
 
+/**
+ * Decide qué hacer al cerrar sesión con cookies de «Entrar como» (I5,
+ * auditoría 2026-12-03). Siempre se borran las dos cookies; la fila se cierra
+ * solo si el id es válido y quien sale es el destino o el propio superadmin
+ * (una cookie con un id ajeno no cierra entradas de otros).
+ */
+export function planCierreAlSalir(
+  idCookie: string | undefined,
+  hayOrigen: boolean,
+  userId: string | null | undefined,
+  fila: { destino_user_id: string; superadmin_user_id: string; cerrada_at: string | null } | null,
+): { borrarCookies: boolean; cerrarFila: boolean } {
+  const borrar = Boolean(idCookie) || hayOrigen;
+  const cerrar =
+    esUuid(idCookie) &&
+    Boolean(userId) &&
+    fila !== null &&
+    !fila.cerrada_at &&
+    (fila.destino_user_id === userId || fila.superadmin_user_id === userId);
+  return { borrarCookies: borrar, cerrarFila: cerrar };
+}
+
+/**
+ * Al cerrar sesión (/logout): cierra la entrada «como» abierta y devuelve si
+ * había cookies de «Entrar como» que hay que borrar en la respuesta. Así, si
+ * el superadmin pulsa «Salir» en vez de «Volver», el siguiente que entre en
+ * ese navegador no hereda la vuelta a superadmin.
+ */
+export async function cerrarEntradaComoAlSalir(userId: string | null | undefined): Promise<boolean> {
+  const almacen = await cookies();
+  const idCookie = almacen.get(COOKIE_COMO)?.value;
+  const hayOrigen = Boolean(almacen.get(COOKIE_ORIGEN)?.value);
+  if (!idCookie && !hayOrigen) return false;
+  try {
+    let fila: { destino_user_id: string; superadmin_user_id: string; cerrada_at: string | null } | null = null;
+    const db: Admin = createAdminClient();
+    if (esUuid(idCookie) && userId) {
+      const { data } = await db
+        .from("superadmin_entradas_como")
+        .select("destino_user_id, superadmin_user_id, cerrada_at")
+        .eq("id", idCookie)
+        .maybeSingle();
+      fila = (data as typeof fila) ?? null;
+    }
+    if (planCierreAlSalir(idCookie, hayOrigen, userId, fila).cerrarFila) {
+      await db
+        .from("superadmin_entradas_como")
+        .update({ cerrada_at: new Date().toISOString() })
+        .eq("id", idCookie)
+        .is("cerrada_at", null);
+    }
+  } catch (e) {
+    console.error("[entrar-como] cierre al salir:", (e as Error)?.message);
+  }
+  // Las cookies se borran también en la respuesta de /logout; aquí por si
+  // la respuesta las fusiona desde el almacén.
+  try {
+    await borrarCookies();
+  } catch {
+    /* fuera de una petición que pueda escribir cookies */
+  }
+  return true;
+}
+
+/** Opciones para borrar las cookies de «Entrar como» en una respuesta. */
+export const OPCIONES_BORRAR_COOKIE_COMO = { ...OPCIONES_COOKIE, maxAge: 0 };
+
 /** «Volver a superadmin». */
 export async function volverASuperadmin(): Promise<RespuestaComo> {
   const supabase = await createClient();

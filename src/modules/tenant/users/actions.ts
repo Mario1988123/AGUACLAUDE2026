@@ -9,6 +9,15 @@ import type { TenantUser } from "./types";
 import { parseOrFriendly } from "@/shared/lib/zod-friendly";
 import { generateTempPassword } from "@/shared/lib/auth/temp-password";
 import { toActionError } from "@/shared/lib/actions/safe-error";
+import {
+  CLAVE_ALTA_EMPRESA,
+  EMAIL_EN_USO,
+  buscarUsuarioAuthPorEmail,
+  decidirAltaConEmail,
+  describirUsuarioExistente,
+  esErrorEmailYaRegistrado,
+  exigirUsuarioGestionable,
+} from "./guarda-usuarios";
 
 async function ensureCompanyAdmin() {
   const session = await requireSession();
@@ -103,6 +112,7 @@ export async function inviteUserAction(
     roles: formData.getAll("roles"),
   };
   const parsed = parseOrFriendly(userInviteSchema, raw, "Invitar usuario");
+  if (!session.company_id) throw new Error("Usuario sin empresa");
 
   // (Antes aquí había una validación "1 admin por empresa" — decisión 1.12.
   //  Revertida 2026-06-02: ahora una empresa puede tener N company_admin.
@@ -129,68 +139,46 @@ export async function inviteUserAction(
   const admin = createAdminClient();
   const tempPassword = generateTempPassword();
 
-  // Comprobar si el email ya existe en auth.users (puede pasar si:
-  //  · Hubo un intento previo con inviteUserByEmail() que creó la fila
-  //    pero sin password.
-  //  · El usuario fue eliminado del tenant pero sigue en auth.users.
-  //  · El usuario existe en otra empresa).
+  // ¿El correo ya existe en Auth? (C1, auditoría 2026-12-03) Antes, si la
+  // cuenta no tenía perfil se «recuperaba» siempre: contraseña nueva y perfil
+  // en esta empresa, fuera de quien fuera. Ahora solo se recupera un alta a
+  // medias de esta misma empresa que nunca ha entrado (o si invita el
+  // superadmin); cualquier otra cuenta no se toca y el error es genérico.
+  const encontrado = await buscarUsuarioAuthPorEmail(admin, parsed.email);
+  const existente = encontrado ? await describirUsuarioExistente(admin, encontrado) : null;
+  const decision = decidirAltaConEmail(session, existente);
+  if (decision.accion === "rechazar") throw new Error(decision.error);
+
   let newUserId: string;
   let isRecovering = false;
-  type AuthUser = { id: string; email?: string | null };
-  let existingUser: AuthUser | null = null;
-  try {
-    const { data: list } = await admin.auth.admin.listUsers({ perPage: 200 });
-    existingUser =
-      ((list?.users ?? []) as AuthUser[]).find(
-        (u) => (u.email ?? "").toLowerCase() === parsed.email.toLowerCase(),
-      ) ?? null;
-  } catch (e) {
-    console.error("[inviteUser] listUsers failed:", e);
-  }
-
-  if (existingUser) {
-    // Verificar si el user existente ya tiene profile en alguna empresa
-    const { data: existingProfile } = await admin
-      .from("user_profiles")
-      .select("user_id, company_id")
-      .eq("user_id", existingUser.id)
-      .maybeSingle();
-    const ep = existingProfile as { user_id: string; company_id: string } | null;
-    if (ep && ep.company_id === session.company_id) {
-      throw new Error(
-        `Ya existe un usuario con el email ${parsed.email} en esta empresa`,
-      );
-    }
-    if (ep && ep.company_id !== session.company_id) {
-      throw new Error(
-        `El email ${parsed.email} ya pertenece a otra empresa. Usa otro email.`,
-      );
-    }
-    // Existe en auth.users pero SIN profile en ninguna empresa → recuperamos:
-    // reseteamos su password y le creamos el profile aquí.
-    const { error: updErr } = await admin.auth.admin.updateUserById(existingUser.id, {
+  if (decision.accion === "recuperar") {
+    const { error: updErr } = await admin.auth.admin.updateUserById(decision.userId, {
       password: tempPassword,
       email_confirm: true,
       user_metadata: { full_name: parsed.full_name },
     });
     if (updErr) {
       console.error("[inviteUser] updateUserById failed:", updErr.message);
-      throw new Error(updErr.message);
+      throw new Error("No se ha podido dar de alta al usuario");
     }
-    newUserId = existingUser.id;
+    newUserId = decision.userId;
     isRecovering = true;
   } else {
     // Crear user con password — email_confirm: true para que pueda hacer
-    // login inmediatamente sin paso de confirmación de email.
+    // login inmediatamente sin paso de confirmación de email. La empresa que
+    // da el alta queda en app_metadata (solo la escribe el servidor) para
+    // poder reconocer después un alta a medias de esta misma empresa.
     const { data: created, error: createError } = await admin.auth.admin.createUser({
       email: parsed.email,
       password: tempPassword,
       email_confirm: true,
       user_metadata: { full_name: parsed.full_name },
+      app_metadata: { [CLAVE_ALTA_EMPRESA]: session.company_id },
     });
     if (createError) {
       console.error("[inviteUser] createUser failed:", createError.message);
-      throw new Error(createError.message);
+      if (esErrorEmailYaRegistrado(createError)) throw new Error(EMAIL_EN_USO);
+      throw new Error("No se ha podido dar de alta al usuario");
     }
     newUserId = created.user.id;
   }
@@ -243,12 +231,15 @@ export async function inviteUserAction(
 
 export async function setUserStatus(userId: string, status: "active" | "inactive" | "suspended") {
   const session = await ensureCompanyAdmin();
+  if (!["active", "inactive", "suspended"].includes(status)) throw new Error("Estado no válido");
   const admin = createAdminClient();
+  // C1: el destino tiene que ser de MI empresa y no un superadmin ni del portal.
+  const { companyId } = await exigirUsuarioGestionable(admin, session, userId);
   const { error } = await admin
     .from("user_profiles")
     .update({ status })
     .eq("user_id", userId)
-    .eq("company_id", session.company_id!);
+    .eq("company_id", companyId);
   if (error) throw error;
   revalidatePath("/configuracion/usuarios");
 }
@@ -268,25 +259,15 @@ export async function resetUserPasswordAction(
   const session = await ensureCompanyAdmin();
   const admin = createAdminClient();
 
-  // Validar que el usuario pertenece a la misma empresa que el admin
-  const { data: profile } = await admin
-    .from("user_profiles")
-    .select("user_id, company_id, full_name")
-    .eq("user_id", userId)
-    .maybeSingle();
-  const p = profile as
-    | { user_id: string; company_id: string; full_name: string }
-    | null;
-  if (!p) throw new Error("Usuario no encontrado");
-  if (!session.is_superadmin && p.company_id !== session.company_id) {
-    throw new Error("Ese usuario no pertenece a tu empresa");
-  }
+  // C1: el usuario tiene que pertenecer a la empresa del admin (lo decide el
+  // servidor) y nunca puede ser un superadmin ni una cuenta del portal.
+  const { companyId } = await exigirUsuarioGestionable(admin, session, userId);
 
   // Email viene de auth.users
   const { data: authUser, error: getErr } = await admin.auth.admin.getUserById(userId);
   if (getErr) {
     console.error("[resetUserPassword] getUserById failed:", getErr.message);
-    throw new Error(getErr.message);
+    throw new Error("No se ha podido cambiar la contraseña");
   }
   const email = authUser.user.email ?? "(sin email)";
 
@@ -302,7 +283,8 @@ export async function resetUserPasswordAction(
   await admin
     .from("user_profiles")
     .update({ must_change_password: true })
-    .eq("user_id", userId);
+    .eq("user_id", userId)
+    .eq("company_id", companyId);
 
   revalidatePath("/configuracion/usuarios");
   return { email, temp_password: tempPassword };
@@ -329,21 +311,23 @@ export async function deleteUserPermanentlyAction(userId: string): Promise<void>
   }
   const admin = createAdminClient();
 
-  // Validar que el usuario pertenece a la misma empresa
-  const { data: profile } = await admin
-    .from("user_profiles")
-    .select("user_id, company_id")
-    .eq("user_id", userId)
-    .maybeSingle();
-  const p = profile as { user_id: string; company_id: string } | null;
-  if (!p) {
-    // Posible huérfano en auth.users sin profile: dejamos pasar el delete
-    // de auth para liberar el email, pero solo si el caller es superadmin.
-    if (!session.is_superadmin) {
-      throw new Error("Usuario no pertenece a tu empresa");
+  // C1: el usuario tiene que pertenecer a la empresa del admin y nunca puede
+  // ser un superadmin ni una cuenta del portal. Excepción heredada: el
+  // superadmin puede borrar una cuenta de Auth sin perfil (huérfana) para
+  // liberar el correo, salvo que sea de un superadmin o del portal.
+  let p: { company_id: string } | null = null;
+  if (session.is_superadmin) {
+    try {
+      const { companyId } = await exigirUsuarioGestionable(admin, session, userId);
+      p = { company_id: companyId };
+    } catch (e) {
+      const datos = await describirUsuarioExistente(admin, { id: String(userId) });
+      if (datos.esSuperadmin || datos.esCuentaPortal || datos.perfilCompanyId) throw e;
+      p = null; // huérfana de verdad
     }
-  } else if (!session.is_superadmin && p.company_id !== session.company_id) {
-    throw new Error("Ese usuario no pertenece a tu empresa");
+  } else {
+    const { companyId } = await exigirUsuarioGestionable(admin, session, userId);
+    p = { company_id: companyId };
   }
 
   // No permitir eliminar al último company_admin activo de la empresa.
@@ -403,14 +387,9 @@ export async function updateUserRoles(userId: string, roles: RoleKey[]) {
   if (!Array.isArray(roles) || roles.some((r) => !(ROLE_KEYS as readonly string[]).includes(r))) {
     throw new Error("Rol no válido");
   }
-  const { data: perfilDestino, error: errPerfil } = await admin
-    .from("user_profiles")
-    .select("user_id")
-    .eq("user_id", userId)
-    .eq("company_id", session.company_id)
-    .maybeSingle();
-  if (errPerfil) throw new Error(errPerfil.message);
-  if (!perfilDestino) throw new Error("Usuario no encontrado en tu empresa");
+  // C1: además, nunca un superadmin ni una cuenta del portal.
+  const { companyId: empresaDestino } = await exigirUsuarioGestionable(admin, session, userId);
+  if (empresaDestino !== session.company_id) throw new Error("Usuario no encontrado en tu empresa");
 
   // Decisión N-admins: se permiten VARIOS company_admin por empresa (antes esta
   // función rechazaba el 2º, contradiciendo a invite/createCompanyAdmin). Por eso

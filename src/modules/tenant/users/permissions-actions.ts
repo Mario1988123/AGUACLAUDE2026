@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { requireSession } from "@/shared/lib/auth/session";
 import { toActionError } from "@/shared/lib/actions/safe-error";
+import { exigirUsuarioGestionable } from "./guarda-usuarios";
 
 export interface ModuleOverride {
   module_key: string;
@@ -39,6 +40,9 @@ export async function setUserModuleOverrideAction(
   if (!session.company_id) throw new Error("Sin empresa");
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const admin = createAdminClient() as any;
+  // C1 (auditoría 2026-12-03): solo usuarios de MI empresa.
+  const { companyId } = await exigirUsuarioGestionable(admin, session, userId);
+  if (companyId !== session.company_id) throw new Error("Usuario no encontrado en tu empresa");
   if (granted === null) {
     // Quitar override → vuelve al default por rol
     await admin
