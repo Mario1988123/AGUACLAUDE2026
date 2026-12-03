@@ -12,6 +12,7 @@ import {
   AlertTriangle,
   Sparkles,
   Play,
+  Truck,
 } from "lucide-react";
 import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
@@ -27,11 +28,15 @@ import {
   saveInstallationSignatureAction,
   type InstallationPhoto,
 } from "./client-actions";
+import { destinoPropuestoRetirada } from "@/modules/customers/retirada-logica";
+import { planDevolucionRetirada, textoPlanDevolucion } from "@/modules/warehouses/descarga-logica";
 
 interface Warehouse {
   id: string;
   name: string;
   is_used_default: boolean;
+  /** Es una furgoneta (kind vehicle). */
+  es_furgoneta?: boolean;
 }
 
 interface Props {
@@ -40,8 +45,12 @@ interface Props {
   photos: InstallationPhoto[];
   customerName: string;
   scheduledAt?: string | null;
-  /** Warehouses disponibles como destino (sugerido: la furgoneta del técnico) */
+  /** Almacenes donde el técnico puede descargar el equipo. */
   warehouses: Warehouse[];
+  /** Almacén de la orden (`destination_warehouse_id=`): el propuesto. */
+  destinoOrden?: string | null;
+  /** Furgoneta del técnico: si la tiene, el equipo va en ella hasta que la oficina confirme la descarga. */
+  furgonetaId?: string | null;
 }
 
 type Step = 1 | 2 | 3 | 4 | 5;
@@ -59,6 +68,8 @@ export function UninstallWizard({
   customerName,
   scheduledAt,
   warehouses,
+  destinoOrden = null,
+  furgonetaId = null,
 }: Props) {
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState<Step>(1);
@@ -73,8 +84,21 @@ export function UninstallWizard({
   const [retrievalNotes, setRetrievalNotes] = useState("");
   const [signerName, setSignerName] = useState(customerName);
   const [signatureData, setSignatureData] = useState<string | null>(null);
+  // Por defecto, el almacén de la orden (2026-12-03), como en el parte nuevo.
   const [destWarehouse, setDestWarehouse] = useState<string>(
-    warehouses.find((w) => w.is_used_default)?.id ?? warehouses[0]?.id ?? "",
+    destinoPropuestoRetirada(
+      warehouses.map((w) => ({ id: w.id, usados: w.is_used_default })),
+      destinoOrden,
+    ) ?? "",
+  );
+  const textoDescarga = textoPlanDevolucion(
+    planDevolucionRetirada({
+      destinoOrden,
+      almacenElegido: destWarehouse || null,
+      furgonetaId,
+      almacenes: warehouses.map((w) => ({ id: w.id, esFurgoneta: w.es_furgoneta === true })),
+    }),
+    (id) => warehouses.find((w) => w.id === id)?.name ?? null,
   );
 
   function reset() {
@@ -157,7 +181,7 @@ export function UninstallWizard({
       return;
     }
     if (!destWarehouse) {
-      notify.warning("Selecciona el almacén destino del equipo");
+      notify.warning("Selecciona el almacén donde descargas el equipo");
       return;
     }
     startTransition(async () => {
@@ -176,6 +200,7 @@ export function UninstallWizard({
         satisfaction_score: null,
         satisfaction_comment: null,
         notes: notesFinal,
+        almacen_descarga_id: destWarehouse,
       });
       if (!r.ok) {
         notify.error("No se pudo cerrar la retirada", r.error);
@@ -192,7 +217,7 @@ export function UninstallWizard({
     2: "Estado al retirar",
     3: "Fotos",
     4: "Firma cliente",
-    5: "Destino",
+    5: "Descarga",
   };
 
   return (
@@ -398,10 +423,11 @@ export function UninstallWizard({
               {step === 5 && (
                 <div className="space-y-4">
                   <p className="text-sm text-muted-foreground">
-                    Indica a dónde va el equipo retirado.
+                    ¿Dónde descargas el equipo retirado? La oficina confirma la
+                    descarga.
                   </p>
                   <div className="space-y-1">
-                    <Label>Almacén destino</Label>
+                    <Label>Almacén de descarga</Label>
                     <div className="space-y-2">
                       {warehouses.length === 0 ? (
                         <p className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
@@ -424,13 +450,23 @@ export function UninstallWizard({
                               <Warehouse className="h-4 w-4 shrink-0" />
                               <span className="font-semibold break-words">{w.name}</span>
                             </div>
-                            {w.is_used_default && (
-                              <Badge variant="success">Recomendado (Usados)</Badge>
-                            )}
+                            <span className="flex shrink-0 flex-wrap justify-end gap-1">
+                              {w.id === destinoOrden && <Badge variant="secondary">El de la orden</Badge>}
+                              {w.id === furgonetaId && <Badge variant="secondary">Tu furgoneta</Badge>}
+                              {w.is_used_default && (
+                                <Badge variant="success">Recomendado (Usados)</Badge>
+                              )}
+                            </span>
                           </button>
                         ))
                       )}
                     </div>
+                    {textoDescarga && (
+                      <p className="flex items-start gap-2 pt-1 text-sm text-muted-foreground">
+                        <Truck className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+                        <span className="min-w-0">{textoDescarga}</span>
+                      </p>
+                    )}
                   </div>
                   <div className="space-y-1">
                     <Label>Notas finales (opcional)</Label>

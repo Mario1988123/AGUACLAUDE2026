@@ -10,6 +10,14 @@ import {
   leerParametrosRetirada,
   type DestinoEquipo,
 } from "./retirada-logica";
+import { planDevolucionRetirada, type PlanDevolucion } from "@/modules/warehouses/descarga-logica";
+import {
+  almacenesParaPlan,
+  avisarDescargaPendiente,
+  borrarOrdenDescarga,
+  crearOrdenDescarga,
+  furgonetaDeTecnico,
+} from "@/modules/warehouses/descarga-servidor";
 import {
   COBRO_VACIO,
   dejarDeCobrarEquipos,
@@ -20,6 +28,8 @@ import {
 export type ResultadoCierreRetirada = {
   moved: number;
   deactivated: number;
+  /** Orden de descarga pendiente de confirmar (2026-12-03); null/ausente = no hay. */
+  descarga_id?: string | null;
 } & ResultadoDejarDeCobrar;
 
 /**
@@ -244,12 +254,23 @@ export async function aplicarCierreRetirada(
   admin: Admin,
   companyId: string,
   installationId: string,
-  contexto?: { actor_user_id?: string | null; motivo?: string | null },
+  contexto?: {
+    actor_user_id?: string | null;
+    motivo?: string | null;
+    /**
+     * Cierre del parte del técnico (clásico o nuevo, 2026-12-03): el equipo va
+     * al almacén donde dice que lo descarga. Si tiene furgoneta, el stock entra
+     * en ella y nace una descarga que la oficina confirma; sin furgoneta, entra
+     * directamente. Sin esto (retirada manual, «ya está hecha», despacho), el
+     * stock vuelve al almacén de la orden como siempre.
+     */
+    descarga?: { almacen_elegido_id: string | null } | null;
+  },
 ): Promise<ResultadoCierreRetirada> {
   const vacio: ResultadoCierreRetirada = { moved: 0, deactivated: 0, ...COBRO_VACIO };
   const { data: inst, error: iErr } = await admin
     .from("installations")
-    .select("id, company_id, kind, notes, customer_id, reference_code, completed_at")
+    .select("id, company_id, kind, notes, customer_id, reference_code, completed_at, installer_user_id")
     .eq("id", installationId)
     .eq("company_id", companyId)
     .maybeSingle();
@@ -263,6 +284,7 @@ export async function aplicarCierreRetirada(
     customer_id: string | null;
     reference_code: string | null;
     completed_at: string | null;
+    installer_user_id: string | null;
   };
   if (i.kind !== "uninstall") return vacio;
 
@@ -295,7 +317,50 @@ export async function aplicarCierreRetirada(
   }
   let moved = 0;
 
-  if (list.length > 0 && destinoAlmacenId) {
+  // ¿A qué almacén entra el stock? (2026-12-03) Por defecto, el de la orden.
+  // En el cierre del técnico: el que elige; si tiene furgoneta, entra en ella
+  // y queda una DESCARGA pendiente de confirmar por la oficina.
+  let almacenEntrada = destinoAlmacenId;
+  let plan: PlanDevolucion = destinoAlmacenId ? { modo: "directo", almacenId: destinoAlmacenId } : { modo: "ninguno" };
+  if (contexto?.descarga && destinoAlmacenId && list.length > 0) {
+    try {
+      const [almacenes, furgonetaId] = await Promise.all([
+        almacenesParaPlan(admin, companyId),
+        furgonetaDeTecnico(admin, companyId, [i.installer_user_id, contexto.actor_user_id]),
+      ]);
+      plan = planDevolucionRetirada({
+        destinoOrden: destinoAlmacenId,
+        almacenElegido: contexto.descarga.almacen_elegido_id,
+        furgonetaId,
+        almacenes,
+      });
+    } catch (e) {
+      // Sin poder leer almacenes: como siempre, al de la orden.
+      console.error("[aplicarCierreRetirada] plan de descarga:", errorMessage(e));
+    }
+  }
+  let descargaId: string | null = null;
+  if (plan.modo === "directo") almacenEntrada = plan.almacenId;
+  if (plan.modo === "descarga") {
+    descargaId = await crearOrdenDescarga(admin, {
+      companyId,
+      furgonetaId: plan.furgonetaId,
+      almacenId: plan.almacenId,
+      installationId: i.id,
+      referencia: i.reference_code,
+      solicitadoPor: contexto?.actor_user_id ?? null,
+      lineas: list.map((it) => ({ product_id: it.product_id, quantity: it.quantity, state: estadoVuelta })),
+    });
+    // Sin orden (p. ej. migración sin aplicar) no hay nada que confirmar:
+    // el stock entra directamente en el almacén elegido.
+    almacenEntrada = descargaId ? plan.furgonetaId : plan.almacenId;
+  }
+  const motivoEntrada = descargaId
+    ? `Retirada — en la furgoneta hasta confirmar la descarga; entra como ${estadoVuelta}`
+    : `Desinstalación cliente — entra como ${estadoVuelta}`;
+
+  if (list.length > 0 && almacenEntrada) {
+    const destino = almacenEntrada;
     // Reincorporación ATÓMICA (una transacción). Si la RPC no existe, camino
     // clásico → nunca peor que antes.
     let usedAtomic = false;
@@ -304,14 +369,14 @@ export async function aplicarCierreRetirada(
         i.company_id,
         null,
         list.map((it) => ({
-          warehouse_id: destinoAlmacenId,
+          warehouse_id: destino,
           product_id: it.product_id,
           state: estadoVuelta,
           delta: it.quantity,
           movement_type: "return",
           installation_id: i.id,
           notes: it.notes ?? null,
-          reason: `Desinstalación cliente — entra como ${estadoVuelta}`,
+          reason: motivoEntrada,
         })),
       );
       moved = list.reduce((s, it) => s + it.quantity, 0);
@@ -320,6 +385,8 @@ export async function aplicarCierreRetirada(
       // Solo fallback si la RPC no existe; otro error → propagar (evita doble
       // abono de stock). audit Fable C3. La RPC es atómica: si falla, no aplicó nada.
       if (!isFunctionMissingError(e)) {
+        // La RPC no aplicó nada: la descarga recién creada sobra.
+        if (descargaId) await borrarOrdenDescarga(admin, companyId, descargaId);
         throw new ErrorCierreRetirada(`No se pudo devolver el stock: ${errorMessage(e)}`, false);
       }
       console.error("[aplicarCierreRetirada] adjust_stock_batch no aplicada, fallback:", errorMessage(e));
@@ -332,7 +399,7 @@ export async function aplicarCierreRetirada(
           .from("warehouse_stock")
           .select("id, quantity")
           .eq("company_id", i.company_id)
-          .eq("warehouse_id", destinoAlmacenId)
+          .eq("warehouse_id", destino)
           .eq("product_id", it.product_id)
           .eq("state", estadoVuelta)
           .is("location_id", null)
@@ -343,7 +410,7 @@ export async function aplicarCierreRetirada(
         } else {
           await admin.from("warehouse_stock").insert({
             company_id: i.company_id,
-            warehouse_id: destinoAlmacenId,
+            warehouse_id: destino,
             product_id: it.product_id,
             quantity: it.quantity,
             state: estadoVuelta,
@@ -352,17 +419,28 @@ export async function aplicarCierreRetirada(
         await admin.from("stock_movements").insert({
           company_id: i.company_id,
           product_id: it.product_id,
-          warehouse_id: destinoAlmacenId,
+          warehouse_id: destino,
           movement_type: "return",
           quantity: it.quantity,
           state_after: estadoVuelta,
           installation_id: i.id,
           notes: it.notes ?? null,
-          reason: `Desinstalación cliente — entra como ${estadoVuelta}`,
+          reason: motivoEntrada,
         });
         moved += it.quantity;
       }
     }
+  }
+
+  if (descargaId && plan.modo === "descarga") {
+    await avisarDescargaPendiente(admin, {
+      companyId,
+      ordenId: descargaId,
+      furgonetaId: plan.furgonetaId,
+      almacenId: plan.almacenId,
+      referencia: i.reference_code,
+      unidades: moved,
+    });
   }
 
   // Baja de los equipos referenciados en las notas (#UUID).
@@ -396,7 +474,7 @@ export async function aplicarCierreRetirada(
     });
   }
 
-  return { moved, deactivated, ...cobro };
+  return { moved, deactivated, descarga_id: descargaId, ...cobro };
 }
 
 /**

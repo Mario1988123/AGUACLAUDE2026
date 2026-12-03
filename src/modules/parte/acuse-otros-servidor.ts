@@ -75,6 +75,8 @@ export type AcuseRetirada = {
   estado: string | null;
   desperfecto: string | null;
   destinoAnotado: string | null;
+  /** Descarga pendiente de que la oficina la confirme (2026-12-03): el equipo va en la furgoneta. */
+  descargaPendiente: boolean;
   siguiente: AcuseParte["siguiente"];
 };
 
@@ -130,8 +132,26 @@ export async function leerAcuseRetirada(datos: DatosParte): Promise<AcuseRetirad
     estado: textoEstadoEquipo(notas.estado) ?? notas.estado,
     desperfecto: notas.desperfecto,
     destinoAnotado,
+    descargaPendiente: await hayDescargaPendiente(admin, companyId, datos.id),
     siguiente: await siguienteTrabajo(datos.id),
   };
+}
+
+/** ¿La retirada dejó una descarga sin confirmar? Sin migración: false. */
+async function hayDescargaPendiente(admin: Admin, companyId: string, installationId: string): Promise<boolean> {
+  try {
+    const { data, error } = await admin
+      .from("loading_requests")
+      .select("id")
+      .eq("company_id", companyId)
+      .eq("installation_id", installationId)
+      .eq("kind", "descarga")
+      .in("status", ["requested", "preparing", "prepared", "in_transit"])
+      .limit(1);
+    return !error && (data ?? []).length > 0;
+  } catch {
+    return false;
+  }
 }
 
 // ---------------------------------------------------------------------------

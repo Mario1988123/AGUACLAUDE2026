@@ -48,6 +48,8 @@ export const completeInstallationSchema = z.object({
    */
   pagos_en_oficina: z.array(z.string().uuid()).max(50).nullish(),
   alcance_cobro: z.enum(["esta", "todo"]).nullish(),
+  /** Retirada: almacén donde el técnico descarga el equipo (2026-12-03). */
+  almacen_descarga_id: z.string().uuid().nullish(),
   /**
    * Stock (respuesta 3): de dónde cogió el técnico lo que no tenía en su
    * furgoneta («¿De dónde lo has cogido?»).

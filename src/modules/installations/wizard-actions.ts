@@ -792,6 +792,8 @@ export async function finishInstallationAction(input: {
   alcance_cobro?: "esta" | "todo" | null;
   /** «¿De dónde lo has cogido?»: origen de lo que no estaba en la furgoneta. */
   origenes_stock?: Array<{ product_id: string; warehouse_id: string }>;
+  /** Retirada: almacén donde el técnico descarga el equipo (2026-12-03). */
+  almacen_descarga_id?: string | null;
 }): Promise<SimpleResult> {
   try {
     const session = await requireSession();
@@ -831,6 +833,7 @@ export async function finishInstallationAction(input: {
       pagos_en_oficina: input.pagos_en_oficina ?? [],
       alcance_cobro: input.alcance_cobro ?? null,
       origenes_stock: input.origenes_stock ?? [],
+      almacen_descarga_id: input.almacen_descarga_id ?? null,
     });
 
     revalidatePath(`/instalaciones/${input.installation_id}`);

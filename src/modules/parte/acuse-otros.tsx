@@ -116,7 +116,11 @@ export function AcuseRetiradaPantalla({ acuse, clasicoHref }: { acuse: AcuseReti
               </Linea>
             )}
             {acuse.destinoAnotado && (
-              <Linea icono={<Warehouse aria-hidden className={ICONO} />}>Destino elegido: {acuse.destinoAnotado}</Linea>
+              <Linea icono={<Warehouse aria-hidden className={ICONO} />}>
+                {acuse.descargaPendiente
+                  ? `Descarga en ${acuse.destinoAnotado}: va en tu furgoneta hasta que la oficina la confirme`
+                  : `Descarga en: ${acuse.destinoAnotado}`}
+              </Linea>
             )}
           </ul>
         </TarjetaAsistente>

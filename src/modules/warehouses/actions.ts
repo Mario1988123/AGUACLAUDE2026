@@ -174,6 +174,8 @@ export interface LoadingRequestRow {
   destination_warehouse_id: string;
   needed_for: string | null;
   created_at: string;
+  /** 'carga' | 'descarga' (migración 20261203100000); ausente sin migración. */
+  kind?: string;
 }
 
 export async function listLoadingRequests(): Promise<LoadingRequestRow[]> {
@@ -181,7 +183,8 @@ export async function listLoadingRequests(): Promise<LoadingRequestRow[]> {
   const supabase = await createClient();
   const { data, error } = await supabase
     .from("loading_requests")
-    .select("id, status, source_warehouse_id, destination_warehouse_id, needed_for, created_at")
+    // "*": trae `kind` si la migración 20261203100000 está aplicada, sin fallar si no.
+    .select("*")
     .order("created_at", { ascending: false })
     .limit(100);
   if (error) throw error;

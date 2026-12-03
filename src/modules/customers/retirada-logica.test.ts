@@ -12,6 +12,8 @@ import {
   leerParametrosRetirada,
   necesitaAlmacen,
   notasAlCerrar,
+  almacenDescargaDeNotas,
+  destinoPropuestoRetirada,
   puedeRetirar,
   validarRetiradaManual,
 } from "./retirada-logica";
@@ -64,9 +66,33 @@ describe("notasAlCerrar", () => {
     expect(notasAlCerrar("uninstall", "abc", null)).toBe("abc");
   });
 
-  it("en el resto de tipos sustituye como siempre", () => {
-    expect(notasAlCerrar("normal", "viejas", "nuevas")).toBe("nuevas");
-    expect(notasAlCerrar("normal", "viejas", null)).toBeNull();
+  it("en el resto de tipos también conserva (las notas nunca se borran, 2026-12-03)", () => {
+    const firma = { fecha: "2026-12-03T13:05:00.000Z", autor: "Fernando" };
+    expect(notasAlCerrar("normal", "viejas", "nuevas", firma)).toBe(
+      "viejas\n\n[03/12/2026 14:05 · Fernando]\nnuevas",
+    );
+    expect(notasAlCerrar("normal", "viejas", null, firma)).toBe("viejas");
+    expect(notasAlCerrar("normal", null, "  ", firma)).toBeNull();
+  });
+});
+
+describe("almacenDescargaDeNotas y destinoPropuestoRetirada", () => {
+  it("lee el almacén de descarga de las notas de cierre", () => {
+    expect(almacenDescargaDeNotas(`[RETIRADA] Estado equipo: operative\nDestino: warehouse ${ALM.toUpperCase()}`)).toBe(ALM);
+    expect(almacenDescargaDeNotas("sin destino")).toBeNull();
+    expect(almacenDescargaDeNotas(null)).toBeNull();
+  });
+
+  it("propone el de la orden, si no el de usados, si no el primero", () => {
+    const lista = [
+      { id: "a", usados: false },
+      { id: "b", usados: true },
+    ];
+    expect(destinoPropuestoRetirada(lista, "a")).toBe("a");
+    expect(destinoPropuestoRetirada(lista, "zz")).toBe("b");
+    expect(destinoPropuestoRetirada(lista, null)).toBe("b");
+    expect(destinoPropuestoRetirada([{ id: "a", usados: false }], null)).toBe("a");
+    expect(destinoPropuestoRetirada([], "a")).toBeNull();
   });
 });
 

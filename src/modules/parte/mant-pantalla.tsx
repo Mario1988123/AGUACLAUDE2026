@@ -771,8 +771,8 @@ export function MantPantalla({
             </ul>
             {datos.notasOficina && (
               <p className="mt-3 text-sm text-muted-foreground">
-                Al cerrar, las notas de la oficina se sustituyen por las tuyas (aunque las dejes vacías), igual que en el parte
-                clásico.
+                Al cerrar, las notas de la oficina se conservan y las tuyas se añaden debajo con la fecha y tu nombre, igual
+                que en el parte clásico.
               </p>
             )}
           </TarjetaAsistente>

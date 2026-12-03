@@ -508,7 +508,7 @@ export default async function MaintenanceDetailPage({
                 </div>
               )}
               {job.notes && (
-                <div>
+                <div className="whitespace-pre-line break-words">
                   <strong>Notas:</strong> {job.notes}
                 </div>
               )}

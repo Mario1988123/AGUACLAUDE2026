@@ -52,7 +52,7 @@ export type DatosMant = {
   /** Visita extra: motivo y decisión anotada. */
   motivo: string | null;
   decisionVisita: DecisionCobro | null;
-  /** `maintenance_jobs.notes` antes de cerrar (al cerrar se sustituyen por las del técnico, como en el clásico). */
+  /** `maintenance_jobs.notes` antes de cerrar (al cerrar se conservan y las del técnico se añaden debajo, 2026-12-03). */
   notasOficina: string | null;
   cfg: ConfigCierreMant;
   productos: Array<{ id: string; name: string }>;

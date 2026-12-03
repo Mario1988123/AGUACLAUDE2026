@@ -415,23 +415,36 @@ export default async function InstallationDetailPage({
     id: string;
     name: string;
     is_used_default: boolean;
+    es_furgoneta: boolean;
   }> = [];
+  // Descarga (2026-12-03): almacén de la orden (propuesto) y furgoneta del
+  // técnico (si la tiene, el equipo va en ella hasta que la oficina confirme).
+  let uninstallDestinoOrden: string | null = null;
+  let uninstallFurgoneta: string | null = null;
   if (i.kind === "uninstall") {
     try {
       // Admin + company_id (2026-11-12): con la RLS de almacenes cerrada, el
       // técnico solo vería su furgoneta y no podría cerrar la retirada.
       const { data: wh } = await admContacto
         .from("warehouses")
-        .select("id, name, is_used_equipment_default")
+        .select("id, name, kind, is_used_equipment_default")
         .eq("company_id", session.company_id)
         .is("deleted_at", null)
         .order("name");
-      type WH = { id: string; name: string; is_used_equipment_default: boolean | null };
+      type WH = { id: string; name: string; kind: string; is_used_equipment_default: boolean | null };
       uninstallWarehouses = ((wh ?? []) as WH[]).map((w) => ({
         id: w.id,
         name: w.name,
         is_used_default: w.is_used_equipment_default === true,
+        es_furgoneta: w.kind === "vehicle",
       }));
+      const { leerParametrosRetirada } = await import("@/modules/customers/retirada-logica");
+      uninstallDestinoOrden = leerParametrosRetirada(i.notes).destinoAlmacenId;
+      const { furgonetaDeTecnico } = await import("@/modules/warehouses/descarga-servidor");
+      uninstallFurgoneta = await furgonetaDeTecnico(admContacto, session.company_id as string, [
+        i.installer_user_id,
+        session.user_id,
+      ]);
     } catch {
       /* */
     }
@@ -541,6 +554,8 @@ export default async function InstallationDetailPage({
               customerName={customerName}
               scheduledAt={i.scheduled_at}
               warehouses={uninstallWarehouses}
+              destinoOrden={uninstallDestinoOrden}
+              furgonetaId={uninstallFurgoneta}
             />
           )}
           {techPrep?.installationId && (
@@ -824,7 +839,7 @@ export default async function InstallationDetailPage({
                   </div>
                 )}
                 {i.notes && (
-                  <div>
+                  <div className="whitespace-pre-line break-words">
                     <strong>Notas:</strong> {i.notes}
                   </div>
                 )}

@@ -4,6 +4,8 @@
  * (sin agendar), y es lo que cubren los tests de vitest.
  */
 
+import { anadirNotas, type FirmaNota } from "@/shared/lib/notas-historial";
+
 export type EstadoVuelta = "used" | "damaged" | "refurbished";
 /**
  * Destino de cada equipo retirado. Todos menos 'warehouse' dan de baja el
@@ -72,21 +74,39 @@ export function leerParametrosRetirada(
  * Notas con las que se guarda la orden al cerrarla. El cierre normal
  * (completeInstallation) SUSTITUÍA las notas por las del parte del técnico, y
  * así se perdían `destination_warehouse_id=` y los `#UUID` que el cierre de
- * la desinstalación lee DESPUÉS: el equipo no se daba de baja ni el stock
- * volvía. En una desinstalación conservamos las originales y añadimos las
- * nuevas debajo; en el resto de tipos se mantiene el comportamiento de siempre.
+ * la desinstalación lee DESPUÉS. Desde 2026-12-03 (Mario: «las notas nunca se
+ * borran») la regla es la misma para TODOS los tipos: se conservan las de la
+ * orden y las del técnico se añaden debajo con fecha/hora de Madrid y autor;
+ * sin notas del técnico no se toca nada. `tipo` queda por compatibilidad.
  */
 export function notasAlCerrar(
-  tipo: string,
+  _tipo: string,
   notasPrevias: string | null | undefined,
   notasNuevas: string | null | undefined,
+  firma: FirmaNota = { fecha: new Date() },
 ): string | null {
-  if (tipo !== "uninstall") return notasNuevas ?? null;
-  const previas = (notasPrevias ?? "").trim();
-  const nuevas = (notasNuevas ?? "").trim();
-  if (!nuevas) return previas || null;
-  if (!previas) return nuevas;
-  return `${previas}\n---\n${nuevas}`;
+  return anadirNotas(notasPrevias, notasNuevas, firma);
+}
+
+/**
+ * Almacén donde el técnico dice que descarga el equipo, leído de las notas de
+ * cierre del parte («Destino: warehouse <uuid>», clásico y nuevo). Sirve de
+ * respaldo para un móvil con la página vieja que no manda el campo aparte.
+ */
+export function almacenDescargaDeNotas(notas: string | null | undefined): string | null {
+  return /Destino: warehouse ([0-9a-f-]{36})/i.exec(notas ?? "")?.[1]?.toLowerCase() ?? null;
+}
+
+/**
+ * Almacén que se propone en el paso de destino de la retirada (clásico y
+ * nuevo): el de la orden si existe, si no el de usados, si no el primero.
+ */
+export function destinoPropuestoRetirada(
+  almacenes: Array<{ id: string; usados: boolean }>,
+  destinoOrden: string | null | undefined,
+): string | null {
+  if (destinoOrden && almacenes.some((a) => a.id === destinoOrden)) return destinoOrden;
+  return almacenes.find((a) => a.usados)?.id ?? almacenes[0]?.id ?? null;
 }
 
 export interface EntradaRetiradaManual {

@@ -129,4 +129,13 @@ describe("retirada: paridad con UninstallWizard", () => {
       expect(!h.firma).toBe(bloqueadoClasico);
     }
   });
+
+  it("los dos mandan el almacén de descarga elegido al cerrar (2026-12-03)", () => {
+    const nuevo = readFileSync(fileURLToPath(new URL("./retirada-pantalla.tsx", import.meta.url)), "utf8");
+    expect(FUENTE).toMatch(/almacen_descarga_id: destWarehouse,/);
+    expect(nuevo).toMatch(/almacen_descarga_id: r\.destino,/);
+    // Y proponen el mismo por defecto (el de la orden), con la misma función.
+    expect(FUENTE).toMatch(/destinoPropuestoRetirada\(/);
+    expect(nuevo).toMatch(/destinoPropuestoRetirada\(datos\.almacenes, datos\.destinoOrden\)/);
+  });
 });

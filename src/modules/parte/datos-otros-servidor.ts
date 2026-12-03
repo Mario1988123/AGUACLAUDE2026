@@ -1,5 +1,6 @@
 import "server-only";
 
+import { furgonetaDeTecnico } from "@/modules/warehouses/descarga-servidor";
 import type { SessionClaims } from "@/shared/lib/auth/session";
 import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { leerParametrosRetirada } from "@/modules/customers/retirada-logica";
@@ -60,9 +61,11 @@ export type DatosRetirada = {
   /** Equipos de la orden (de sus notas), para leerlos antes de retirar. */
   equipos: Array<{ nombre: string; marca: string | null }>;
   /** Mismos almacenes que el clásico: todos los de la empresa, por nombre. */
-  almacenes: Array<{ id: string; nombre: string; usados: boolean }>;
-  /** Almacén al que devuelve el stock el cierre (`destination_warehouse_id=` de la orden). */
+  almacenes: Array<{ id: string; nombre: string; usados: boolean; furgoneta: boolean }>;
+  /** Almacén de la orden (`destination_warehouse_id=`): el propuesto para la descarga. */
   destinoOrden: string | null;
+  /** Furgoneta del técnico (2026-12-03): si la tiene, el equipo va en ella hasta que la oficina confirme. */
+  furgonetaId: string | null;
 };
 
 export async function leerDatosRetirada(base: DatosParte): Promise<DatosRetirada> {
@@ -71,17 +74,35 @@ export async function leerDatosRetirada(base: DatosParte): Promise<DatosRetirada
   try {
     const { data } = await admin
       .from("warehouses")
-      .select("id, name, is_used_equipment_default")
+      .select("id, name, kind, is_used_equipment_default")
       .eq("company_id", base.companyId)
       .is("deleted_at", null)
       .order("name");
-    almacenes = ((data ?? []) as Array<{ id: string; name: string; is_used_equipment_default: boolean | null }>).map((w) => ({
+    almacenes = ((data ?? []) as Array<{ id: string; name: string; kind: string; is_used_equipment_default: boolean | null }>).map((w) => ({
       id: w.id,
       nombre: w.name,
       usados: w.is_used_equipment_default === true,
+      furgoneta: w.kind === "vehicle",
     }));
   } catch {
     /* sin almacenes: el paso lo dice */
+  }
+  // Misma regla que el cierre (aplicarCierreRetirada): la furgoneta del
+  // técnico de la orden y, si no tiene, la de quien abre el parte.
+  let furgonetaId: string | null = null;
+  try {
+    const { data: inst } = await admin
+      .from("installations")
+      .select("installer_user_id")
+      .eq("id", base.id)
+      .eq("company_id", base.companyId)
+      .maybeSingle();
+    furgonetaId = await furgonetaDeTecnico(admin, base.companyId, [
+      (inst as { installer_user_id: string | null } | null)?.installer_user_id ?? null,
+      base.userId,
+    ]);
+  } catch {
+    /* sin furgoneta: el paso dice que entra directamente */
   }
   const datos = base.cliente.nombre === "Cliente" ? await titular(admin, base.companyId, { customerId: base.customerId }) : null;
   return {
@@ -89,6 +110,7 @@ export async function leerDatosRetirada(base: DatosParte): Promise<DatosRetirada
     equipos: equiposDeNotasRetirada(base.notasOrden),
     almacenes,
     destinoOrden: leerParametrosRetirada(base.notasOrden).destinoAlmacenId,
+    furgonetaId,
   };
 }
 

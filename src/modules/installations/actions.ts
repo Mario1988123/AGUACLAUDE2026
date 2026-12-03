@@ -23,6 +23,7 @@ import { decrementStockForInstallation } from "@/modules/warehouses/stock-decrem
 import { assertInstallationAssignee } from "./ownership";
 import { toActionError } from "@/shared/lib/actions/safe-error";
 import { notasAlCerrar } from "@/modules/customers/retirada-logica";
+import { autorDeSesion } from "@/shared/lib/notas-historial";
 
 /**
  * Reasigna instalador. Solo admin/director técnico.
@@ -1696,11 +1697,14 @@ export async function completeInstallation(input: unknown) {
       // En una desinstalación se CONSERVAN las notas originales (destino y
       // #UUID de cada equipo): el cierre las lee justo después. Antes el
       // parte del wizard las sustituía y el equipo no se daba de baja ni
-      // volvía el stock. En el resto de tipos, igual que siempre.
+      // volvía el stock.
+      // Las notas NUNCA se borran (Mario 2026-12-03): las de la orden se
+      // conservan y las del técnico se añaden debajo con fecha y autor.
       notes: notasAlCerrar(
         (inst as { kind: string | null }).kind ?? "",
         (inst as { notes: string | null }).notes,
         parsed.notes,
+        { fecha: now, autor: autorDeSesion(session) },
       ),
     })
     .eq("id", parsed.id)
@@ -1860,7 +1864,14 @@ export async function completeInstallation(input: unknown) {
     // Devuelve stock al almacén destino y desactiva los equipos.
     try {
       const mod = await import("@/modules/customers/uninstall-actions");
-      await mod.processUninstallCompletion(parsed.id);
+      // Descarga (2026-12-03): el equipo va al almacén que elige el técnico;
+      // si no llega aparte (página vieja), se lee de sus notas de cierre.
+      const { almacenDescargaDeNotas } = await import("@/modules/customers/retirada-logica");
+      await mod.processUninstallCompletion(parsed.id, {
+        descarga: {
+          almacen_elegido_id: parsed.almacen_descarga_id ?? almacenDescargaDeNotas(parsed.notes),
+        },
+      });
     } catch (e) {
       console.error("[completeInstallation] uninstall flow:", e);
     }

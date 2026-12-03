@@ -91,11 +91,20 @@ export async function deliverLoadingRequestAction(requestId: string) {
 
   const { data: req } = await admin
     .from("loading_requests")
-    .select("id, status, source_warehouse_id, destination_warehouse_id, company_id")
+    // "*" (2026-12-03): trae `kind` si la migración 20261203100000 está
+    // aplicada y no falla si no lo está.
+    .select("*")
     .eq("id", requestId)
     .eq("company_id", session.company_id)
     .maybeSingle();
   if (!req) throw new Error("Solicitud no encontrada o no pertenece a tu empresa");
+  // Una DESCARGA de retirada la confirma la oficina con su estado de stock
+  // (usado/dañado) y puede cambiar de almacén: va por su propio camino.
+  if ((req as { kind?: string }).kind === "descarga") {
+    const { confirmarDescarga } = await import("./descarga-servidor");
+    await confirmarDescarga(session, requestId, null);
+    return;
+  }
   const r = req as {
     id: string;
     status: string;

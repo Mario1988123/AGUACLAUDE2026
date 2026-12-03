@@ -62,6 +62,8 @@ export function categoryOfKind(kind: string): "alert" | "event" {
     // Stock — bajo (hay que reponer) / faltó al cargar furgoneta
     "stock.low",
     "loading_request.partial_delivery",
+    // Descarga de retirada por confirmar (2026-12-03)
+    "loading_request.unload_pending",
     // Verifactu — facturas rechazadas (hay que reintentar)
     "verifactu.failed",
     // Cobros — acciones legales (decidir)

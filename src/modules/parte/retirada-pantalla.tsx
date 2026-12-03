@@ -13,6 +13,8 @@ import { usePasoUrl } from "@/modules/asistente/use-paso-url";
 import { finishInstallationAction, startInstallationAction } from "@/modules/installations/wizard-actions";
 import { saveInstallationSignatureAction, type InstallationPhoto } from "@/modules/installations/client-actions";
 import type { DatosRetirada } from "./datos-otros-servidor";
+import { destinoPropuestoRetirada } from "@/modules/customers/retirada-logica";
+import { planDevolucionRetirada, textoPlanDevolucion } from "@/modules/warehouses/descarga-logica";
 import type { FirmaParte } from "./datos-servidor";
 import { bloqueosInicio, cuantasFaltan, type GpsInicio } from "./estado";
 import {
@@ -133,17 +135,12 @@ export function RetiradaPantalla({
     if (calculado > 1) router.replace(`/asistente/parte/${base.id}?paso=${calculado}` as never, { scroll: false });
   }, [pasoEnUrl, cargado, calculado, router, base.id]);
 
-  // Destino propuesto al llegar al paso 5: el de la orden (es al que vuelve
-  // el stock), si no el de usados, si no el primero. Como en el clásico, se
-  // ve marcado y se puede cambiar.
+  // Almacén de descarga propuesto al llegar al paso 5: el de la orden, si no
+  // el de usados, si no el primero (misma función que el clásico). Se ve
+  // marcado y se puede cambiar.
   useEffect(() => {
     if (paso !== 5 || !cargado || r.destino) return;
-    const ids = datos.almacenes.map((a) => a.id);
-    const propuesto =
-      (datos.destinoOrden && ids.includes(datos.destinoOrden) ? datos.destinoOrden : null) ??
-      datos.almacenes.find((a) => a.usados)?.id ??
-      ids[0] ??
-      null;
+    const propuesto = destinoPropuestoRetirada(datos.almacenes, datos.destinoOrden);
     if (propuesto) cambiarR({ destino: propuesto });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [paso, cargado, r.destino, datos.almacenes, datos.destinoOrden]);
@@ -244,6 +241,7 @@ export function RetiradaPantalla({
         satisfaction_score: null,
         satisfaction_comment: null,
         notes,
+        almacen_descarga_id: r.destino,
       }).catch(falloDeRed);
       if (!res.ok) {
         setBanda({ texto: res.error, reintentar: completar });
@@ -323,8 +321,18 @@ export function RetiradaPantalla({
   const startedAt = local.startedAt ?? base.startedAt;
   const estadoTexto =
     status === "in_progress" ? <>En curso · {startedAt ? <Cronometro desde={startedAt} /> : null}</> : "Sin empezar";
-  const otroDestino = !!r.destino && !!datos.destinoOrden && r.destino !== datos.destinoOrden;
-  const nombreOrden = datos.almacenes.find((a) => a.id === datos.destinoOrden)?.nombre ?? null;
+  // Qué pasa con el stock (misma regla que el cierre en el servidor).
+  const textoDescarga = r.destino
+    ? textoPlanDevolucion(
+        planDevolucionRetirada({
+          destinoOrden: datos.destinoOrden,
+          almacenElegido: r.destino,
+          furgonetaId: datos.furgonetaId,
+          almacenes: datos.almacenes.map((a) => ({ id: a.id, esFurgoneta: a.furgoneta })),
+        }),
+        (id) => datos.almacenes.find((a) => a.id === id)?.nombre ?? null,
+      )
+    : null;
 
   return (
     <Armazon
@@ -490,14 +498,14 @@ export function RetiradaPantalla({
         </>
       ) : (
         <>
-          <TarjetaAsistente titulo="¿A qué almacén va el equipo?" className={cn(faltaDestino && !r.destino && "border-destructive")}>
+          <TarjetaAsistente titulo="¿Dónde descargas el equipo?" className={cn(faltaDestino && !r.destino && "border-destructive")}>
             {datos.almacenes.length === 0 ? (
               <p className="flex items-start gap-2 text-[15px] font-medium text-foreground">
                 <AlertTriangle aria-hidden className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
                 No hay almacenes. Pide al admin que cree al menos uno.
               </p>
             ) : (
-              <div role="radiogroup" aria-label="Almacén de destino" className="grid grid-cols-1 gap-2 md:grid-cols-2">
+              <div role="radiogroup" aria-label="Almacén de descarga" className="grid grid-cols-1 gap-2 md:grid-cols-2">
                 {datos.almacenes.map((a) => {
                   const marcado = r.destino === a.id;
                   return (
@@ -519,9 +527,13 @@ export function RetiradaPantalla({
                       <Warehouse aria-hidden className={cn("h-5 w-5 shrink-0", marcado ? "text-primary" : "text-muted-foreground")} />
                       <span className="min-w-0 flex-1">
                         <span className="block break-words">{a.nombre}</span>
-                        {(a.usados || a.id === datos.destinoOrden) && (
+                        {(a.usados || a.id === datos.destinoOrden || a.id === datos.furgonetaId) && (
                           <span className="block text-sm font-normal text-muted-foreground">
-                            {[a.id === datos.destinoOrden && "El de la orden", a.usados && "Almacén de usados"]
+                            {[
+                              a.id === datos.destinoOrden && "El de la orden",
+                              a.id === datos.furgonetaId && "Tu furgoneta",
+                              a.usados && "Almacén de usados",
+                            ]
                               .filter(Boolean)
                               .join(" · ")}
                           </span>
@@ -534,13 +546,10 @@ export function RetiradaPantalla({
               </div>
             )}
             {faltaDestino && !r.destino && <p className="mt-2 text-sm font-medium text-destructive">Falta: elegir el almacén</p>}
-            {otroDestino && (
+            {textoDescarga && (
               <p className="mt-3 flex items-start gap-2 text-sm text-muted-foreground">
                 <Info aria-hidden className="mt-0.5 h-4 w-4 shrink-0" />
-                <span className="min-w-0">
-                  El stock entra en {nombreOrden ? `«${nombreOrden}»` : "el almacén de la orden"}, el que se fijó al pedir la
-                  retirada. Tu elección queda anotada para la oficina.
-                </span>
+                <span className="min-w-0">{textoDescarga}</span>
               </p>
             )}
           </TarjetaAsistente>

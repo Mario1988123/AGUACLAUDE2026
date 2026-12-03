@@ -200,6 +200,10 @@ export async function createUninstallFromAgendaAction(input: {
  */
 export async function processUninstallCompletion(
   installationId: string,
+  opciones?: {
+    /** Cierre del parte del técnico: almacén donde dice que descarga (2026-12-03). */
+    descarga?: { almacen_elegido_id: string | null } | null;
+  },
 ): Promise<{ moved: number; deactivated: number }> {
   const session = await requireSession();
   if (!session.company_id) return { moved: 0, deactivated: 0 };
@@ -207,6 +211,7 @@ export async function processUninstallCompletion(
   const admin = createAdminClient() as any;
   const res = await aplicarCierreRetirada(admin, session.company_id, installationId, {
     actor_user_id: session.user_id,
+    descarga: opciones?.descarga ?? null,
   });
   await registrarResultadoCierre(admin, session.company_id, installationId, res, session.user_id);
   return { moved: res.moved, deactivated: res.deactivated };

@@ -17,6 +17,9 @@ import { getInventoryValuation } from "@/modules/warehouses/import-actions";
 import { ProductosSinCoste } from "@/modules/warehouses/productos-sin-coste";
 import { requireSession } from "@/shared/lib/auth/session";
 import { isProductEditor } from "@/modules/products/permissions";
+import { esGestorStock } from "@/shared/lib/auth/role-scope";
+import { listarDescargasPendientes } from "@/modules/warehouses/descarga-servidor";
+import { DescargasPanel } from "@/modules/warehouses/descargas-panel";
 
 export const dynamic = "force-dynamic";
 
@@ -34,6 +37,14 @@ export default async function AlmacenesPage() {
     ]);
   const session = await requireSession();
   const puedeEditarCoste = isProductEditor(session);
+  // Descargas de retirada (2026-12-03): las confirma la oficina. Van en su
+  // propia tarjeta y fuera de la tabla de cargas.
+  const gestor = esGestorStock(session);
+  const descargas =
+    gestor && session.company_id
+      ? await listarDescargasPendientes(session.company_id).catch(() => [])
+      : [];
+  const cargas = requests.filter((r) => r.kind !== "descarga");
   const valuation = valoracion.almacenes;
   const totalValuationCents = valuation.reduce(
     (s, v) => s + v.total_value_cents,
@@ -57,7 +68,7 @@ export default async function AlmacenesPage() {
       <div>
         <h1 className="text-3xl font-extrabold tracking-tight">Almacenes</h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          {warehouses.length} almacenes · {requests.length} solicitudes de carga
+          {warehouses.length} almacenes · {cargas.length} solicitudes de carga
           {totalAlerts > 0 && ` · ${totalAlerts} alertas stock bajo`}
         </p>
       </div>
@@ -70,13 +81,18 @@ export default async function AlmacenesPage() {
               <Badge variant="destructive">{alerts.length} stock</Badge>
             )}
             {(() => {
-              const pendingLoads = requests.filter(
+              const pendingLoads = cargas.filter(
                 (r) => r.status !== "delivered" && r.status !== "cancelled",
               ).length;
               return pendingLoads > 0 ? (
                 <Badge variant="warning">{pendingLoads} cargas pendientes</Badge>
               ) : null;
             })()}
+            {descargas.length > 0 && (
+              <a href="#descargas">
+                <Badge variant="warning">{descargas.length} descargas por confirmar</Badge>
+              </a>
+            )}
           </CardTitle>
         </CardHeader>
         <CardContent>
@@ -99,20 +115,41 @@ export default async function AlmacenesPage() {
         </CardContent>
       </Card>
 
+      {descargas.length > 0 && (
+        <Card id="descargas" className="scroll-mt-20">
+          <CardHeader>
+            <CardTitle className="flex flex-wrap items-center gap-2">
+              Descargas por confirmar
+              <Badge variant="warning">{descargas.length}</Badge>
+            </CardTitle>
+            <p className="text-sm text-muted-foreground">
+              Equipos retirados que el técnico lleva en su furgoneta. Confírmalos
+              en el almacén que dijo o elige otro.
+            </p>
+          </CardHeader>
+          <CardContent>
+            <DescargasPanel
+              descargas={descargas}
+              almacenes={warehouses.map((w) => ({ id: w.id, name: w.name, kind: w.kind }))}
+            />
+          </CardContent>
+        </Card>
+      )}
+
       <Card>
         <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <CardTitle className="flex items-center gap-2">
               Solicitudes de carga
               {(() => {
-                const pendingCount = requests.filter(
+                const pendingCount = cargas.filter(
                   (r) => r.status !== "delivered" && r.status !== "cancelled",
                 ).length;
                 return pendingCount > 0 ? (
                   <Badge variant="warning">{pendingCount} pendientes</Badge>
                 ) : (
                   <span className="text-xs font-normal text-muted-foreground">
-                    {requests.length} total
+                    {cargas.length} total
                   </span>
                 );
               })()}
@@ -132,7 +169,7 @@ export default async function AlmacenesPage() {
           </div>
         </CardHeader>
         <CardContent>
-          {requests.length === 0 ? (
+          {cargas.length === 0 ? (
             <p className="text-sm text-muted-foreground">
               Sin solicitudes. Cada técnico pide su carga sugerida desde «Mi
               furgoneta» (trabajos del día + reserva − lo que ya lleva).
@@ -148,7 +185,7 @@ export default async function AlmacenesPage() {
                 </tr>
               </thead>
               <tbody className="divide-y">
-                {requests.map((r) => (
+                {cargas.map((r) => (
                   <tr key={r.id}>
                     <td className="py-2">
                       {whMap.get(r.source_warehouse_id) ?? "?"} →{" "}

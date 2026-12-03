@@ -26,7 +26,7 @@ export const PASOS_RETIRADA: PasoAsistente[] = [
   { id: 2, etiqueta: "Estado del equipo" },
   { id: 3, etiqueta: "Fotos" },
   { id: 4, etiqueta: "Firma" },
-  { id: 5, etiqueta: "Destino y cierre" },
+  { id: 5, etiqueta: "Descarga y cierre" },
 ];
 
 /** Las tres opciones del clásico, con su valor de siempre (va a las notas). */
@@ -112,7 +112,7 @@ export function queFaltaRetirada(d: DatosEstadoRetirada): FaltaItem[] {
     { clave: "desperfecto", texto: "Desperfectos del cliente", hecho: b.desperfecto !== null },
     { clave: "fotos", texto: "Al menos una foto", hecho: h.fotos },
     { clave: "firma", texto: "Firma del cliente", hecho: h.firma },
-    { clave: "destino", texto: "Almacén de destino", hecho: h.destino },
+    { clave: "destino", texto: "Almacén de descarga", hecho: h.destino },
   ];
 }
 

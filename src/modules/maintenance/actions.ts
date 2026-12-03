@@ -1,5 +1,6 @@
 "use server";
 
+import { anadirNotas, autorDeSesion } from "@/shared/lib/notas-historial";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/shared/lib/supabase/server";
 import { createAdminClient } from "@/shared/lib/supabase/admin";
@@ -655,7 +656,7 @@ export async function completeMaintenanceAction(input: unknown) {
   const { data: prev } = await supabase
     .from("maintenance_jobs")
     .select(
-      "started_at, technician_user_id, company_id, customer_equipment_id, customer_id",
+      "started_at, technician_user_id, company_id, customer_equipment_id, customer_id, notes",
     )
     .eq("id", parsed.id)
     .eq("company_id", session.company_id)
@@ -747,7 +748,17 @@ export async function completeMaintenanceAction(input: unknown) {
       status: "completed",
       completed_at: nowIso,
       duration_seconds: durationSec,
-      notes: parsed.notes ?? null,
+      // Las notas NUNCA se borran (Mario 2026-12-03): las de la oficina se
+      // conservan y las del técnico se añaden debajo con fecha y autor. Sin
+      // notas del técnico no se toca la columna. Misma regla en clásico y nuevo.
+      ...((parsed.notes ?? "").trim()
+        ? {
+            notes: anadirNotas((prev as { notes: string | null }).notes, parsed.notes, {
+              fecha: now,
+              autor: autorDeSesion(session),
+            }),
+          }
+        : {}),
       ...extraCierre,
     })
     .eq("id", parsed.id)
