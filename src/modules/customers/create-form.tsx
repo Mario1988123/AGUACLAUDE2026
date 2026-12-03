@@ -7,6 +7,7 @@ import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
 import { Label } from "@/shared/ui/label";
 import { notify } from "@/shared/hooks/use-toast";
+import { AVISO_IBAN_EN_NOTAS, contieneIban } from "@/shared/lib/validations/datos-sensibles";
 import { createCustomerSafeAction } from "./actions";
 import { TaxIdInput } from "@/shared/components/tax-id-input";
 import { PhoneInput } from "@/shared/components/phone-input";
@@ -93,6 +94,8 @@ export function CustomerCreateForm({ sourceLeadId }: Props) {
     fd.set("phone_primary", phone);
     fd.set("phone_secondary", phoneSecondary);
     fd.set("notes", notes);
+    // I1: el servidor tapa el IBAN de las notas; aquí solo se avisa.
+    if (contieneIban(notes)) notify.warning("Número de cuenta tapado en las notas", AVISO_IBAN_EN_NOTAS);
     if (sourceLeadId) fd.set("source_lead_id", sourceLeadId);
     startTransition(async () => {
       try {

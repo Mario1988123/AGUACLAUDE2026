@@ -7,6 +7,7 @@ import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
 import { Label } from "@/shared/ui/label";
 import { notify } from "@/shared/hooks/use-toast";
+import { AVISO_IBAN_EN_NOTAS, contieneIban } from "@/shared/lib/validations/datos-sensibles";
 import { updateLeadSafeAction } from "./actions";
 import { TaxIdInput } from "@/shared/components/tax-id-input";
 import { PhoneInput } from "@/shared/components/phone-input";
@@ -65,6 +66,8 @@ export function EditLeadButton({ leadId, initial, origenesPropios = [], puedeCam
         return;
       }
       notify.success("Lead actualizado");
+      // I1: el servidor ha tapado el IBAN de las notas.
+      if (contieneIban(resto.notes)) notify.warning("Número de cuenta tapado en las notas", AVISO_IBAN_EN_NOTAS);
       setOpen(false);
       router.refresh();
     });

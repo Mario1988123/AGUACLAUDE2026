@@ -5,6 +5,7 @@ import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { requireSession } from "@/shared/lib/auth/session";
 import { normalizeSpanishPhone } from "@/shared/lib/validations/spanish";
 import { toActionError } from "@/shared/lib/actions/safe-error";
+import { notasSinIban } from "@/shared/lib/validations/datos-sensibles";
 
 export interface ImportRow {
   party_kind: "individual" | "company";
@@ -148,7 +149,7 @@ export async function importLeadsAction(rows: ImportRow[]): Promise<ImportResult
         phone_primary: phoneNorm,
         tax_id: taxNorm,
         origin,
-        notes: r.notes || null,
+        notes: notasSinIban(r.notes) || null,
         created_by: session.user_id,
       });
       if (error) {

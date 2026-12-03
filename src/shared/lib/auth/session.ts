@@ -3,6 +3,11 @@ import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { redirect } from "next/navigation";
 import { cache } from "react";
 import { motivoBloqueoEmpresa } from "@/shared/lib/empresas/estado";
+import {
+  decidirSegundoFactor,
+  RUTA_SEGUNDO_FACTOR,
+  RUTA_VERIFICAR_ACCESO,
+} from "@/shared/lib/auth/segundo-factor";
 
 export interface SessionClaims {
   user_id: string;
@@ -76,6 +81,17 @@ async function requireSessionUncached(): Promise<SessionClaims> {
   const meta = (user.app_metadata ?? {}) as Record<string, unknown>;
 
   const isSuperadmin = Boolean(claims.is_superadmin ?? meta.is_superadmin);
+
+  // Segundo factor (auditoría 2026-12-03, I6): quien lo tiene activado entra
+  // con código (aal2). Sin esto bastaría la contraseña para saltárselo.
+  const decisionFactor = decidirSegundoFactor({
+    factores: (user.factors ?? []) as Array<{ status?: string; factor_type?: string }>,
+    aal: claims.aal,
+    isSuperadmin,
+    obligatorioSuperadmin: process.env.MFA_OBLIGATORIO_SUPERADMIN === "true",
+  });
+  if (decisionFactor === "verificar") redirect(RUTA_VERIFICAR_ACCESO as never);
+  if (decisionFactor === "dar_de_alta") redirect(`${RUTA_SEGUNDO_FACTOR}?obligatorio=1` as never);
   const companyId =
     ((claims.company_id as string | undefined) ?? (meta.company_id as string | null)) ?? null;
   // Roles base: lo que traiga el JWT (lo pone el Custom Access Token Hook al

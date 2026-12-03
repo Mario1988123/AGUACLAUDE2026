@@ -1,15 +1,5 @@
 /**
- * Utilidades puras del borrado RGPD (art. 17), separadas de la server action
- * para poder testearlas.
+ * Utilidades puras del borrado RGPD (art. 17). La lógica vive ahora en
+ * `rgpd-borrado.ts`; este fichero se mantiene para no romper los imports.
  */
-
-/**
- * Enmascara un IBAN conservando el prefijo (país + dígitos de control) y los
- * 4 últimos dígitos, que bastan para la conservación contable mínima.
- */
-export function enmascararIban(iban: string): string {
-  const limpio = iban.replace(/\s/g, "");
-  return limpio.length > 8
-    ? limpio.slice(0, 4) + "*".repeat(limpio.length - 8) + limpio.slice(-4)
-    : "****";
-}
+export { enmascararIban } from "./rgpd-borrado";

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { createClient } from "@/shared/lib/supabase/client";
 import { notify } from "@/shared/hooks/use-toast";
 import { authErrorEs } from "@/shared/lib/auth/auth-error-es";
+import { urlBaseCorreosAuth } from "@/shared/lib/site-url";
 
 export default function RecuperarPasswordPage() {
   const [email, setEmail] = useState("");
@@ -14,7 +15,9 @@ export default function RecuperarPasswordPage() {
     setSubmitting(true);
     const supabase = createClient();
     const { error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: `${window.location.origin}/restablecer-password`,
+      // Siempre crm.hidromanager.es (salvo en local): es la URL que acepta
+      // Supabase Auth; un vercel.app o el origen de la app se rechazaría.
+      redirectTo: `${urlBaseCorreosAuth(window.location.origin)}/restablecer-password`,
     });
     setSubmitting(false);
     if (error) {

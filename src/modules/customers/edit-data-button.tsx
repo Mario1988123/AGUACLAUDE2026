@@ -14,6 +14,7 @@ import {
   DialogTitle,
 } from "@/shared/ui/dialog";
 import { notify } from "@/shared/hooks/use-toast";
+import { AVISO_IBAN_EN_NOTAS, contieneIban } from "@/shared/lib/validations/datos-sensibles";
 import { PhoneInput } from "@/shared/components/phone-input";
 import { updateCustomerSafeAction } from "./actions";
 
@@ -67,6 +68,8 @@ export function EditCustomerDataButton({
         return;
       }
       notify.success("Datos actualizados");
+      // I1: el servidor ha tapado el IBAN de las notas.
+      if (contieneIban(v.notes)) notify.warning("Número de cuenta tapado en las notas", AVISO_IBAN_EN_NOTAS);
       setOpen(false);
       router.refresh();
     });

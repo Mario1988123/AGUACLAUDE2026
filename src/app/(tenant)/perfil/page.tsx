@@ -6,6 +6,8 @@ import { getMyEmailSettings } from "@/modules/mailing/actions";
 import { EmailSettingsForm } from "@/modules/mailing/email-settings-form";
 import { HomeLocationEditor } from "@/modules/users/home-location-editor";
 import { PushSubscribeButton } from "@/modules/notifications/push-subscribe-button";
+import { SegundoFactorPanel } from "@/modules/auth/segundo-factor-panel";
+import { CambiarContrasenaForm } from "@/modules/auth/cambiar-contrasena-form";
 
 export const dynamic = "force-dynamic";
 
@@ -81,6 +83,28 @@ export default async function PerfilPage() {
           </p>
         </CardContent>
       </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Contraseña</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <CambiarContrasenaForm />
+        </CardContent>
+      </Card>
+
+      {/* Segundo factor (auditoría 2026-12-03, I6): para quien ve datos de
+          todas las fichas (superadmin y administradores de empresa). */}
+      {(session.is_superadmin || session.roles.includes("company_admin")) && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Verificación en dos pasos</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <SegundoFactorPanel />
+          </CardContent>
+        </Card>
+      )}
 
       <HomeLocationEditor
         isOwn

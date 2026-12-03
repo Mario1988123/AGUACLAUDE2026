@@ -15,6 +15,17 @@ const withSerwist = withSerwistInit({
   disable: true,
 });
 
+/** Host del proyecto de Supabase (sale de la URL pública; si falta, el de producción). */
+const HOST_SUPABASE = (() => {
+  try {
+    const h = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "").hostname;
+    if (h.endsWith(".supabase.co")) return h;
+  } catch {
+    /* sin variable: el de producción */
+  }
+  return "pkgvzwunazzkstlfubnq.supabase.co";
+})();
+
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
@@ -44,7 +55,10 @@ const nextConfig: NextConfig = {
     remotePatterns: [
       {
         protocol: "https",
-        hostname: "**.supabase.co",
+        // Solo el proyecto propio (auditoría 2026-12-03, M7): con el comodín
+        // el optimizador de imágenes aceptaba fotos de cualquier proyecto de
+        // Supabase y el gasto corría de nuestra cuenta.
+        hostname: HOST_SUPABASE,
         pathname: "/storage/v1/object/**",
       },
     ],

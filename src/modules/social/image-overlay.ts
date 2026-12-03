@@ -9,7 +9,7 @@
  * porque Next.js Image la usa internamente.
  */
 
-import sharp from "sharp";
+import sharp, { type OverlayOptions } from "sharp";
 import type { OverlayPosition, ResolvedOverlaySettings } from "./image-types";
 
 export interface OverlayResult {
@@ -47,7 +47,7 @@ export async function applyOverlay(
     const W = meta.width ?? 1024;
     const H = meta.height ?? 1024;
 
-    const composites: sharp.OverlayOptions[] = [];
+    const composites: OverlayOptions[] = [];
 
     // ── LOGO ──────────────────────────────────────────────────────────────────
     if (needsLogo && resolved.logo_url) {

@@ -5,7 +5,9 @@ import type { Metadata } from "next";
  * La exigen App Store y Google Play. Ruta abierta en public-paths.ts.
  *
  * El contenido sale de una revisión del código del 2026-11-10 (servicios
- * externos y datos que se tratan). Si se añade un proveedor o un tipo de
+ * externos y datos que se tratan), ampliada el 2026-12-03 (auditoría, M2:
+ * Meta WhatsApp, Google Places, Anthropic, Firebase/APNs y Gemini; plazos).
+ * Si se añade un proveedor o un tipo de
  * dato nuevo, hay que actualizar esta página y la fecha.
  */
 
@@ -14,7 +16,7 @@ export const metadata: Metadata = {
   description: "Cómo trata Hidromanager los datos personales.",
 };
 
-const ACTUALIZADA = "10 de noviembre de 2026";
+const ACTUALIZADA = "3 de diciembre de 2026";
 
 function Seccion({ titulo, children }: { titulo: string; children: React.ReactNode }) {
   return (
@@ -87,6 +89,11 @@ export default function PrivacidadPage() {
             <li>Mapas y direcciones: CartoCiudad (Gobierno de España), OpenStreetMap y Google Maps.</li>
             <li>Domiciliación de recibos: GoCardless, si la empresa lo usa. Hidromanager guarda solo los últimos dígitos de la cuenta cuando el mandato se gestiona allí.</li>
             <li>Mensajes de WhatsApp y llamadas del agente de voz: Twilio y ElevenLabs, si la empresa los activa.</li>
+            <li>Mensajes de WhatsApp de captación comercial: la API de WhatsApp Business de Meta (WhatsApp Cloud API), si la empresa la activa.</li>
+            <li>Búsqueda de negocios para captación: Google Places. De ahí se toman el nombre, la dirección, el teléfono y la web que los negocios publican en Google Maps; si tu negocio aparece así, puedes oponerte y lo borramos.</li>
+            <li>Asistente de captación con inteligencia artificial: Anthropic (Claude), si la empresa lo activa. Recibe el texto de la conversación con el negocio.</li>
+            <li>Imágenes para redes sociales: Google Gemini. Solo recibe la descripción de la imagen, no datos de clientes.</li>
+            <li>Avisos en el móvil: Firebase Cloud Messaging (Google) en Android y el servicio de notificaciones de Apple en iPhone. Reciben el texto del aviso y un identificador del dispositivo.</li>
             <li>Lectura automática de tickets de gasto: Mindee, si la empresa lo activa.</li>
           </ul>
           <p>
@@ -100,7 +107,9 @@ export default function PrivacidadPage() {
           <p>
             Mientras dure la relación con la empresa y, después, el tiempo que obliguen las leyes (por
             ejemplo, los plazos fiscales y laborales). Cuando una empresa deja de usar Hidromanager,
-            sus datos se borran o se le devuelven.
+            sus datos se borran o se le devuelven. El texto de los correos enviados se borra a los
+            6 meses (se guarda solo a quién y cuándo se envió) y los registros de errores de la
+            aplicación, a los 12 meses.
           </p>
         </Seccion>
 

@@ -6,6 +6,7 @@ import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { fetchAllRows } from "@/shared/lib/supabase/fetch-all";
 import { requireSession } from "@/shared/lib/auth/session";
 import { parseOrFriendly } from "@/shared/lib/zod-friendly";
+import { sanearMensajeError } from "./sanear";
 
 const reportSchema = z.object({
   route: z.string().max(500).nullish(),
@@ -301,7 +302,8 @@ export async function logClientErrorAction(
     const session = await requireSession();
     const parsed = autoLogSchema.safeParse(input);
     if (!parsed.success) return { ok: false };
-    const message = parsed.data.message.trim().slice(0, 2000);
+    // Sin nombres, correos, teléfonos ni documentos (auditoría 2026-12-03, M1).
+    const message = sanearMensajeError(parsed.data.message.trim()).slice(0, 2000);
     if (message.length < 3) return { ok: false };
     const route = parsed.data.route?.trim().slice(0, 500) || null;
     const fingerprint = buildFingerprint(message, route);

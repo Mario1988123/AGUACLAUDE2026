@@ -931,6 +931,41 @@ export async function GET(req: NextRequest) {
     tracker.error("mailing purge failed", e);
   }
 
+  // RGPD (auditoría 2026-12-03, I3): el registro de correos del CRM
+  // (email_outbox) también guardaba el cuerpo para siempre. Mismo plazo que
+  // email_sends: a los 6 meses se borra el cuerpo y se conservan los metadatos.
+  let outboxPurged = 0;
+  try {
+    const cutoff = new Date();
+    cutoff.setMonth(cutoff.getMonth() - 6);
+    const r = await admin
+      .from("email_outbox")
+      .update({ body_html: null, body_text: null })
+      .lt("created_at", cutoff.toISOString())
+      .or("body_html.not.is.null,body_text.not.is.null")
+      .select("id");
+    if (r.error) throw new Error(r.error.message);
+    outboxPurged = ((r.data ?? []) as Array<unknown>).length;
+  } catch (e) {
+    tracker.error("email_outbox purge failed", e);
+  }
+
+  // RGPD (auditoría 2026-12-03, I3): los avisos de error se borran a los 12 meses.
+  let errorReportsPurged = 0;
+  try {
+    const cutoff = new Date();
+    cutoff.setMonth(cutoff.getMonth() - 12);
+    const r = await admin
+      .from("error_reports")
+      .delete()
+      .lt("created_at", cutoff.toISOString())
+      .select("id");
+    if (r.error) throw new Error(r.error.message);
+    errorReportsPurged = ((r.data ?? []) as Array<unknown>).length;
+  } catch (e) {
+    tracker.error("error_reports purge failed", e);
+  }
+
   // ============================================================================
   // ============================================================================
   // FASE 2 — Automatizaciones cross-módulo
@@ -1584,6 +1619,8 @@ export async function GET(req: NextRequest) {
       critical: slaCritical,
     },
     mailing_purged: mailingPurged,
+    email_outbox_purged: outboxPurged,
+    error_reports_purged: errorReportsPurged,
     phase2,
     monthly_invoicing: monthlyInvoicing,
     sales_reconcile: salesReconcile,

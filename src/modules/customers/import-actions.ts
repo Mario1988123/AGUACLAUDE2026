@@ -12,6 +12,7 @@ import {
 } from "./import-mapping";
 import { readXlsxRows } from "@/shared/lib/xlsx/read-xlsx";
 import { toActionError } from "@/shared/lib/actions/safe-error";
+import { notasSinIban } from "@/shared/lib/validations/datos-sensibles";
 
 export type { ImportCustomerRow };
 
@@ -202,7 +203,7 @@ export async function importCustomersAction(rows: ImportCustomerRow[]): Promise<
           patch.phone_secondary = r.phone_secondary;
         if (taxNorm && isBlank(cur.tax_id)) patch.tax_id = taxNorm;
         if (codeNorm && isBlank(cur.external_code)) patch.external_code = codeNorm;
-        if (r.notes && isBlank(cur.notes)) patch.notes = r.notes;
+        if (r.notes && isBlank(cur.notes)) patch.notes = notasSinIban(r.notes);
         if (Object.keys(patch).length > 0) {
           let up = await admin
             .from("customers")
@@ -243,7 +244,7 @@ export async function importCustomersAction(rows: ImportCustomerRow[]): Promise<
           phone_primary: phoneNorm,
           phone_secondary: r.phone_secondary || null,
           tax_id: taxNorm,
-          notes: r.notes || null,
+          notes: notasSinIban(r.notes) || null,
           is_active: true,
           // REGLA: imported nace con dueño = quien importa (admin/director).
           assigned_user_id: session.user_id,

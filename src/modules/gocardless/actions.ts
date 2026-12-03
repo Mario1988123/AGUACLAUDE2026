@@ -20,6 +20,7 @@ import { claveIdempotenciaCobro, ESTADOS_GC_VIVOS } from "./estados";
 import { motivoBloqueoCargoGc } from "./guardas-doble-cobro";
 import { apunteWalletDelCargo } from "./wallet-del-cargo";
 import { pendienteFactura } from "@/modules/invoices/importes";
+import { cifrarSecretoGc, leerSecretoGc } from "./secretos";
 
 interface SettingsRow {
   company_id: string;
@@ -38,7 +39,15 @@ async function getSettingsForCompany(companyId: string): Promise<SettingsRow | n
     .select("company_id, environment, access_token, webhook_secret, enabled, organisation_id")
     .eq("company_id", companyId)
     .maybeSingle();
-  return (data as SettingsRow | null) ?? null;
+  const fila = (data as SettingsRow | null) ?? null;
+  if (!fila) return null;
+  // Secretos cifrados en BD (auditoría 2026-12-03, M5); las filas antiguas
+  // en claro se leen igual hasta pasar el script de datos.
+  return {
+    ...fila,
+    access_token: leerSecretoGc(fila.access_token) ?? "",
+    webhook_secret: leerSecretoGc(fila.webhook_secret),
+  };
 }
 
 /**
@@ -99,8 +108,8 @@ export async function saveGoCardlessSettingsAction(input: {
   const payload: Record<string, unknown> = {
     company_id: session.company_id,
     environment: input.environment,
-    access_token: newToken,
-    webhook_secret: keepSecret ? existing?.webhook_secret ?? null : input.webhook_secret,
+    access_token: cifrarSecretoGc(newToken),
+    webhook_secret: cifrarSecretoGc(keepSecret ? existing?.webhook_secret ?? null : input.webhook_secret),
     enabled: input.enabled ?? true,
   };
   const { error } = await admin

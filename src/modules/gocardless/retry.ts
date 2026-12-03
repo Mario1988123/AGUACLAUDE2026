@@ -11,6 +11,7 @@ import {
 } from "./client";
 import { claveIdempotenciaCobro } from "./estados";
 import { procesarEventoGc } from "./webhook-proceso";
+import { leerSecretoGc } from "./secretos";
 
 // Helpers locales (no exportados desde actions.ts).
 interface SettingsRow {
@@ -33,7 +34,7 @@ async function loadSettings(companyId: string): Promise<SettingsRow | null> {
 
 function toConfig(s: SettingsRow): GoCardlessConfig {
   return {
-    accessToken: s.access_token ?? "",
+    accessToken: leerSecretoGc(s.access_token) ?? "",
     environment: s.environment === "live" ? "live" : "sandbox",
   };
 }

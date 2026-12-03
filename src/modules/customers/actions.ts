@@ -12,6 +12,7 @@ import type { CustomerDetail, CustomerListItem } from "./types";
 import { checkDedupe } from "@/shared/lib/dedupe/check-dedupe";
 import { isBlockingDuplicate } from "@/shared/lib/dedupe/rules";
 import { normalizeSpanishPhone, isPlaceholderTaxId } from "@/shared/lib/validations/spanish";
+import { notasSinIban } from "@/shared/lib/validations/datos-sensibles";
 import { fetchAllRows, POSTGREST_MAX_ROWS } from "@/shared/lib/supabase/fetch-all";
 import { runSafe, toActionError } from "@/shared/lib/actions/safe-error";
 
@@ -688,7 +689,8 @@ async function crearCliente(
     phone_primary: normalizePhoneSafe(parsed.phone_primary),
     phone_secondary: normalizePhoneSafe(parsed.phone_secondary),
     tax_id: parsed.tax_id || null,
-    notes: parsed.notes || null,
+    // I1 (auditoría 2026-12-03): un IBAN en notas lo vería cualquier rol.
+    notes: notasSinIban(parsed.notes) || null,
     source_lead_id: parsed.source_lead_id || null,
     // REGLA: todo cliente nace con dueño. Si no se elige comercial, se asigna
     // a quien lo crea (cualquier nivel), para que nunca quede sin asignar.
@@ -965,6 +967,8 @@ export async function updateCustomerAction(
   for (const [k, v] of Object.entries(patch)) {
     cleaned[k] = v === "" ? null : v;
   }
+  // I1 (auditoría 2026-12-03): el IBAN no se guarda en las notas.
+  if (typeof cleaned.notes === "string") cleaned.notes = notasSinIban(cleaned.notes);
   // SEGURIDAD: admin client salta RLS → filtrar por company_id para no
   // sobrescribir datos de clientes de otra empresa con su UUID.
   let r = await admin

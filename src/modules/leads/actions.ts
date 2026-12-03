@@ -23,6 +23,7 @@ import { diasRestantesPrueba, pruebaEstaActiva } from "./prueba-lead";
 import { CAMPOS_EDITABLES_LEAD, elegirCampos } from "@/modules/customers/campos-editables";
 import { comprobarOrigenPropio } from "./origenes-servidor";
 import { LEAD_ORIGIN } from "./schemas";
+import { notasSinIban } from "@/shared/lib/validations/datos-sensibles";
 
 export async function listLeads(filters?: {
   status?: LeadStatus;
@@ -400,7 +401,8 @@ export async function createLeadAction(formData: FormData) {
     origin: originFinal,
     ...(origenId ? { origen_id: origenId } : {}),
     potential: parsed.potential,
-    notes: parsed.notes || null,
+    // I1 (auditoría 2026-12-03): un IBAN en notas lo vería cualquier rol.
+    notes: notasSinIban(parsed.notes) || null,
     // Si lo crea nivel 3, queda asignado a sí mismo (decisión 1.10)
     assigned_user_id: isLevel3 ? session.user_id : null,
     assigned_at: isLevel3 ? new Date().toISOString() : null,
@@ -860,6 +862,8 @@ export async function updateLeadAction(
     payload.origen_id = null;
   }
   if (Object.keys(payload).length === 0) throw new Error("Nada que actualizar");
+  // I1 (auditoría 2026-12-03): el IBAN no se guarda en las notas.
+  if (typeof payload.notes === "string") payload.notes = notasSinIban(payload.notes);
   // SEGURIDAD: admin salta RLS → filtrar por company_id.
   let r = await admin
     .from("leads")

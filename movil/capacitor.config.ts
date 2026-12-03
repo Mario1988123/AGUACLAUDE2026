@@ -35,7 +35,8 @@ const config: CapacitorConfig = {
     // Solo estos hosts se abren DENTRO del webview. Todo lo demas
     // (tel:, mailto:, wa.me, google.com/maps, otros dominios) lo abre
     // Capacitor fuera, con el sistema.
-    allowNavigation: ["crm.hidromanager.es", "*.supabase.co"],
+    // Solo el proyecto propio de Supabase, no cualquiera (auditoria 2026-12-03, M7).
+    allowNavigation: ["crm.hidromanager.es", "pkgvzwunazzkstlfubnq.supabase.co"],
     cleartext: false,
   },
   android: {

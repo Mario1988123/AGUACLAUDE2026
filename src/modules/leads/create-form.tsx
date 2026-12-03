@@ -7,6 +7,7 @@ import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
 import { Label } from "@/shared/ui/label";
 import { notify } from "@/shared/hooks/use-toast";
+import { AVISO_IBAN_EN_NOTAS, contieneIban } from "@/shared/lib/validations/datos-sensibles";
 import { createLeadAction } from "./actions";
 import { LEAD_POTENTIAL } from "./schemas";
 import { leerValorOrigen, type OrigenPropio } from "./origen-valor";
@@ -225,6 +226,8 @@ export function LeadCreateForm({ origenesPropios = [] }: { origenesPropios?: Ori
     fd.set("origen_id", origenLeido.origen_id ?? "");
     fd.set("potential", potential);
     fd.set("notes", notes);
+    // I1: el servidor tapa el IBAN de las notas; aquí solo se avisa.
+    if (contieneIban(notes)) notify.warning("Número de cuenta tapado en las notas", AVISO_IBAN_EN_NOTAS);
     fd.set("address_street_type", streetType);
     fd.set("address_street", street);
     fd.set("address_street_number", streetNumber);

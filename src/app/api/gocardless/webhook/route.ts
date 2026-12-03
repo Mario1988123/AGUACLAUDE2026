@@ -25,6 +25,7 @@ import { type NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { verifyWebhookSignature } from "@/modules/gocardless/client";
 import { procesarEventoGc, type GcEvent } from "@/modules/gocardless/webhook-proceso";
+import { leerSecretoGc } from "@/modules/gocardless/secretos";
 
 export const dynamic = "force-dynamic";
 
@@ -44,7 +45,7 @@ export async function POST(req: NextRequest) {
     .select("webhook_secret")
     .eq("company_id", companyId)
     .maybeSingle();
-  const secret = (settings as { webhook_secret: string | null } | null)?.webhook_secret;
+  const secret = leerSecretoGc((settings as { webhook_secret: string | null } | null)?.webhook_secret);
   if (!secret) {
     return NextResponse.json({ error: "no webhook secret" }, { status: 401 });
   }
