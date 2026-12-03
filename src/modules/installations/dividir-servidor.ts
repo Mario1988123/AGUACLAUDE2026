@@ -27,6 +27,41 @@ export type EquipoParaDividir = {
   parent_item_id: string | null;
 };
 
+/** ¿El error de PostgREST/Postgres es «no existe la columna X»? */
+export function esColumnaInexistente(err: { message?: string | null; code?: string | null } | null, columna: string): boolean {
+  if (!err) return false;
+  const m = err.message ?? "";
+  return (err.code === "42703" || err.code === "PGRST204" || /does not exist|could not find/i.test(m)) && m.includes(columna);
+}
+
+/**
+ * ¿Esta instalación salió de «Dividir»? (auditoría 2026-12-03, M8: la parte
+ * dividida no da points_per_installation propios). Mira `dividida_de`; sin la
+ * columna (migración 20261203130000 sin aplicar) o si está vacía, busca el
+ * evento `installation.split` que la creó (cubre también las divididas antes
+ * de la migración). Ante un error de lectura devuelve false: se dan los
+ * puntos como siempre.
+ */
+export async function esInstalacionDividida(db: Db, companyId: string, installationId: string): Promise<boolean> {
+  const r = await db
+    .from("installations")
+    .select("dividida_de")
+    .eq("id", installationId)
+    .eq("company_id", companyId)
+    .maybeSingle();
+  if (!r.error && (r.data as { dividida_de: string | null } | null)?.dividida_de) return true;
+  if (r.error && !esColumnaInexistente(r.error, "dividida_de")) return false;
+  const { data: ev, error: evErr } = await db
+    .from("events")
+    .select("id")
+    .eq("company_id", companyId)
+    .eq("kind", "installation.split")
+    .eq("payload->>nueva_instalacion_id", installationId)
+    .limit(1);
+  if (evErr) return false;
+  return ((ev ?? []) as unknown[]).length > 0;
+}
+
 /** Líneas de una instalación con su vínculo de pack (sin la columna, sin pack). */
 export async function lineasDeInstalacion(db: Db, installationId: string): Promise<EquipoParaDividir[]> {
   let r = await db

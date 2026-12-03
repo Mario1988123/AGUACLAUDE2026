@@ -2260,7 +2260,12 @@ export async function completeInstallation(input: unknown) {
         (full as { installer_user_id: string | null } | null)?.installer_user_id ??
         session.user_id;
       const cfg = await getPointsSettings(session.company_id);
-      if (installerId && cfg.points_per_installation > 0) {
+      // Una parte creada con «Dividir» no suma puntos propios: el instalador
+      // los cobra una vez, por la instalación original (auditoría
+      // 2026-12-03, M8).
+      const { esInstalacionDividida } = await import("./dividir-servidor");
+      const dividida = await esInstalacionDividida(admin, session.company_id, parsed.id);
+      if (installerId && cfg.points_per_installation > 0 && !dividida) {
         await awardPoints({
           company_id: session.company_id,
           user_id: installerId,

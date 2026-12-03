@@ -16,7 +16,7 @@ import { siguienteReferencia } from "@/modules/scheduling/referencias";
 import { multiDireccionDeEmpresa } from "@/modules/asistente/ajustes-servidor";
 import { leerRepartoDeContrato } from "@/modules/contracts/instalaciones-por-direccion-servidor";
 import { ESTADOS_DIVISIBLES, planDivision } from "./dividir-instalacion";
-import { lineasDeInstalacion } from "./dividir-servidor";
+import { esColumnaInexistente, lineasDeInstalacion } from "./dividir-servidor";
 
 const entrada = z.object({
   installation_id: z.string().uuid(),
@@ -88,21 +88,33 @@ export async function dividirInstalacionSafeAction(input: unknown): Promise<Resu
 
     // 1) La instalación nueva: mismo contrato, cliente y dirección; sin agendar.
     const referenceCode = await siguienteReferencia(admin, companyId, "installations", "I");
-    const { data: nueva, error: nErr } = await admin
+    const filaNueva = {
+      company_id: companyId,
+      kind: "normal",
+      status: "unscheduled",
+      scheduled_at: null,
+      contract_id: i.contract_id,
+      customer_id: i.customer_id,
+      address_id: i.address_id,
+      reference_code: referenceCode,
+      created_by: session.user_id,
+    };
+    // `dividida_de` marca la parte nueva: al cerrarla no da puntos de
+    // instalación, que se cobran por la original (auditoría 2026-12-03, M8).
+    // Sin la migración 20261203130000 aplicada, se inserta sin la columna y
+    // el cierre la reconoce por el evento `installation.split`.
+    let { data: nueva, error: nErr } = await admin
       .from("installations")
-      .insert({
-        company_id: companyId,
-        kind: "normal",
-        status: "unscheduled",
-        scheduled_at: null,
-        contract_id: i.contract_id,
-        customer_id: i.customer_id,
-        address_id: i.address_id,
-        reference_code: referenceCode,
-        created_by: session.user_id,
-      })
+      .insert({ ...filaNueva, dividida_de: i.id })
       .select("id, reference_code")
       .single();
+    if (nErr && esColumnaInexistente(nErr, "dividida_de")) {
+      ({ data: nueva, error: nErr } = await admin
+        .from("installations")
+        .insert(filaNueva)
+        .select("id, reference_code")
+        .single());
+    }
     if (nErr || !nueva) return { ok: false, error: `No se pudo crear la instalación: ${nErr?.message ?? "sin datos"}` };
     const nuevaId = (nueva as { id: string }).id;
 

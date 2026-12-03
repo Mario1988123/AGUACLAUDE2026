@@ -5,29 +5,7 @@ import { createClient } from "@/shared/lib/supabase/server";
 import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { requireSession } from "@/shared/lib/auth/session";
 import { toActionError } from "@/shared/lib/actions/safe-error";
-
-/**
- * Devuelve el ID del almacén "principal" de la empresa. Si no hay ninguno
- * con kind='main', usa el primer almacén no-vehículo. Si solo hay
- * furgonetas, devuelve la primera furgoneta como fallback.
- */
-async function findMainWarehouseId(companyId: string): Promise<string | null> {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const admin = createAdminClient() as any;
-  const { data: mains } = await admin
-    .from("warehouses")
-    .select("id, kind")
-    .eq("company_id", companyId)
-    .is("deleted_at", null)
-    .order("kind"); // 'main' viene antes alfabéticamente
-  const list = (mains ?? []) as Array<{ id: string; kind: string }>;
-  if (list.length === 0) return null;
-  const main = list.find((w) => w.kind === "main");
-  if (main) return main.id;
-  const fixed = list.find((w) => w.kind !== "vehicle");
-  if (fixed) return fixed.id;
-  return list[0]?.id ?? null;
-}
+import { reservarStockContrato } from "./reserva-contrato-nucleo";
 
 export interface StockReservation {
   id: string;
@@ -61,76 +39,19 @@ export async function reserveStockForContractAction(
     if (!session.company_id) return { ok: false, reserved: 0, error: "Sin empresa" };
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const admin = createAdminClient() as any;
-
-    // SEGURIDAD: contractId viene del navegador y el admin client salta RLS.
-    // Verificar que el contrato es de MI empresa antes de leer sus items o
-    // crear reservas; si no, un usuario de la empresa A reservaría stock contra
-    // un contrato de la empresa B pasando solo su UUID.
-    const { data: contractRow } = await admin
-      .from("contracts")
-      .select("id")
-      .eq("id", contractId)
-      .eq("company_id", session.company_id)
-      .maybeSingle();
-    if (!contractRow) {
-      return { ok: false, reserved: 0, error: "Contrato no encontrado" };
+    // SEGURIDAD: contractId viene del navegador; el núcleo comprueba que el
+    // contrato es de MI empresa antes de reservar (el admin salta RLS).
+    // Núcleo compartido con la firma a distancia (auditoría 2026-12-03, M9).
+    const r = await reservarStockContrato(admin, {
+      companyId: session.company_id,
+      contractId,
+      actorUserId: session.user_id,
+    });
+    if (r.warehouseId) {
+      revalidatePath(`/almacenes/${r.warehouseId}`);
+      revalidatePath("/almacenes");
     }
-
-    // Si ya hay reservas activas para este contrato, no duplicamos.
-    const { data: existing } = await admin
-      .from("stock_reservations")
-      .select("id")
-      .eq("contract_id", contractId)
-      .eq("company_id", session.company_id)
-      .eq("status", "active")
-      .limit(1);
-    if (((existing ?? []) as Array<unknown>).length > 0) {
-      return { ok: true, reserved: 0 };
-    }
-
-    // Resolver almacén principal
-    const mainWarehouseId = await findMainWarehouseId(session.company_id);
-    if (!mainWarehouseId) {
-      return { ok: false, reserved: 0, error: "No hay almacén configurado" };
-    }
-
-    // Items del contrato — la tabla puede llamarse contract_items o contract_lines.
-    // Probamos contract_items primero (esquema actual); fallback a leer del snapshot.
-    let items: Array<{ product_id: string; quantity: number }> = [];
-    try {
-      const { data: ci } = await admin
-        .from("contract_items")
-        .select("product_id, quantity")
-        .eq("contract_id", contractId)
-        .eq("company_id", session.company_id);
-      items = ((ci ?? []) as Array<{ product_id: string | null; quantity: number | null }>)
-        .filter((i) => i.product_id && (i.quantity ?? 0) > 0)
-        .map((i) => ({ product_id: i.product_id!, quantity: i.quantity! }));
-    } catch {
-      /* tabla no existe */
-    }
-    if (items.length === 0) {
-      // Sin items que reservar — no es error.
-      return { ok: true, reserved: 0 };
-    }
-
-    const rows = items.map((it) => ({
-      company_id: session.company_id,
-      warehouse_id: mainWarehouseId,
-      product_id: it.product_id,
-      contract_id: contractId,
-      quantity: it.quantity,
-      status: "active" as const,
-      reserved_by: session.user_id,
-    }));
-    const { error } = await admin.from("stock_reservations").insert(rows);
-    if (error) {
-      console.error("[reserveStockForContract]", error.message);
-      return { ok: false, reserved: 0, error: error.message };
-    }
-    revalidatePath(`/almacenes/${mainWarehouseId}`);
-    revalidatePath("/almacenes");
-    return { ok: true, reserved: rows.length };
+    return { ok: r.ok, reserved: r.reserved, ...(r.error ? { error: r.error } : {}) };
   } catch (e) {
     console.error("[reserveStockForContract] exception", e);
     return {

@@ -9,6 +9,7 @@ import { validateIBAN } from "@/shared/lib/validations/spanish";
 import { isPendingIban } from "@/shared/lib/validations/iban-partial";
 import { parseOrFriendly } from "@/shared/lib/zod-friendly";
 import { toActionError } from "@/shared/lib/actions/safe-error";
+import { ibanEnmascarado } from "@/modules/asistente/paso-pago";
 
 export interface BankAccountRow {
   id: string;
@@ -39,7 +40,7 @@ const bankCreateSchema = z.object({
   is_primary: z.boolean().default(true),
 });
 
-/** Admin/superadmin: puede ver IBAN completo, crear, editar, borrar. */
+/** Admin/superadmin: puede revelar el IBAN completo y borrar. */
 function isLevel1(session: Awaited<ReturnType<typeof requireSession>>): boolean {
   return session.is_superadmin || session.roles.includes("company_admin");
 }
@@ -53,48 +54,80 @@ async function ensureAdminOrSuper() {
   return session;
 }
 
-/** Cualquier rol puede listar/crear; el listado mascara el IBAN para
- *  niveles distintos al admin (privacidad: comercial solo ve últimos
- *  4 dígitos para que pueda confirmárselos al cliente si pregunta). */
+/** Cualquier rol puede listar/crear; el listado enmascara el IBAN para
+ *  todos (ver `ibanParaNavegador`). */
 async function ensureAnyRole() {
   const session = await requireSession();
   if (!session.company_id) throw new Error("Sin empresa");
   return session;
 }
 
-/** Mascara IBAN dejando solo los últimos 4 caracteres visibles. */
-function maskIban(iban: string): string {
-  const clean = iban.replace(/\s/g, "");
-  if (clean.length <= 4) return clean;
-  return clean.slice(0, 4) + "*".repeat(clean.length - 8) + clean.slice(-4);
+/**
+ * IBAN tal como sale hacia el navegador (auditoría 2026-12-03): 4 primeros +
+ * 4 últimos, para TODOS los roles (también el admin). El placeholder
+ * pendiente (ES00 + ceros) no es un dato personal y se deja tal cual para que
+ * `isPendingIban` siga reconociéndolo en la pantalla.
+ * Quien necesita el IBAN entero (PDF del contrato, mandato SEPA, XML de
+ * remesa) lo lee de la BD en el servidor; la ficha del cliente lo pide con
+ * `revelarIbanCuentaAction`, solo admin y solo para esa cuenta.
+ */
+function ibanParaNavegador(iban: string): string {
+  if (isPendingIban(iban ?? "")) return iban;
+  return ibanEnmascarado(iban ?? "");
 }
 
 export async function listBankAccounts(customerId: string): Promise<BankAccountRow[]> {
   const session = await ensureAnyRole();
   // Admin client para sortear RLS — la verificación de pertenencia a la
-  // empresa la hace el filtro company_id implícito vía customer.
+  // empresa la hace el filtro company_id.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const admin = createAdminClient() as any;
   const { data, error } = await admin
     .from("customer_bank_accounts")
     .select(
-      "id, customer_id, account_holder_name, iban, bic, bank_name, is_primary, is_validated, created_at, company_id",
+      "id, customer_id, account_holder_name, iban, bic, bank_name, is_primary, is_validated, created_at",
     )
     .eq("customer_id", customerId)
     .eq("company_id", session.company_id)
     .is("deleted_at", null)
     .order("is_primary", { ascending: false });
   if (error) throw error;
-  type Row = BankAccountRow & { company_id: string };
-  const rows = (data ?? []) as Row[];
-  // Niveles distintos a admin solo ven últimos 4 dígitos.
-  if (!isLevel1(session)) {
-    return rows.map((r) => ({
-      ...r,
-      iban: maskIban(r.iban),
-    }));
+  const rows = (data ?? []) as BankAccountRow[];
+  return rows.map((r) => ({ ...r, iban: ibanParaNavegador(r.iban) }));
+}
+
+/**
+ * IBAN completo de UNA cuenta, para el botón «ver» de la ficha del cliente.
+ * Solo admin de empresa o superadmin (los mismos que ven la tarjeta de datos
+ * bancarios) y solo cuentas de su empresa.
+ */
+export async function revelarIbanCuentaAction(
+  id: string,
+): Promise<{ ok: true; iban: string } | { ok: false; error: string }> {
+  try {
+    const session = await requireSession();
+    if (!isLevel1(session)) {
+      return { ok: false, error: "Solo el admin de empresa puede ver el IBAN completo" };
+    }
+    if (!session.company_id) return { ok: false, error: "Sin empresa" };
+    const parsedId = z.string().uuid().safeParse(id);
+    if (!parsedId.success) return { ok: false, error: "Cuenta no válida" };
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const admin = createAdminClient() as any;
+    const { data, error } = await admin
+      .from("customer_bank_accounts")
+      .select("iban")
+      .eq("id", parsedId.data)
+      .eq("company_id", session.company_id)
+      .is("deleted_at", null)
+      .maybeSingle();
+    if (error) return { ok: false, error: toActionError(error) };
+    const iban = (data as { iban: string | null } | null)?.iban;
+    if (!iban) return { ok: false, error: "Cuenta no encontrada" };
+    return { ok: true, iban };
+  } catch (e) {
+    return { ok: false, error: toActionError(e) };
   }
-  return rows;
 }
 
 export async function createBankAccountAction(input: unknown) {

@@ -8,7 +8,12 @@ import { Label } from "@/shared/ui/label";
 import { Badge } from "@/shared/ui/badge";
 import { notify } from "@/shared/hooks/use-toast";
 import { useConfirm } from "@/shared/components/confirm-dialog";
-import { createBankAccountSafeAction, deleteBankAccountSafeAction, type BankAccountRow } from "./actions";
+import {
+  createBankAccountSafeAction,
+  deleteBankAccountSafeAction,
+  revelarIbanCuentaAction,
+  type BankAccountRow,
+} from "./actions";
 import { IbanInput } from "@/shared/components/iban-input";
 import { checkIbanLive, isPendingIban } from "@/shared/lib/validations/iban-partial";
 
@@ -26,6 +31,28 @@ function maskIban(iban: string) {
 
 export function BankAccountList({ customerId, accounts, defaultHolderName }: Props) {
   const [showFull, setShowFull] = useState<Record<string, boolean>>({});
+  // IBAN completo pedido al servidor cuenta a cuenta (el listado llega
+  // enmascarado, auditoría 2026-12-03). Solo vive en memoria del componente.
+  const [ibanCompleto, setIbanCompleto] = useState<Record<string, string>>({});
+  const [revelando, setRevelando] = useState<string | null>(null);
+
+  async function alternarIban(id: string) {
+    if (showFull[id]) {
+      setShowFull((s) => ({ ...s, [id]: false }));
+      return;
+    }
+    if (!ibanCompleto[id]) {
+      setRevelando(id);
+      const r = await revelarIbanCuentaAction(id);
+      setRevelando(null);
+      if (!r.ok) {
+        notify.error("No se pudo mostrar el IBAN", r.error);
+        return;
+      }
+      setIbanCompleto((m) => ({ ...m, [id]: r.iban }));
+    }
+    setShowFull((s) => ({ ...s, [id]: true }));
+  }
   const [adding, setAdding] = useState(false);
   const [pending, startTransition] = useTransition();
   const ask = useConfirm();
@@ -121,14 +148,15 @@ export function BankAccountList({ customerId, accounts, defaultHolderName }: Pro
                   <code className="rounded bg-muted px-2 py-1 font-mono text-xs">
                     {pendingIban
                       ? "ES00 · pendiente"
-                      : showFull[b.id]
-                        ? b.iban
+                      : showFull[b.id] && ibanCompleto[b.id]
+                        ? ibanCompleto[b.id]
                         : maskIban(b.iban)}
                   </code>
                   {!pendingIban && (
                     <button
                       type="button"
-                      onClick={() => setShowFull((s) => ({ ...s, [b.id]: !s[b.id] }))}
+                      onClick={() => void alternarIban(b.id)}
+                      disabled={revelando === b.id}
                       className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
                       aria-label="Mostrar IBAN"
                     >

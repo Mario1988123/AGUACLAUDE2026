@@ -279,12 +279,22 @@ export async function runPostSignSideEffects(opts: {
   ).catch(() => false);
   try {
     if (!yaInstaladoDePrueba) {
-      const { reserveStockForContractAction } = await import(
-        "@/modules/warehouses/reservation-actions"
+      // Sin sesión (firma a distancia): núcleo server-only con la empresa
+      // explícita, el mismo que usa la acción clásica (auditoría 2026-12-03, M9).
+      const { reservarStockContrato } = await import(
+        "@/modules/warehouses/reserva-contrato-nucleo"
       );
-      const r = await reserveStockForContractAction(contractId);
+      const r = await reservarStockContrato(admin, {
+        companyId,
+        contractId,
+        actorUserId,
+      });
       if (!r.ok && r.error) {
         console.warn("[post-sign] reservas no creadas:", r.error);
+      }
+      if (r.warehouseId) {
+        revalidatePath(`/almacenes/${r.warehouseId}`);
+        revalidatePath("/almacenes");
       }
     }
   } catch (e) {

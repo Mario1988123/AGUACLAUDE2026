@@ -12,6 +12,8 @@ import {
   validarLineasFactura,
 } from "./importes";
 
+import { PATRON_PRIMERA_CUOTA, cuotaPendienteTrasPrimeraCuota } from "./primera-cuota";
+
 export { splitMonthlyFee } from "./importes";
 
 /**
@@ -499,6 +501,40 @@ export async function createContractMonthlyInvoice(args: {
   return { id: created.id, full_reference: created.full_reference, total_cents: created.total_cents };
 }
 
+/** Cuota del mes tras descontar la «1ª cuota» (ver primera-cuota.ts). */
+async function cuotaTrasPrimeraCuota(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  admin: any,
+  companyId: string,
+  contract: { id: string; monthly_cents: number },
+  monthLabel: string,
+): Promise<number> {
+  const { data: primeras, error } = await admin
+    .from("contract_payments")
+    .select("amount_cents, status")
+    .eq("contract_id", contract.id)
+    .eq("company_id", companyId)
+    .ilike("concept", PATRON_PRIMERA_CUOTA);
+  if (error) throw new Error(error.message);
+  const primeraCuotaCents = ((primeras ?? []) as Array<{ amount_cents: number | null; status: string | null }>)
+    .filter((p) => p.status !== "cancelled")
+    .reduce((s, p) => s + Math.max(0, p.amount_cents ?? 0), 0);
+  if (primeraCuotaCents <= 0) return contract.monthly_cents;
+  const { data: c, error: cErr } = await admin
+    .from("contracts")
+    .select("service_start_date")
+    .eq("id", contract.id)
+    .eq("company_id", companyId)
+    .maybeSingle();
+  if (cErr) throw new Error(cErr.message);
+  return cuotaPendienteTrasPrimeraCuota({
+    monthLabel,
+    serviceStartDate: (c as { service_start_date: string | null } | null)?.service_start_date ?? null,
+    monthlyCents: contract.monthly_cents,
+    primeraCuotaCents,
+  });
+}
+
 export type ResultadoCuotaMensual =
   | { estado: "creada"; invoice_id: string; contract_payment_id: string; wallet_entry_id: string; total_cents: number }
   | { estado: "ya_existia" }
@@ -556,9 +592,16 @@ export async function registrarCuotaMensualContrato(args: {
   if (e2) throw new Error(e2.message);
   if ((yaCobro ?? 0) > 0) return { estado: "ya_existia" };
 
+  // «1ª cuota» cobrada al firmar: paga el mes de inicio del servicio; ese mes
+  // no se vuelve a cobrar entero (auditoría 2026-12-03, primera-cuota.ts).
+  const pendiente = await cuotaTrasPrimeraCuota(admin, companyId, contract, monthLabel);
+  if (pendiente <= 0) return { estado: "omitida", motivo: "mes cubierto por la 1ª cuota cobrada al firmar" };
+  const argsCuota =
+    pendiente === contract.monthly_cents ? args : { ...args, contract: { ...contract, monthly_cents: pendiente } };
+
   let inv: { id: string; full_reference: string; total_cents: number };
   try {
-    inv = await createContractMonthlyInvoice(args);
+    inv = await createContractMonthlyInvoice(argsCuota);
   } catch (e) {
     if (e instanceof CuotaNoFacturableError) return { estado: "omitida", motivo: e.message };
     throw e;
