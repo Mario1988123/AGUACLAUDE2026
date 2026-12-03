@@ -127,9 +127,11 @@ export type DatosPrueba = {
   /** Lo puede instalar quien mira (instalador asignado, admin o director técnico). */
   puedeInstalar: boolean;
   equipos: Array<{ productId: string; nombre: string; cantidad: number; serie: string | null }>;
-  /** Origen del stock con la regla de `installFreeTrialAction`. */
+  /** Origen del stock con la regla de `descontarStockPrueba` (I3). */
   almacen: { nombre: string; esLaMia: boolean } | null;
   hay: Record<string, number>;
+  /** Almacén principal de respaldo cuando el principal es la furgoneta. */
+  respaldo: { nombre: string; hay: Record<string, number> } | null;
 };
 
 export async function leerDatosPrueba(base: DatosParte, session: SessionClaims): Promise<DatosPrueba | null> {
@@ -167,50 +169,39 @@ export async function leerDatosPrueba(base: DatosParte, session: SessionClaims):
     serie: i.serial_number,
   }));
 
-  // Mismo almacén que `installFreeTrialAction`: el del instalador asignado
-  // o, si no tiene, el principal.
+  // Misma regla que el descuento (`descontarStockPrueba`, I3): la furgoneta
+  // del instalador asignado y, de respaldo, el almacén principal; con el
+  // stock de la única variante con stock de cada gama (I4).
   let almacen: DatosPrueba["almacen"] = null;
-  const hay: Record<string, number> = {};
+  let hay: Record<string, number> = {};
+  let respaldo: DatosPrueba["respaldo"] = null;
   try {
-    let wh: { id: string; name: string; assigned_user_id: string | null } | null = null;
-    if (prueba.assigned_installer_user_id) {
-      const { data } = await admin
-        .from("warehouses")
-        .select("id, name, assigned_user_id")
+    const { almacenesDePrueba } = await import("@/modules/free-trials/stock-prueba-servidor");
+    const { variantesDeGamas, idsConVariantes } = await import("@/modules/warehouses/stock-variantes-servidor");
+    const { stockConVariantes } = await import("@/modules/warehouses/stock-variantes");
+    const whs = await almacenesDePrueba(admin, base.companyId, prueba.assigned_installer_user_id ?? session.user_id);
+    const ids = Array.from(new Set(equipos.map((e) => e.productId).filter(Boolean)));
+    const variantesDe = ids.length > 0 ? await variantesDeGamas(admin, base.companyId, ids) : {};
+    const leer = async (warehouseId: string): Promise<Record<string, number>> => {
+      if (ids.length === 0) return {};
+      const { data: st } = await admin
+        .from("warehouse_stock")
+        .select("product_id, quantity")
         .eq("company_id", base.companyId)
-        .eq("assigned_user_id", prueba.assigned_installer_user_id)
-        .is("deleted_at", null)
-        .limit(1)
-        .maybeSingle();
-      wh = data ?? null;
-    }
-    if (!wh) {
-      const { data } = await admin
-        .from("warehouses")
-        .select("id, name, assigned_user_id")
-        .eq("company_id", base.companyId)
-        .eq("kind", "main")
-        .is("deleted_at", null)
-        .limit(1)
-        .maybeSingle();
-      wh = data ?? null;
-    }
-    if (wh) {
-      almacen = { nombre: wh.name, esLaMia: wh.assigned_user_id === session.user_id };
-      const ids = Array.from(new Set(equipos.map((e) => e.productId).filter(Boolean)));
-      if (ids.length > 0) {
-        const { data: st } = await admin
-          .from("warehouse_stock")
-          .select("product_id, quantity")
-          .eq("company_id", base.companyId)
-          .eq("warehouse_id", wh.id)
-          .eq("state", "new")
-          .in("product_id", ids);
-        for (const r of (st ?? []) as Array<{ product_id: string; quantity: number }>) {
-          hay[r.product_id] = (hay[r.product_id] ?? 0) + Math.max(0, Number(r.quantity) || 0);
-        }
+        .eq("warehouse_id", warehouseId)
+        .eq("state", "new")
+        .in("product_id", idsConVariantes(ids, variantesDe));
+      const porProducto: Record<string, number> = {};
+      for (const r of (st ?? []) as Array<{ product_id: string; quantity: number }>) {
+        porProducto[r.product_id] = (porProducto[r.product_id] ?? 0) + Math.max(0, Number(r.quantity) || 0);
       }
+      return stockConVariantes(porProducto, variantesDe, ids);
+    };
+    if (whs.principal) {
+      almacen = { nombre: whs.principal.name, esLaMia: whs.principal.assigned_user_id === session.user_id };
+      hay = await leer(whs.principal.id);
     }
+    if (whs.respaldo) respaldo = { nombre: whs.respaldo.name, hay: await leer(whs.respaldo.id) };
   } catch (e) {
     console.error("[parte] origen de la prueba:", e);
     almacen = null;
@@ -226,5 +217,6 @@ export async function leerDatosPrueba(base: DatosParte, session: SessionClaims):
     equipos,
     almacen,
     hay,
+    respaldo,
   };
 }

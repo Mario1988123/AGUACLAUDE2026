@@ -153,3 +153,22 @@ describe("menuCompletoComercial («Más»)", () => {
     for (const x of ["leads", "proposals", "contracts", "free_trials"]) expect(k).toContain(x);
   });
 });
+
+describe("quien además instala (M3)", () => {
+  const admin = { roles: ["company_admin"], modulosActivos: TODAS };
+
+  it("sin trabajos de campo, el menú de siempre", () => {
+    expect(claves(entradasMenuComercial(admin))).not.toContain("midia");
+  });
+
+  it("con trabajos de campo: «Mi día» y «Mi furgoneta» tras «Nuevo contrato»", () => {
+    const r = claves(entradasMenuComercial(admin, { instala: true }));
+    expect(r.slice(0, 3)).toEqual(["nuevo", "midia", "furgoneta"]);
+  });
+
+  it("un override false del admin las sigue quitando", () => {
+    const r = claves(entradasMenuComercial({ ...admin, overrides: { my_van: false } }, { instala: true }));
+    expect(r).toContain("midia");
+    expect(r).not.toContain("furgoneta");
+  });
+});

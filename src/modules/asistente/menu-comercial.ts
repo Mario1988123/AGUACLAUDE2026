@@ -24,7 +24,9 @@ export type IconoMenuComercial =
   | "mensajes"
   | "caja"
   | "panel"
-  | "ajustes";
+  | "ajustes"
+  | "midia"
+  | "furgoneta";
 
 export interface EntradaMenuComercial {
   clave: IconoMenuComercial;
@@ -54,6 +56,19 @@ export const ENTRADAS_MENU_COMERCIAL: readonly EntradaMenuComercial[] = [
 ];
 
 /**
+ * Entradas de quien además instala (Superauditoría 2026-12-03, M3): el admin
+ * o el comercial con trabajos de campo asignados ven «Mi día» y «Mi
+ * furgoneta» en el menú táctil, justo detrás de «Nuevo contrato». «Mi
+ * furgoneta» es un módulo solo de `installer`; aquí se da por el hecho de
+ * instalar (la página enseña SU furgoneta o «No tienes furgoneta asignada»).
+ * Un override `false` del admin sigue quitándolas.
+ */
+export const ENTRADAS_QUIEN_INSTALA: readonly EntradaMenuComercial[] = [
+  { clave: "midia", etiqueta: "Mi día", href: "/mi-dia", modulo: "my_day" },
+  { clave: "furgoneta", etiqueta: "Mi furgoneta", href: "/mi-furgoneta", modulo: "my_van" },
+];
+
+/**
  * ¿Se le cambia el marco a este usuario? A todos los que venden o gestionan
  * (comercial, teleoperador, admin, directores), decisión de Mario del
  * 2026-12-01: en tablet y móvil también admin y directores. Lo que no está en
@@ -64,14 +79,29 @@ export function usaMenuComercial(roles: readonly string[]): boolean {
   return roles.some((r) => r !== "installer");
 }
 
-/** Entradas que ve el usuario, en el orden del menú. */
-export function entradasMenuComercial(ctx: ContextoModulos): EntradaMenuComercial[] {
-  return ENTRADAS_MENU_COMERCIAL.filter((e) => {
+/**
+ * Entradas que ve el usuario, en el orden del menú. Con `instala` (tiene
+ * trabajos de campo asignados) se añaden «Mi día» y «Mi furgoneta» (M3).
+ */
+export function entradasMenuComercial(
+  ctx: ContextoModulos,
+  opciones: { instala?: boolean } = {},
+): EntradaMenuComercial[] {
+  const base = ENTRADAS_MENU_COMERCIAL.filter((e) => {
     if (e.modulo === null) return true;
     const m = MODULES.find((x) => x.key === e.modulo);
     if (!m) return false;
     return moduloVisible(m, ctx);
   });
+  if (!opciones.instala) return base;
+  const extra = ENTRADAS_QUIEN_INSTALA.filter((e) => {
+    const m = MODULES.find((x) => x.key === e.modulo);
+    if (!m) return false;
+    // Sin el filtro de roles (my_van es de installer), con el resto igual.
+    return moduloVisible({ key: m.key, group: m.group, rolesAllowed: undefined }, ctx);
+  });
+  const i = base.findIndex((e) => e.clave === "nuevo");
+  return [...base.slice(0, i + 1), ...extra, ...base.slice(i + 1)];
 }
 
 /** ¿Está activa la entrada para esta ruta? (misma regla que el sidebar). */

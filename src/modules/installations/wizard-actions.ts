@@ -62,7 +62,7 @@ export async function startInstallationAction(input: {
       // que no se pueda iniciar el parte de una instalación de otra empresa.
       const r = await admin
         .from("installations")
-        .select("id, company_id, address_id, customer_id, scheduled_at, status, installer_user_id")
+        .select("id, company_id, address_id, customer_id, scheduled_at, status, installer_user_id, kind, contract_id")
         .eq("id", input.installation_id)
         .eq("company_id", session.company_id)
         .maybeSingle();
@@ -84,6 +84,8 @@ export async function startInstallationAction(input: {
           scheduled_at: string | null;
           status: string;
           installer_user_id: string | null;
+          kind?: string | null;
+          contract_id?: string | null;
         }
       | null;
     if (!i) {
@@ -100,6 +102,28 @@ export async function startInstallationAction(input: {
     const { esNivel12 } = await import("@/shared/lib/auth/role-scope");
     if (!esNivel12(session) && i.installer_user_id !== session.user_id) {
       return { ok: false, error: "Este parte de instalación no está asignado a ti" };
+    }
+
+    // Contrato sin firmar (Superauditoría 2026-12-03, I1): la ficha y el parte
+    // ya lo bloquean; aquí se repite para todos (también nivel 1/2, igual que
+    // las pantallas). pending_data con firma sí deja instalar (I6).
+    if (i.kind === "normal" && i.contract_id) {
+      const { data: ct } = await admin
+        .from("contracts")
+        .select("status, signed_at")
+        .eq("id", i.contract_id)
+        .eq("company_id", session.company_id)
+        .maybeSingle();
+      const { firmaParaInstalar } = await import("@/modules/contracts/firma-para-instalar");
+      const firma = ct
+        ? firmaParaInstalar((ct as { status: string | null }).status, (ct as { signed_at: string | null }).signed_at)
+        : null;
+      if (firma === "sin_firmar") {
+        return {
+          ok: false,
+          error: "El cliente tiene que firmar el contrato antes de empezar la instalación.",
+        };
+      }
     }
 
     // Bloqueo de fecha (decisión usuario 2026-05-19, actualizada):

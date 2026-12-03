@@ -16,7 +16,7 @@ import {
   MODALIDADES,
   NOTA_FINANCIADA,
   TEXTO_LECTURA,
-  anadirModelo,
+  anadirModeloAlEstado,
   cambiarDuracion,
   cambiarUnidades,
   duracionAlElegir,
@@ -94,6 +94,7 @@ export function PasoTarifas({
   soloLectura,
   propuestaId,
   direcciones = [],
+  salirHref,
 }: {
   productos: ProductoTarifa[];
   destinatario: DestinatarioPrecio;
@@ -108,6 +109,8 @@ export function PasoTarifas({
    * interruptor `multi_direccion` apagado y entonces no se ve nada nuevo.
    */
   direcciones?: DireccionEntrega[];
+  /** Esperando aprobación: salida del asistente sin atasco (B2). */
+  salirHref?: string;
 }) {
   const plan = planDeModalidad(estado.modalidad);
   const conDirecciones = eligeDireccion(true, direcciones);
@@ -130,6 +133,7 @@ export function PasoTarifas({
         plan={plan}
         propuestaId={propuestaId}
         direcciones={direcciones}
+        salirHref={salirHref}
       />
     );
   }
@@ -316,7 +320,7 @@ export function PasoTarifas({
                   <button
                     type="button"
                     disabled={sinPrecio}
-                    onClick={() => setLineas((l) => anadirModelo(l, m.producto, plan, estado.duracion, destinatario))}
+                    onClick={() => setEstado((e) => anadirModeloAlEstado(e, m.producto, plan, destinatario))}
                     aria-label={`Añadir ${m.producto.name}`}
                     className={cn(
                       "flex min-h-12 shrink-0 items-center gap-1.5 rounded-xl border border-border bg-card px-3 text-base font-medium text-foreground disabled:opacity-50",
@@ -428,6 +432,7 @@ function ResumenLectura({
   plan,
   propuestaId,
   direcciones = [],
+  salirHref,
 }: {
   motivo: MotivoLectura;
   estado: EstadoTarifas;
@@ -435,6 +440,7 @@ function ResumenLectura({
   propuestaId: string | null;
   /** Fase 14 (B.3.6): con alguna línea en otra dirección, se dice dónde se instala cada una. */
   direcciones?: DireccionEntrega[];
+  salirHref?: string;
 }) {
   // Sin ninguna línea con dirección, la lista queda idéntica a la de siempre.
   const conDireccion = direcciones.length > 0 && estado.lineas.some((l) => !!l.installation_address_id);
@@ -469,6 +475,27 @@ function ResumenLectura({
             >
               Ver la propuesta
             </Link>
+          )}
+          {motivo === "esperando_aprobacion" && (
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button
+                type="button"
+                // Recarga entera: el estado del paso se inicia con lo que trae el servidor.
+                onClick={() => window.location.reload()}
+                className="inline-flex min-h-12 items-center rounded-xl border border-border bg-card px-4 text-base font-medium text-foreground"
+              >
+                Comprobar si ya está aprobada
+              </button>
+              {salirHref && (
+                <Link
+                  href={salirHref as never}
+                  prefetch={false}
+                  className="inline-flex min-h-12 items-center rounded-xl border border-border bg-card px-4 text-base font-medium text-foreground"
+                >
+                  Salir y seguir luego
+                </Link>
+              )}
+            </div>
           )}
         </div>
       </div>

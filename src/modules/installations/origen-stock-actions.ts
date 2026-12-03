@@ -15,6 +15,8 @@ import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { requireSession } from "@/shared/lib/auth/session";
 import { assertInstallationAssignee } from "./ownership";
 import { almacenPrincipal, faltasEnPrincipal } from "@/modules/warehouses/origen-stock";
+import { idsConVariantes, variantesDeGamas } from "@/modules/warehouses/stock-variantes-servidor";
+import { stockConVariantes } from "@/modules/warehouses/stock-variantes";
 
 export type OpcionOrigen = { id: string; nombre: string; esFurgoneta: boolean; hay: boolean };
 export type FaltaStock = {
@@ -86,19 +88,24 @@ export async function stockParaCierreAction(installationId: string): Promise<Sto
     const principal = principalId ? almacenes.find((w) => w.id === principalId) : undefined;
 
     const productIds = Array.from(new Set(items.map((x) => x.product_id).filter(Boolean)));
+    // Stock de la gama guardado en su única variante con stock (I4): cuenta
+    // igual que en el descuento del cierre (`decrementarConVariantes`).
+    const variantesDe = await variantesDeGamas(admin, companyId, productIds);
     const { data: stock } = await admin
       .from("warehouse_stock")
       .select("warehouse_id, product_id, quantity")
       .eq("company_id", companyId)
       .eq("state", "new")
-      .in("product_id", productIds)
+      .in("product_id", idsConVariantes(productIds, variantesDe))
       .gt("quantity", 0);
-    const porAlmacen = new Map<string, Record<string, number>>();
+    const crudo = new Map<string, Record<string, number>>();
     for (const r of (stock ?? []) as Array<{ warehouse_id: string; product_id: string; quantity: number }>) {
-      const m = porAlmacen.get(r.warehouse_id) ?? {};
+      const m = crudo.get(r.warehouse_id) ?? {};
       m[r.product_id] = (m[r.product_id] ?? 0) + Number(r.quantity);
-      porAlmacen.set(r.warehouse_id, m);
+      crudo.set(r.warehouse_id, m);
     }
+    const porAlmacen = new Map<string, Record<string, number>>();
+    for (const [wid, m] of crudo) porAlmacen.set(wid, stockConVariantes(m, variantesDe, productIds));
 
     const faltas = faltasEnPrincipal(items, principalId ? (porAlmacen.get(principalId) ?? {}) : {});
     if (faltas.length === 0) {

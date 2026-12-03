@@ -301,17 +301,23 @@ async function crearContratoDesdePropuesta(
   // IBAN
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const supaAny = supabase as any;
-  const { data: hasBank } = await supaAny
+  // Con admin + empresa (Superauditoría 2026-12-03, M1): la RLS de cuentas
+  // es solo de admin y para un comercial siempre salía «falta IBAN». El
+  // cliente ya se ha leído arriba con su RLS; aquí solo el hecho, no el IBAN.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { data: hasBank } = await (createAdminClient() as any)
     .from("customer_bank_accounts")
-    .select("id, is_validated, iban")
+    .select("id, is_validated")
     .eq("customer_id", p.customer_id)
+    .eq("company_id", session.company_id)
     .is("deleted_at", null)
+    .order("is_primary", { ascending: false })
     .limit(1)
     .maybeSingle();
   // IBAN se considera pendiente si no hay cuenta o si la única cuenta es
   // un placeholder ES00 (is_validated=false). En ambos casos el contrato
   // se podrá firmar pero queda marcado como pendiente de número de cuenta.
-  const bankRow = hasBank as { is_validated: boolean | null; iban: string | null } | null;
+  const bankRow = hasBank as { is_validated: boolean | null } | null;
   if (!bankRow || bankRow.is_validated === false) pending.push("iban");
   // Dirección
   const { data: hasAddr } = await supaAny

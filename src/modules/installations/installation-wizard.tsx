@@ -51,6 +51,7 @@ import { DialogoSinCobrar } from "./dialogo-sin-cobrar";
 import { OrigenStockCierre } from "./origen-stock-cierre";
 import { SelectorAlcanceCobro } from "./alcance-cobro-ui";
 import { pagosDelAlcance, type AlcanceCobro } from "@/modules/contracts/instalaciones-por-direccion";
+import { firmaParaInstalar, TEXTO_FIRMADO_FALTAN_DATOS } from "@/modules/contracts/firma-para-instalar";
 import { MaintenancePlanPicker } from "@/modules/maintenance-plans/plan-picker";
 import type { MaintenancePlan } from "@/modules/maintenance-plans/actions";
 import { ajustarLienzoFirma, borrarLienzo } from "@/shared/lib/lienzo-firma";
@@ -101,6 +102,8 @@ interface Props {
   canEditCollectedPayments?: boolean;
   /** Estado del contrato — usado para bloquear el wizard si no está firmado. */
   contractStatus?: string;
+  /** signed_at del contrato: pending_data ya firmado deja instalar (I6). */
+  contractSignedAt?: string | null;
   /** Plan del contrato (cash/rental/renting) — para decidir si ofrecer
    *  contrato de mantenimiento separado al cerrar instalación. */
   contractPlanType?: "cash" | "rental" | "renting" | null;
@@ -189,6 +192,7 @@ export function InstallationWizard(props: Props) {
     contractDurationMonths,
     canEditCollectedPayments = false,
     contractStatus,
+    contractSignedAt = null,
     contractPlanType,
     customerPhone,
     customerEmail,
@@ -694,9 +698,10 @@ export function InstallationWizard(props: Props) {
   // Bloqueador: si el contrato no está firmado, el instalador NO puede
   // abrir el parte. Tiene que pasar el iPad al cliente para que firme
   // primero (decisión usuario 2026-05-08).
-  const contractNotSigned =
-    contractStatus &&
-    !["signed", "active", "validated"].includes(contractStatus);
+  // pending_data con firma = firmado con el IBAN por validar: se instala
+  // (Superauditoría 2026-12-03, I6). Regla única en firma-para-instalar.ts.
+  const firmaContrato = firmaParaInstalar(contractStatus, contractSignedAt);
+  const contractNotSigned = firmaContrato === "sin_firmar";
 
   return (
     <>
@@ -715,10 +720,15 @@ export function InstallationWizard(props: Props) {
           </a>
         </div>
       ) : (
+        <>
+        {firmaContrato === "firmado_faltan_datos" && (
+          <p className="text-sm text-amber-800">{TEXTO_FIRMADO_FALTAN_DATOS}</p>
+        )}
         <Button onClick={() => setOpen(true)} variant="success" className="gap-2">
           <Sparkles className="h-4 w-4" />
           {isUninstall ? "Abrir parte de retirada" : "Abrir parte de instalación"}
         </Button>
+        </>
       )}
 
       {open && (

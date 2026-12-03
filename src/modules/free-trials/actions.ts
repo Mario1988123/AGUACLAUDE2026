@@ -6,7 +6,6 @@ import { z } from "zod";
 import { createClient } from "@/shared/lib/supabase/server";
 import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { requireSession } from "@/shared/lib/auth/session";
-import { decrementStock } from "@/modules/warehouses/stock-decrement";
 import { adjustStockBatch, isFunctionMissingError } from "@/modules/warehouses/adjust-stock";
 import { parseOrFriendly } from "@/shared/lib/zod-friendly";
 import { madridLocalToUtcISO } from "@/shared/lib/format-date";
@@ -351,49 +350,34 @@ export async function installFreeTrialAction(
   }
   if (r.error) throw new Error(r.error.message);
   const installerId = t.assigned_installer_user_id;
-  let warehouseId: string | null = null;
-  if (installerId) {
-    const { data: wh } = await admin
-      .from("warehouses")
-      .select("id")
-      .eq("company_id", session.company_id)
-      .eq("assigned_user_id", installerId)
-      .is("deleted_at", null)
-      .limit(1)
-      .maybeSingle();
-    warehouseId = (wh as { id: string } | null)?.id ?? null;
-  }
-  if (!warehouseId) {
-    const { data: wh } = await admin
-      .from("warehouses")
-      .select("id")
-      .eq("company_id", session.company_id)
-      .eq("kind", "main")
-      .is("deleted_at", null)
-      .limit(1)
-      .maybeSingle();
-    warehouseId = (wh as { id: string } | null)?.id ?? null;
-  }
-  if (warehouseId) {
-    const { data: items } = await admin
-      .from("free_trial_items")
-      .select("product_id, quantity")
-      .eq("free_trial_id", id);
-    for (const it of ((items ?? []) as Array<{ product_id: string; quantity: number }>)) {
-      try {
-        await decrementStock({
-          company_id: session.company_id,
-          warehouse_id: warehouseId,
-          product_id: it.product_id,
-          quantity: it.quantity,
-          movement_type: "outbound_trial",
-          free_trial_id: id,
-          performed_by: session.user_id,
-          notes: "Salida prueba gratuita",
-        });
-      } catch {
-        /* no-op */
-      }
+  // Stock (Superauditoría 2026-12-03, I3): furgoneta del técnico y, lo que no
+  // llegue, el almacén principal; con variantes (I4). Antes cogía cualquier
+  // almacén asignado y se tragaba el fallo: ahora lo que no cuadre deja evento
+  // y aviso a la oficina. Nunca bloquea la instalación de la prueba.
+  try {
+    const { descontarStockPrueba } = await import("./stock-prueba-servidor");
+    await descontarStockPrueba(admin, {
+      companyId: session.company_id,
+      trialId: id,
+      installerId: installerId ?? session.user_id,
+      performedBy: session.user_id,
+    });
+  } catch (e) {
+    console.error("[installFreeTrial] descuento de stock:", e);
+    try {
+      const { notifyByRoles } = await import("@/modules/notifications/notifier");
+      await notifyByRoles(session.company_id, ["company_admin", "technical_director"], {
+        kind: "free_trial.stock_shortage",
+        category: "alert",
+        severity: "warning",
+        title: "Prueba gratuita instalada sin descontar el stock",
+        body: "Falló el descuento de stock al instalar la prueba. Revisa el inventario.",
+        subject_type: "free_trial",
+        subject_id: id,
+        action_url: `/pruebas-gratuitas/${id}`,
+      });
+    } catch {
+      /* el aviso no tumba la instalación */
     }
   }
 

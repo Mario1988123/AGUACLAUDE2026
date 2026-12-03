@@ -195,6 +195,17 @@ export default async function TenantLayout({ children }: { children: React.React
       ? await safe(parteTecnicoDeEmpresa(createAdminClient(), session.company_id), false)
       : false;
   const menuTactil = menuTactilDe({ asistente, parteTecnico, roles: session.roles });
+  // Admin o comercial que además instala: «Mi día» y «Mi furgoneta» en su
+  // menú táctil (Superauditoría 2026-12-03, M3).
+  const instala =
+    menuTactil === "comercial" && session.company_id
+      ? await safe(
+          import("@/modules/asistente/quien-instala-servidor").then((m) =>
+            m.usuarioInstala(createAdminClient(), session.company_id!, session.user_id),
+          ),
+          false,
+        )
+      : false;
 
   return (
     <div className="flex h-dvh overflow-hidden">
@@ -203,7 +214,7 @@ export default async function TenantLayout({ children }: { children: React.React
         asistente={
           menuTactil === "comercial" ? (
             <MenuComercial
-              entradas={entradasMenuComercial(contextoModulos)}
+              entradas={entradasMenuComercial(contextoModulos, { instala })}
               modulos={menuCompletoComercial(contextoModulos)}
               avisos={{ chat: chatUnread, notifications: unread }}
             />

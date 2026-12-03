@@ -11,7 +11,9 @@ import type { ProductForProposal } from "@/modules/products/actions";
 import { pickPrice, type PickedPrice } from "@/modules/proposals/pick-price";
 import {
   cuotaRentingParaDuracion,
+  duracionAlquilerAlPrimerEquipo,
   emptyItem,
+  PERMANENCIA_ALQUILER_DEFECTO,
   planCoincide,
   type DestinatarioPrecio,
   type LineaPorDefecto,
@@ -45,8 +47,8 @@ export const MODALIDADES: OpcionModalidad[] = [
 export const NOTA_FINANCIADA =
   "La financiada todavía no se puede elegir: la propuesta del CRM solo admite contado, alquiler o renting.";
 
-/** Duración por defecto del alquiler en el formulario clásico. */
-export const DURACION_ALQUILER_DEFECTO = 48;
+/** Duración por defecto del alquiler si la tarifa no trae permanencia (formulario clásico igual). */
+export const DURACION_ALQUILER_DEFECTO = PERMANENCIA_ALQUILER_DEFECTO;
 export const MAX_UNIDADES = 99;
 
 export function planDeModalidad(m: Modalidad | null): PlanPropuesta | null {
@@ -224,6 +226,23 @@ export function anadirModelo(
   return [...lineas, { ...emptyItem(producto.id, plan, producto.plans, duracion, destinatario), nombre: producto.name }];
 }
 
+/**
+ * Añade un modelo al estado del paso. En alquiler, con el PRIMER equipo la
+ * duración pasa a la permanencia de su tarifa si seguía en la de por defecto
+ * (I5: la tarifa dice 12 y salía 48). La línea se calcula ya con esa duración
+ * (el mantenimiento incluido llega hasta el final de la permanencia).
+ */
+export function anadirModeloAlEstado(
+  e: EstadoTarifas,
+  producto: ProductForProposal,
+  plan: PlanPropuesta,
+  destinatario: DestinatarioPrecio,
+): EstadoTarifas {
+  const duracion =
+    plan === "rental" && e.lineas.length === 0 ? duracionAlquilerAlPrimerEquipo(e.duracion, producto.plans) : e.duracion;
+  return { ...e, duracion, lineas: anadirModelo(e.lineas, producto, plan, duracion, destinatario) };
+}
+
 export function cambiarUnidades(lineas: LineaTarifa[], i: number, n: number): LineaTarifa[] {
   const q = Math.min(MAX_UNIDADES, Math.max(1, Math.trunc(n) || 1));
   return lineas.map((l, idx) => (idx === i ? { ...l, quantity: q } : l));
@@ -352,7 +371,8 @@ export const TEXTO_LECTURA: Record<MotivoLectura, { titulo: string; texto: strin
   },
   esperando_aprobacion: {
     titulo: "Esperando aprobación",
-    texto: "Un responsable tiene que aprobar el precio antes de seguir.",
+    texto:
+      "El precio está por debajo del mínimo autorizado. Se ha avisado a la oficina; te llegará un aviso cuando la aprueben. Puedes salir: al volver a este cliente seguirás aquí.",
   },
   cerrada: {
     titulo: "Propuesta cerrada",

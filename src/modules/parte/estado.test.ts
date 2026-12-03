@@ -111,6 +111,12 @@ describe("bloqueosInicio (copia del paso 1 del clásico)", () => {
     expect(b[0]?.accion?.href).toBe("/contratos/c1");
   });
 
+  it("pending_data firmado (IBAN por validar) no bloquea; sin firma sí (I6)", () => {
+    expect(bloqueosInicio({ ...base, contratoEstado: "pending_data", contratoFirmadoEn: "2026-12-01T10:00:00Z" })).toEqual([]);
+    expect(bloqueosInicio({ ...base, contratoEstado: "pending_data" }).map((x) => x.clave)).toEqual(["contrato"]);
+    expect(bloqueosInicio({ ...base, contratoEstado: "draft", contratoFirmadoEn: null }).map((x) => x.clave)).toEqual(["contrato"]);
+  });
+
   it("sin estado de contrato (sin contrato) no bloquea", () => {
     expect(bloqueosInicio({ ...base, contratoEstado: null })).toEqual([]);
   });

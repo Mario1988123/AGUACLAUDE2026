@@ -607,6 +607,7 @@ export function AltaAsistente({
               soloLectura={t2.soloLectura}
               propuestaId={t2.propuesta?.id ?? null}
               direcciones={t2.datos.multi?.direcciones ?? []}
+              salirHref={salirHref}
             />
           )}
         </>

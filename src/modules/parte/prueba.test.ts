@@ -74,9 +74,19 @@ describe("prueba gratuita: textos", () => {
     expect(lineaOrigenPrueba({ almacen: furgo, hay: 3, necesita: 1 })).toEqual({ texto: "Sale de tu furgoneta · quedan 3", falta: false });
     expect(lineaOrigenPrueba({ almacen: furgo, hay: 0, necesita: 1 }).falta).toBe(true);
     expect(lineaOrigenPrueba({ almacen: { nombre: "Central", esLaMia: false }, hay: 1, necesita: 2 }).texto).toBe(
-      "En Central solo queda 1: se descuenta lo que haya.",
+      "Solo queda 1: se descuenta lo que haya y se avisará a la oficina para cuadrar el stock.",
     );
     expect(lineaOrigenPrueba({ almacen: null, hay: 0, necesita: 1 }).falta).toBe(true);
+  });
+
+  it("furgoneta vacía: sale del almacén principal (I3)", () => {
+    const furgo = { nombre: "Furgo", esLaMia: true };
+    expect(lineaOrigenPrueba({ almacen: furgo, hay: 0, necesita: 1, respaldo: { nombre: "Andratx", hay: 4 } })).toEqual({
+      texto: "En tu furgoneta no queda ninguno: sale de Andratx · quedan 4",
+      falta: false,
+    });
+    expect(lineaOrigenPrueba({ almacen: furgo, hay: 1, necesita: 2, respaldo: { nombre: "Andratx", hay: 4 } }).falta).toBe(false);
+    expect(lineaOrigenPrueba({ almacen: furgo, hay: 0, necesita: 1, respaldo: { nombre: "Andratx", hay: 0 } }).falta).toBe(true);
   });
 });
 

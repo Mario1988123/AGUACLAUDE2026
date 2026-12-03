@@ -187,6 +187,7 @@ export default async function InstallationDetailPage({
   let customerId: string | null = null;
   let contractIncludesMaintenance = false;
   let contractStatus: string | null = null;
+  let contractSignedAt: string | null = null;
   let contractPlanType: "cash" | "rental" | "renting" | null = null;
   let contractMaintenancePeriodicityMonths: number | null = null;
   let contractMaintenanceMonthsIncluded: number | null = null;
@@ -222,19 +223,29 @@ export default async function InstallationDetailPage({
       console.error("[install/page] contract_payments load failed:", e);
     }
     try {
-      const { data: ct } = await sb
+      // Con admin + company_id (Superauditoría 2026-12-03, I1): el instalador
+      // no tiene permiso de contratos por RLS (veía «Cliente», sin NIF ni
+      // mantenimiento, y no le frenaba un contrato sin firmar). Ya está
+      // autorizado por el alcance de arriba (la instalación es suya o de su
+      // gente; nivel 1 lo ve todo).
+      const { createAdminClient } = await import("@/shared/lib/supabase/admin");
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const admCt = createAdminClient() as any;
+      const { data: ct } = await admCt
         .from("contracts")
         .select(
-          "customer_id, customer_snapshot, maintenance_included, status, plan_type, maintenance_periodicity_months, maintenance_months_included, duration_months",
+          "customer_id, customer_snapshot, maintenance_included, status, signed_at, plan_type, maintenance_periodicity_months, maintenance_months_included, duration_months",
         )
         .eq("id", i.contract_id)
-        .single();
+        .eq("company_id", session.company_id ?? "")
+        .maybeSingle();
       if (ct) {
         const ctRow = ct as {
           customer_id: string | null;
           customer_snapshot: Record<string, unknown> | null;
           maintenance_included: boolean | null;
           status: string | null;
+          signed_at: string | null;
           plan_type: "cash" | "rental" | "renting" | null;
           maintenance_periodicity_months: number | null;
           maintenance_months_included: number | null;
@@ -243,6 +254,7 @@ export default async function InstallationDetailPage({
         customerId = ctRow.customer_id;
         contractIncludesMaintenance = Boolean(ctRow.maintenance_included);
         contractStatus = ctRow.status ?? null;
+        contractSignedAt = ctRow.signed_at ?? null;
         contractPlanType = ctRow.plan_type ?? null;
         contractMaintenancePeriodicityMonths = ctRow.maintenance_periodicity_months;
         contractMaintenanceMonthsIncluded = ctRow.maintenance_months_included;
@@ -608,6 +620,7 @@ export default async function InstallationDetailPage({
                 session.roles.includes("commercial_director")
               }
               contractStatus={contractStatus ?? undefined}
+              contractSignedAt={contractSignedAt}
               contractPlanType={contractPlanType}
               customerPhone={customerPhone}
               customerEmail={customerEmail}

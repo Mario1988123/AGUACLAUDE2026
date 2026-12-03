@@ -85,18 +85,27 @@ export function frasePrueba(equipos: number, dias: number | null): string {
 
 /**
  * Línea «de dónde sale» de cada equipo (Regla de lo que Sale), con la regla
- * de `installFreeTrialAction`: la furgoneta del instalador asignado o, si no
- * tiene, el almacén principal. El descuento es «lo que haya»: si no llega,
- * se dice.
+ * de `descontarStockPrueba` (I3): la furgoneta del instalador asignado y, lo
+ * que no llegue, el almacén principal (`respaldo`); sin furgoneta, el
+ * principal. Lo que nadie cubra no bloquea: se avisa a la oficina.
  */
 export function lineaOrigenPrueba(o: {
   almacen: { nombre: string; esLaMia: boolean } | null;
   hay: number;
   necesita: number;
+  respaldo?: { nombre: string; hay: number } | null;
 }): { texto: string; falta: boolean } {
-  if (!o.almacen) return { texto: "No hay almacén del que descontarlo: no se descontará stock.", falta: true };
+  const AVISO = "se avisará a la oficina para cuadrar el stock.";
+  if (!o.almacen) return { texto: `No hay almacén del que descontarlo: ${AVISO}`, falta: true };
   const donde = o.almacen.esLaMia ? "tu furgoneta" : o.almacen.nombre;
   if (o.hay >= o.necesita) return { texto: `Sale de ${donde} · quedan ${o.hay}`, falta: false };
-  if (o.hay === 0) return { texto: `En ${donde} no queda ninguno: no se descontará stock.`, falta: true };
-  return { texto: `En ${donde} solo ${o.hay === 1 ? "queda 1" : `quedan ${o.hay}`}: se descuenta lo que haya.`, falta: true };
+  const r = o.respaldo;
+  if (r && o.hay + r.hay >= o.necesita) {
+    return o.hay === 0
+      ? { texto: `En ${donde} no queda ninguno: sale de ${r.nombre} · quedan ${r.hay}`, falta: false }
+      : { texto: `Sale de ${donde} y el resto de ${r.nombre}`, falta: false };
+  }
+  if (o.hay === 0 && !(r && r.hay > 0)) return { texto: `En ${donde} no queda ninguno: ${AVISO}`, falta: true };
+  const total = o.hay + (r?.hay ?? 0);
+  return { texto: `Solo ${total === 1 ? "queda 1" : `quedan ${total}`}: se descuenta lo que haya y ${AVISO}`, falta: true };
 }

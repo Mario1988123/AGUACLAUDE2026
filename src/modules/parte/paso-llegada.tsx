@@ -8,6 +8,7 @@ import { TarjetaAsistente } from "@/modules/asistente/columna-derecha";
 import type { DatosParte } from "./datos-servidor";
 import { textoGps, type BloqueoInicio } from "./estado";
 import { PULSACION } from "./cabecera-parte";
+import { firmaParaInstalar, TEXTO_FIRMADO_FALTAN_DATOS } from "@/modules/contracts/firma-para-instalar";
 
 const BOTON_SECUNDARIO =
   "flex min-h-14 flex-1 items-center justify-center gap-2 rounded-xl border border-border bg-card px-4 text-base font-medium text-foreground [@media(hover:hover)_and_(pointer:fine)]:hover:bg-muted";
@@ -105,6 +106,13 @@ export const PasoLlegada = forwardRef<
           {datos.items.length > 0 && `: ${datos.items.map((i) => i.nombre).join(", ")}`}
         </p>
       </TarjetaAsistente>
+
+      {!empezado && firmaParaInstalar(datos.contratoEstado, datos.contratoFirmadoEn) === "firmado_faltan_datos" && (
+        <p className="flex items-start gap-2 px-1 text-sm text-muted-foreground">
+          <AlertTriangle aria-hidden className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+          {TEXTO_FIRMADO_FALTAN_DATOS}
+        </p>
+      )}
 
       {bloqueos.length > 0 && (
         <div ref={refBloqueos} tabIndex={-1} className="focus-visible:outline-none">

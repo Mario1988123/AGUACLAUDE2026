@@ -116,3 +116,31 @@ export function cuotaRentingParaDuracion(
   const picked = pickPrice(plan, destinatario);
   return picked.monthly_cents ?? actual;
 }
+
+/** Permanencia por defecto del alquiler cuando ninguna tarifa trae la suya. */
+export const PERMANENCIA_ALQUILER_DEFECTO = 48;
+
+/**
+ * Permanencia que trae la tarifa de alquiler del producto
+ * (`permanence_months` y, si no, `duration_months`). null si no trae.
+ */
+export function permanenciaDeAlquiler(plans: ProductForProposal["plans"]): number | null {
+  const p = plans.find((pl) => pl.plan_type === "rental");
+  const m = p ? (p.permanence_months ?? p.duration_months) : null;
+  return m && m > 0 ? m : null;
+}
+
+/**
+ * Duración del alquiler al poner el PRIMER equipo (Superauditoría 2026-12-03,
+ * I5). [decide] Manda la tarifa del primer equipo: si la duración sigue en el
+ * valor por defecto (48) o vacía, se cambia por la permanencia de su tarifa.
+ * Si el comercial ya la había cambiado a mano, o la tarifa no trae
+ * permanencia, se respeta la que hay (48 solo cuando nadie dice otra cosa).
+ */
+export function duracionAlquilerAlPrimerEquipo(
+  actual: number | null,
+  plans: ProductForProposal["plans"],
+): number | null {
+  if (actual != null && actual !== PERMANENCIA_ALQUILER_DEFECTO) return actual;
+  return permanenciaDeAlquiler(plans) ?? actual ?? PERMANENCIA_ALQUILER_DEFECTO;
+}

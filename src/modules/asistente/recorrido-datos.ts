@@ -1,7 +1,8 @@
 import "server-only";
 
 import { createClient } from "@/shared/lib/supabase/server";
-import type { ContratoRecorrido, DatosRecorrido, PropuestaRecorrido } from "./recorrido";
+import { createAdminClient } from "@/shared/lib/supabase/admin";
+import { filtrarVentaNueva, type ContratoRecorrido, type DatosRecorrido, type PropuestaRecorrido } from "./recorrido";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Cliente = any;
@@ -14,12 +15,14 @@ type Cliente = any;
 export async function datosRecorridoCliente(
   customerId: string,
   clienteDb?: Cliente,
+  /** «Venta nueva» (M2): solo lo creado o tocado desde aquí. */
+  desde?: string | null,
 ): Promise<DatosRecorrido | null> {
   const db: Cliente = clienteDb ?? (await createClient());
 
   const { data: cliente, error: errCliente } = await db
     .from("customers")
-    .select("id, party_kind, legal_name, first_name, phone_primary")
+    .select("id, company_id, party_kind, legal_name, first_name, phone_primary")
     .eq("id", customerId)
     .is("deleted_at", null)
     .maybeSingle();
@@ -38,10 +41,15 @@ export async function datosRecorridoCliente(
       .select("id, status, signed_at, created_at, source_proposal_id")
       .eq("customer_id", customerId)
       .is("deleted_at", null),
-    db
+    // Solo el hecho «tiene cuenta», con admin + empresa (Superauditoría
+    // 2026-12-03, M1): la RLS de cuentas es solo de admin y al comercial le
+    // reaparecía siempre «Datos de pago». El cliente ya se ha leído arriba con
+    // la RLS del usuario (si no lo ve, se sale antes). Nunca se lee el IBAN.
+    (createAdminClient() as Cliente)
       .from("customer_bank_accounts")
       .select("id")
       .eq("customer_id", customerId)
+      .eq("company_id", cliente.company_id)
       .is("deleted_at", null)
       .limit(1),
   ]);
@@ -88,7 +96,7 @@ export async function datosRecorridoCliente(
     Boolean((cliente.phone_primary ?? "").trim()) &&
     (direcciones.data ?? []).length > 0;
 
-  return {
+  return filtrarVentaNueva({
     cliente: { id: cliente.id, datosCompletos },
     propuestas: ((propuestas.data ?? []) as Array<{
       id: string;
@@ -116,5 +124,5 @@ export async function datosRecorridoCliente(
       }),
     ),
     tieneCuentaBancaria: (cuentas.data ?? []).length > 0,
-  };
+  }, desde);
 }

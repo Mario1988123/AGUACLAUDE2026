@@ -66,6 +66,8 @@ export type DatosParte = {
   gps: GpsInicio;
   contratoId: string | null;
   contratoEstado: string | null;
+  /** signed_at del contrato (pending_data firmado deja instalar, I6). */
+  contratoFirmadoEn?: string | null;
   incidenciaAbierta: boolean;
   cliente: { nombre: string; nif: string | null; telefono: string | null; email: string | null };
   direccion: { texto: string; esRespaldo: boolean; lat: number | null; lng: number | null } | null;
@@ -163,6 +165,7 @@ export async function leerDatosParte(id: string, session: SessionClaims): Promis
   let pagosTodos: PagoParte[] = [];
   let lineasDeEsta: string[] | null = null;
   let contratoEstado: string | null = null;
+  let contratoFirmadoEn: string | null = null;
   let mantenimiento: MantParte = { tipo: "nada" };
   let customerId = (inst.customer_id as string | null) ?? null;
   let cliente = { nombre: "Cliente", nif: null as string | null, telefono: null as string | null, email: null as string | null };
@@ -181,15 +184,22 @@ export async function leerDatosParte(id: string, session: SessionClaims): Promis
     }
     pagos = (rp.data ?? []) as PagoParte[];
     pagosTodos = pagos;
-    const { data: ct } = await sb
+    // Con admin + company_id (Superauditoría 2026-12-03, I1): el instalador no
+    // tiene permiso de contratos por RLS y veía «Cliente», sin NIF, sin
+    // mantenimiento y sin el bloqueo de contrato sin firmar. Ya está
+    // autorizado: el alcance de arriba exige que la instalación sea suya (o
+    // de su gente si es nivel 2; nivel 1 lo ve todo).
+    const { data: ct } = await admin
       .from("contracts")
       .select(
-        "customer_id, customer_snapshot, status, maintenance_included, plan_type, maintenance_periodicity_months, maintenance_months_included, duration_months",
+        "customer_id, customer_snapshot, status, signed_at, maintenance_included, plan_type, maintenance_periodicity_months, maintenance_months_included, duration_months",
       )
       .eq("id", contratoId)
+      .eq("company_id", companyId)
       .maybeSingle();
     if (ct) {
       contratoEstado = (ct.status as string | null) ?? null;
+      contratoFirmadoEn = (ct.signed_at as string | null) ?? null;
       customerId = customerId ?? (ct.customer_id as string | null) ?? null;
       cliente = { ...cliente, ...nombreDeSnapshot(ct.customer_snapshot as Fila | null) };
     }
@@ -278,6 +288,7 @@ export async function leerDatosParte(id: string, session: SessionClaims): Promis
     },
     contratoId,
     contratoEstado,
+    contratoFirmadoEn,
     incidenciaAbierta,
     cliente,
     direccion,
@@ -412,19 +423,26 @@ async function leerOrigen(
       .eq("company_id", o.companyId)
       .maybeSingle();
     if (!wh) return { principal: null, hay: {} };
-    const hay: Record<string, number> = {};
+    let hay: Record<string, number> = {};
     const ids = Array.from(new Set(o.productIds.filter(Boolean)));
     if (ids.length > 0) {
+      // Con el stock de la única variante con stock de cada gama (I4), la
+      // misma regla con la que descuenta el cierre.
+      const { variantesDeGamas, idsConVariantes } = await import("@/modules/warehouses/stock-variantes-servidor");
+      const { stockConVariantes } = await import("@/modules/warehouses/stock-variantes");
+      const variantesDe = await variantesDeGamas(admin, o.companyId, ids);
       const { data: st } = await admin
         .from("warehouse_stock")
         .select("product_id, quantity")
         .eq("company_id", o.companyId)
         .eq("warehouse_id", principalId)
         .eq("state", "new")
-        .in("product_id", ids);
+        .in("product_id", idsConVariantes(ids, variantesDe));
+      const porProducto: Record<string, number> = {};
       for (const r of (st ?? []) as Array<{ product_id: string; quantity: number }>) {
-        hay[r.product_id] = (hay[r.product_id] ?? 0) + Math.max(0, Number(r.quantity) || 0);
+        porProducto[r.product_id] = (porProducto[r.product_id] ?? 0) + Math.max(0, Number(r.quantity) || 0);
       }
+      hay = stockConVariantes(porProducto, variantesDe, ids);
     }
     return {
       principal: {

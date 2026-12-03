@@ -4,12 +4,14 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
+  CalendarCheck,
   CalendarDays,
   FilePlus2,
   LayoutGrid,
   MessageSquare,
   Settings,
   Trophy,
+  Truck,
   Users,
   UsersRound,
   Wallet,
@@ -44,6 +46,8 @@ const ICONOS: Record<IconoMenuComercial, LucideIcon> = {
   caja: Wallet,
   panel: Trophy,
   ajustes: Settings,
+  midia: CalendarCheck,
+  furgoneta: Truck,
 };
 
 /** Campos que abren el teclado (copia de la Regla del Teclado de bottom-nav.tsx). */

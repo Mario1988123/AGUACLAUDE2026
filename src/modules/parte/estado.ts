@@ -19,6 +19,7 @@
 
 import { cobroGestionado, eurosCierre, pagoSinCobrarAlCerrar } from "@/modules/installations/cobros-gestionados";
 import type { FaltaItem, PasoAsistente } from "@/modules/asistente/tipos";
+import { firmaParaInstalar } from "@/modules/contracts/firma-para-instalar";
 
 /** Orden de la sección 13 (respuesta 1): se instala, se cobra, se firma. */
 export const PASOS_PARTE: PasoAsistente[] = [
@@ -212,7 +213,6 @@ export type BloqueoInicio = {
 };
 
 const HORA = 3600 * 1000;
-const CONTRATO_FIRMADO = new Set(["signed", "active", "validated"]);
 
 /**
  * COPIA de los bloqueos del paso 1 de `InstallationWizard` (contrato sin
@@ -225,12 +225,14 @@ export function bloqueosInicio(e: {
   status: string;
   contratoId: string | null;
   contratoEstado: string | null;
+  /** signed_at del contrato: con pending_data y firma, se deja instalar (I6). */
+  contratoFirmadoEn?: string | null;
   incidenciaAbierta: boolean;
   scheduledAt: string | null;
   ahora: number;
 }): BloqueoInicio[] {
   const out: BloqueoInicio[] = [];
-  if (e.contratoEstado && !CONTRATO_FIRMADO.has(e.contratoEstado)) {
+  if (firmaParaInstalar(e.contratoEstado, e.contratoFirmadoEn) === "sin_firmar") {
     out.push({
       clave: "contrato",
       texto: "El cliente tiene que firmar el contrato",

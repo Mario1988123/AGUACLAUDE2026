@@ -656,6 +656,21 @@ async function crearPropuesta(input: unknown): Promise<string> {
     await bumpLeadStatus(parsed.lead_id, "proposal_created");
   }
 
+  // Bajo el mínimo autorizado: aviso a la oficina (Superauditoría 2026-12-03,
+  // B2). Si quien la crea puede aprobarla y la acepta directamente (abajo),
+  // el aviso sobra: solo se manda cuando de verdad se queda esperando.
+  const autoAprobada =
+    parsed.auto_accept &&
+    (session.is_superadmin ||
+      session.roles.includes("company_admin") ||
+      session.roles.includes("commercial_director") ||
+      session.roles.includes("telemarketing_director") ||
+      session.roles.includes("technical_director"));
+  if (requiresApproval && !autoAprobada) {
+    const { avisarPropuestaPendiente } = await import("./avisos-aprobacion");
+    await avisarPropuestaPendiente(session.company_id, proposalId, referenceCode);
+  }
+
   // Modo "Contrato directo" (Escenario B): el cliente aceptó las
   // condiciones de palabra. Se acepta la propuesta y se genera el
   // contrato en el mismo paso, saltando aprobación si aplica.
@@ -778,11 +793,11 @@ async function actualizarPropuesta(proposalId: string, input: unknown): Promise<
   // Verificar que la propuesta existe y es editable
   const { data: existing } = await supabase
     .from("proposals")
-    .select("id, status, company_id")
+    .select("id, status, company_id, reference_code")
     .eq("id", proposalId)
     .is("deleted_at", null)
     .maybeSingle();
-  const e = existing as { id: string; status: string; company_id: string } | null;
+  const e = existing as { id: string; status: string; company_id: string; reference_code?: string | null } | null;
   if (!e) throw new Error("Propuesta no encontrada");
   if (e.company_id !== session.company_id) throw new Error("Otra empresa");
   if (["rejected", "expired", "superseded", "accepted"].includes(e.status)) {
@@ -851,6 +866,12 @@ async function actualizarPropuesta(proposalId: string, input: unknown): Promise<
     .update(updatePayload)
     .eq("id", proposalId);
   if (r.error) throw new Error(r.error.message);
+  // Pasa a esperar aprobación ahora (antes no lo estaba): aviso a la oficina
+  // (B2). Si ya estaba pendiente, no se repite.
+  if (newStatus === "pending_approval" && e.status !== "pending_approval") {
+    const { avisarPropuestaPendiente } = await import("./avisos-aprobacion");
+    await avisarPropuestaPendiente(session.company_id, proposalId, e.reference_code ?? null);
+  }
 
   // Varias direcciones (B.3.7, TOCA CLÁSICO condicional): el formulario
   // clásico no envía la dirección de cada línea; si la propuesta ya tenía
@@ -1012,8 +1033,23 @@ export async function approveProposalAction(id: string): Promise<void> {
     })
     .eq("id", id)
     .eq("company_id", session.company_id)
-    .eq("status", "pending_approval");
+    .eq("status", "pending_approval")
+    .select("id, reference_code, created_by");
   if (r.error) throw new Error(r.error.message);
+  // Aviso al comercial que la creó (B2), solo si de verdad estaba pendiente:
+  // aprobar dos veces no avisa dos veces.
+  const aprobada = ((r.data ?? []) as Array<{ reference_code: string | null; created_by: string | null }>)[0];
+  if (aprobada) {
+    const { avisarPropuestaResuelta } = await import("./avisos-aprobacion");
+    await avisarPropuestaResuelta({
+      companyId: session.company_id,
+      proposalId: id,
+      referencia: aprobada.reference_code,
+      creadaPor: aprobada.created_by,
+      actorId: session.user_id,
+      resultado: "aprobada",
+    });
+  }
   await admin.from("events").insert({
     company_id: session.company_id!,
     subject_type: "proposal",
@@ -1048,8 +1084,22 @@ export async function rejectApprovalAction(id: string, reason?: string): Promise
     })
     .eq("id", id)
     .eq("company_id", session.company_id)
-    .eq("status", "pending_approval");
+    .eq("status", "pending_approval")
+    .select("id, reference_code, created_by");
   if (r.error) throw new Error(r.error.message);
+  const rechazada = ((r.data ?? []) as Array<{ reference_code: string | null; created_by: string | null }>)[0];
+  if (rechazada) {
+    const { avisarPropuestaResuelta } = await import("./avisos-aprobacion");
+    await avisarPropuestaResuelta({
+      companyId: session.company_id,
+      proposalId: id,
+      referencia: rechazada.reference_code,
+      creadaPor: rechazada.created_by,
+      actorId: session.user_id,
+      resultado: "rechazada",
+      motivo: reason ?? null,
+    });
+  }
   await admin.from("events").insert({
     company_id: session.company_id!,
     subject_type: "proposal",

@@ -162,7 +162,8 @@ export function LeadCortoPantalla({
     if (!lead) return;
     if (lead.clienteId) {
       setGuardando(true);
-      router.push(`/asistente/alta?customer_id=${lead.clienteId}` as never);
+      // Venta nueva (M2): no recoge borradores ni contratos viejos del cliente.
+      router.push(`/asistente/alta?customer_id=${lead.clienteId}&nueva=1` as never);
       return;
     }
     if (!confirmando) {
@@ -179,7 +180,7 @@ export function LeadCortoPantalla({
         return;
       }
       // Sigue «guardando» hasta que cargue el alta.
-      router.push(`/asistente/alta?customer_id=${r.customer_id}` as never);
+      router.push(`/asistente/alta?customer_id=${r.customer_id}&nueva=1` as never);
     } catch (e) {
       setErrorServidor({
         texto: e instanceof Error ? e.message : "No se pudo conectar con el servidor.",

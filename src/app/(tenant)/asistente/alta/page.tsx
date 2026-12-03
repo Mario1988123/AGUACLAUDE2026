@@ -9,7 +9,7 @@ import { leerDatosPaso2, type DatosPaso2 } from "@/modules/asistente/paso-tarifa
 import { leerDatosPaso3, type DatosPaso3 } from "@/modules/asistente/paso-pago-servidor";
 import { leerDatosPaso4, type DatosPaso4 } from "@/modules/asistente/paso-firma-servidor";
 import { leerDatosPaso5, type DatosPaso5 } from "@/modules/asistente/paso-cobro-servidor";
-import { numeroDePaso, pasoDeRecorrido } from "@/modules/asistente/recorrido";
+import { desdeVentaNueva, numeroDePaso, pasoDeRecorrido } from "@/modules/asistente/recorrido";
 import { esUuid } from "@/modules/leads/origen-valor";
 import { createClient } from "@/shared/lib/supabase/server";
 import { createAdminClient } from "@/shared/lib/supabase/admin";
@@ -35,10 +35,21 @@ export const dynamic = "force-dynamic";
 export default async function AsistenteAltaPage({
   searchParams,
 }: {
-  searchParams: Promise<{ customer_id?: string; paso?: string }>;
+  searchParams: Promise<{ customer_id?: string; paso?: string; nueva?: string }>;
 }) {
   const session = await exigirAsistente("/clientes/nuevo");
-  const { customer_id, paso } = await searchParams;
+  const { customer_id, paso, nueva } = await searchParams;
+  // «Venta nueva» (M2): `nueva=1` lo pone la entrada desde «Nuevo contrato»;
+  // el servidor lo cambia por su hora (con 2 s de margen) y desde ahí el
+  // recorrido solo cuenta lo de esta venta. Con la hora ya puesta, se respeta.
+  const desde = desdeVentaNueva(nueva);
+  if (customer_id && nueva === "1") {
+    const sello = new Date(Date.now() - 2000).toISOString();
+    const q = new URLSearchParams({ customer_id, nueva: sello });
+    if (paso) q.set("paso", paso);
+    redirect(`/asistente/alta?${q.toString()}` as never);
+  }
+  const conNueva = desde ? `&nueva=${encodeURIComponent(desde)}` : "";
 
   let cliente: ClientePaso1 | null = null;
   let contexto: ContextoCliente | null = null;
@@ -59,37 +70,37 @@ export default async function AsistenteAltaPage({
         const { multiDireccionDeEmpresa } = await import("@/modules/asistente/ajustes-servidor");
         cliente = { ...cliente, multiDireccion: await multiDireccionDeEmpresa(createAdminClient(), session.company_id) };
         if (!paso) {
-          const datos = await datosRecorridoCliente(customer_id, db).catch(() => null);
+          const datos = await datosRecorridoCliente(customer_id, db, desde).catch(() => null);
           const n = datos ? numeroDePaso(pasoDeRecorrido(datos)) : 1;
-          redirect(`/asistente/alta?customer_id=${customer_id}&paso=${n}` as never);
+          redirect(`/asistente/alta?customer_id=${customer_id}&paso=${n}${conNueva}` as never);
         }
         contexto = await leerContextoCliente(db, createAdminClient(), session.company_id, customer_id).catch(
           () => null,
         );
         // Paso 2 «Tarifas»: catálogo con precios y propuesta del recorrido.
         if (paso === "2") {
-          tarifas = await leerDatosPaso2(db, session.company_id, customer_id).catch((e) => {
+          tarifas = await leerDatosPaso2(db, session.company_id, customer_id, desde).catch((e) => {
             console.error("[asistente] paso 2:", e);
             return null;
           });
         }
         // Paso 3 «Datos de pago»: cuenta del cliente y plan de la propuesta.
         if (paso === "3") {
-          pago = await leerDatosPaso3(db, session.company_id, customer_id).catch((e) => {
+          pago = await leerDatosPaso3(db, session.company_id, customer_id, desde).catch((e) => {
             console.error("[asistente] paso 3:", e);
             return null;
           });
         }
         // Paso 4 «Resumen y firma»: propuesta, contrato (si ya existe) y firmas.
         if (paso === "4") {
-          firma = await leerDatosPaso4(db, createAdminClient(), session, cliente).catch((e) => {
+          firma = await leerDatosPaso4(db, createAdminClient(), session, cliente, desde).catch((e) => {
             console.error("[asistente] paso 4:", e);
             return null;
           });
         }
         // Paso 5 «Pago inicial»: contrato firmado del recorrido y sus pagos iniciales.
         if (paso === "5") {
-          cobro = await leerDatosPaso5(db, session.company_id, customer_id).catch((e) => {
+          cobro = await leerDatosPaso5(db, session.company_id, customer_id, desde).catch((e) => {
             console.error("[asistente] paso 5:", e);
             return null;
           });

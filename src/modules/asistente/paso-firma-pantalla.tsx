@@ -459,7 +459,10 @@ export function PasoFirma({
   if (fase === "esperando_aprobacion") {
     return (
       <Aviso tono="alerta" icono={<Clock aria-hidden className="h-5 w-5" />} titulo="Esperando aprobación">
-        <p className="mt-0.5">Un responsable tiene que aprobar el precio antes de poder firmar.</p>
+        <p className="mt-0.5">
+          Un responsable tiene que aprobar el precio antes de poder firmar. Se ha avisado a la oficina; te llegará un
+          aviso cuando la aprueben.
+        </p>
       </Aviso>
     );
   }

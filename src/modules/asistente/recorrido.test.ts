@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { numeroDePaso, pasoDeRecorrido, type DatosRecorrido } from "./recorrido";
+import { desdeVentaNueva, filtrarVentaNueva, numeroDePaso, pasoDeRecorrido, type DatosRecorrido } from "./recorrido";
 
 const base = (over: Partial<DatosRecorrido> = {}): DatosRecorrido => ({
   cliente: { id: "c1", datosCompletos: true },
@@ -119,5 +119,36 @@ describe("pasoDeRecorrido", () => {
     expect(numeroDePaso({ paso: "lead" })).toBe(1);
     expect(numeroDePaso({ paso: 3, propuestaId: "p" })).toBe(3);
     expect(numeroDePaso({ paso: "fin", contratoId: "k" })).toBe(5);
+  });
+});
+
+describe("venta nueva desde «Nuevo contrato» (M2)", () => {
+  it("no recoge el borrador viejo del cliente: empieza en Tarifas", () => {
+    const d = base({ contratos: [contrato("draft", false)], propuestas: [prop("accepted")] });
+    expect(pasoDeRecorrido(d)).toMatchObject({ paso: 4 });
+    expect(pasoDeRecorrido(filtrarVentaNueva(d, "2026-12-03T10:00:00.000Z"))).toEqual({
+      paso: 2,
+      propuestaId: null,
+      soloLectura: false,
+    });
+  });
+
+  it("un contrato firmado por instalar tampoco impide la venta nueva", () => {
+    const d = base({ contratos: [contrato("signed", true)] });
+    expect(pasoDeRecorrido(d)).toMatchObject({ paso: "fin" });
+    expect(pasoDeRecorrido(filtrarVentaNueva(d, "2026-12-03T10:00:00Z"))).toMatchObject({ paso: 2 });
+  });
+
+  it("lo creado después sí cuenta (aunque cambie el formato de la fecha)", () => {
+    const d = base({ propuestas: [prop("draft", 1, { updated_at: "2026-12-03T10:00:05.123456+00:00" })] });
+    expect(filtrarVentaNueva(d, "2026-12-03T10:00:00.000Z").propuestas).toHaveLength(1);
+  });
+
+  it("sin fecha (desde la ficha) no filtra nada", () => {
+    const d = base({ contratos: [contrato("draft", false)] });
+    expect(filtrarVentaNueva(d, null)).toBe(d);
+    expect(desdeVentaNueva("1")).toBeNull();
+    expect(desdeVentaNueva("basura")).toBeNull();
+    expect(desdeVentaNueva("2026-12-03T10:00:00.000Z")).toBe("2026-12-03T10:00:00.000Z");
   });
 });

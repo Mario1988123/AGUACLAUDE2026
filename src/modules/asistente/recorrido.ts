@@ -47,6 +47,31 @@ export type PasoRecorrido =
   | { paso: 5; contratoId: string }
   | { paso: "fin"; contratoId: string };
 
+/**
+ * «Venta nueva» (Superauditoría 2026-12-03, M2): al entrar desde «Nuevo
+ * contrato» (lead corto → «Pasar a cliente») el recorrido NO recoge lo que el
+ * cliente ya tenía (borradores viejos, contratos firmados por instalar…):
+ * solo cuenta lo creado o tocado desde que empezó esta venta (`desde`, ISO,
+ * lo pone el servidor). Desde la ficha del cliente no se filtra nada.
+ */
+export function filtrarVentaNueva(d: DatosRecorrido, desde: string | null | undefined): DatosRecorrido {
+  const t = desde ? Date.parse(desde) : NaN;
+  if (!Number.isFinite(t)) return d;
+  const despues = (f: string) => Date.parse(f) >= t;
+  return {
+    ...d,
+    propuestas: d.propuestas.filter((p) => despues(p.updated_at)),
+    contratos: d.contratos.filter((c) => despues(c.created_at)),
+  };
+}
+
+/** El `nueva` de la URL como fecha ISO válida, o null (también con `nueva=1`). */
+export function desdeVentaNueva(v: string | null | undefined): string | null {
+  if (!v || v === "1") return null;
+  const t = Date.parse(v);
+  return Number.isFinite(t) ? new Date(t).toISOString() : null;
+}
+
 /** Contratos que siguen «en curso» para el recorrido. */
 const CONTRATO_EN_CURSO = new Set(["draft", "pending_data", "pending_signature", "signed"]);
 /** Propuestas que todavía se pueden llevar a contrato. */

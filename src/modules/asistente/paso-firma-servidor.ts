@@ -137,8 +137,12 @@ function textoDireccion(d: ClientePaso1["principal"]): string | null {
  * Propuesta y contrato del recorrido: el contrato en curso (y su propuesta de
  * origen) o la propuesta viva sin contrato.
  */
-async function propuestaYContrato(db: Db, customerId: string): Promise<{ propuestaId: string | null; contratoId: string | null }> {
-  const datos = await datosRecorridoCliente(customerId, db);
+async function propuestaYContrato(
+  db: Db,
+  customerId: string,
+  desde?: string | null,
+): Promise<{ propuestaId: string | null; contratoId: string | null }> {
+  const datos = await datosRecorridoCliente(customerId, db, desde);
   if (!datos) return { propuestaId: null, contratoId: null };
   const p = pasoDeRecorrido(datos);
   if (p.paso === 2 || p.paso === 3) return { propuestaId: p.propuestaId, contratoId: null };
@@ -173,10 +177,11 @@ export async function leerDatosPaso4(
   admin: Db,
   session: SessionClaims,
   cliente: ClientePaso1,
+  desde?: string | null,
 ): Promise<DatosPaso4> {
   const companyId = session.company_id!;
   const [{ propuestaId, contratoId }, cuentas, multi] = await Promise.all([
-    propuestaYContrato(db, cliente.id),
+    propuestaYContrato(db, cliente.id, desde),
     listBankAccounts(cliente.id),
     leerMultiDireccion(db, companyId, cliente.id),
   ]);

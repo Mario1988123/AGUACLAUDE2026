@@ -34,8 +34,13 @@ export type DatosPaso5 = {
  * manda a «Pago inicial» (o a «fin») y sus pagos iniciales, con la misma
  * lectura de `contract_payments` que la ficha del contrato y la instalación.
  */
-export async function leerDatosPaso5(db: Db, companyId: string, customerId: string): Promise<DatosPaso5> {
-  const recorrido = await datosRecorridoCliente(customerId, db);
+export async function leerDatosPaso5(
+  db: Db,
+  companyId: string,
+  customerId: string,
+  desde?: string | null,
+): Promise<DatosPaso5> {
+  const recorrido = await datosRecorridoCliente(customerId, db, desde);
   const p = recorrido ? pasoDeRecorrido(recorrido) : null;
   const contratoId = p && (p.paso === 5 || p.paso === "fin") ? p.contratoId : null;
   if (!contratoId) return { contrato: null, pagos: [], terminada: false, domiciliacion: DOMICILIACION_NO_DISPONIBLE };

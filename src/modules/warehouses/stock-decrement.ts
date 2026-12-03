@@ -177,6 +177,47 @@ export async function decrementStock(input: DecrementInput): Promise<number> {
 }
 
 /**
+ * Como `decrementStock`, pero si el producto es una gama y no llega su propio
+ * stock, descuenta lo que falte de su ÚNICA variante con stock en ese almacén
+ * (Superauditoría 2026-12-03, I4; regla en `stock-variantes.ts`). Con varias
+ * variantes con stock no adivina: devuelve `ambigua` y lo que falte queda
+ * como falta para que la oficina lo cuadre.
+ */
+export async function decrementarConVariantes(
+  input: DecrementInput,
+): Promise<{ moved: number; variante: string | null; ambigua: boolean }> {
+  let moved = await decrementStock(input);
+  if (moved >= input.quantity) return { moved, variante: null, ambigua: false };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const admin = createAdminClient() as any;
+  const { variantesDeGamas } = await import("./stock-variantes-servidor");
+  const vars = (await variantesDeGamas(admin, input.company_id, [input.product_id]))[input.product_id] ?? [];
+  if (vars.length === 0) return { moved, variante: null, ambigua: false };
+  const { data: st } = await admin
+    .from("warehouse_stock")
+    .select("product_id, quantity")
+    .eq("company_id", input.company_id)
+    .eq("warehouse_id", input.warehouse_id)
+    .eq("state", "new")
+    .in("product_id", vars);
+  const hay = new Map<string, number>();
+  for (const r of (st ?? []) as Array<{ product_id: string; quantity: number }>) {
+    hay.set(r.product_id, (hay.get(r.product_id) ?? 0) + Math.max(0, Number(r.quantity) || 0));
+  }
+  const { varianteUnicaConStock, variantesAmbiguas } = await import("./stock-variantes");
+  const lista = vars.map((id) => ({ id, hay: hay.get(id) ?? 0 }));
+  const unica = varianteUnicaConStock(lista);
+  if (!unica) return { moved, variante: null, ambigua: variantesAmbiguas(lista) };
+  moved += await decrementStock({
+    ...input,
+    product_id: unica.id,
+    quantity: input.quantity - moved,
+    notes: `${input.notes ?? "Salida"} · de su variante (el stock de la gama está en la variante)`,
+  });
+  return { moved, variante: unica.id, ambigua: false };
+}
+
+/**
  * Procesa todos los items instalados (respuesta 3 de Mario, 2026-12-02):
  *  1. Sale del almacén principal: el `source_warehouse_id` si alguien lo puso
  *     a mano o, si no, la furgoneta del técnico asignado.
@@ -245,12 +286,14 @@ export async function decrementStockForInstallation(
   }
 
   let total = 0;
-  const shortages: Array<{ product_id: string; needed: number; moved: number }> = [];
+  const shortages: Array<{ product_id: string; needed: number; moved: number; variantes_ambiguas?: boolean }> = [];
   const lineas = agruparPorProducto(list);
   for (const it of lineas) {
     let moved = 0;
+    let ambigua = false;
     if (principalId) {
-      moved = await decrementStock({
+      // Con variantes (I4): si la gama no tiene y su única variante sí, sale de ella.
+      const r = await decrementarConVariantes({
         company_id: i.company_id,
         warehouse_id: principalId,
         product_id: it.product_id,
@@ -263,10 +306,12 @@ export async function decrementStockForInstallation(
           ? "Auto-decrement on installation completion"
           : "Salida de la furgoneta del técnico al cerrar la instalación",
       });
+      moved = r.moved;
+      ambigua = r.ambigua;
     }
     const otro = elegidos.get(it.product_id);
     if (moved < it.quantity && otro) {
-      moved += await decrementStock({
+      const r = await decrementarConVariantes({
         company_id: i.company_id,
         warehouse_id: otro,
         product_id: it.product_id,
@@ -277,10 +322,17 @@ export async function decrementStockForInstallation(
         performed_by: i.installer_user_id,
         notes: "El técnico lo cogió de aquí («¿De dónde lo has cogido?»)",
       });
+      moved += r.moved;
+      ambigua = ambigua || r.ambigua;
     }
     total += moved;
     if (moved < it.quantity) {
-      shortages.push({ product_id: it.product_id, needed: it.quantity, moved });
+      shortages.push({
+        product_id: it.product_id,
+        needed: it.quantity,
+        moved,
+        ...(ambigua ? { variantes_ambiguas: true } : {}),
+      });
     }
   }
 

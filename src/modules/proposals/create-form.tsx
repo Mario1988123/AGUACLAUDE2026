@@ -10,7 +10,13 @@ import { notify } from "@/shared/hooks/use-toast";
 import { createProposalSafeAction, updateProposalSafeAction } from "./actions";
 import { PERIODICITY_OPTIONS, PLAN_TYPE_LABEL } from "./schemas";
 import type { ProductForProposal } from "@/modules/products/actions";
-import { cuotaRentingParaDuracion, emptyItem } from "./linea-por-defecto";
+import {
+  cuotaRentingParaDuracion,
+  duracionAlquilerAlPrimerEquipo,
+  emptyItem,
+  PERMANENCIA_ALQUILER_DEFECTO,
+  permanenciaDeAlquiler,
+} from "./linea-por-defecto";
 import {
   sonComplementarios,
   textoOfertaComplemento,
@@ -190,13 +196,30 @@ export function ProposalCreateForm({
       return;
     }
     const first = availableProducts[0]!;
+    // Alquiler (I5): con el primer equipo, la permanencia de su tarifa.
+    const dur =
+      planType === "rental" && items.length === 0 ? duracionAlquilerAlPrimerEquipo(duration, first.plans) : duration;
+    if (dur !== duration) setDuration(dur);
     setItems((prev) => [
       ...prev,
-      emptyItem(first.id, planType, first.plans, duration, destinatario),
+      emptyItem(first.id, planType, first.plans, dur, destinatario),
     ]);
   }
 
   function updateItem(idx: number, patch: Partial<ItemRow>) {
+    // Alquiler (I5): al elegir el equipo de la única línea, la permanencia de
+    // su tarifa si la duración sigue en la de por defecto.
+    let dur = duration;
+    if (patch.product_id && planType === "rental" && items.length === 1 && idx === 0) {
+      const prodElegido = products.find((p) => p.id === patch.product_id);
+      if (prodElegido) {
+        const base = duration === permanenciaDeAlquiler(products.find((p) => p.id === items[0]?.product_id)?.plans ?? [])
+          ? PERMANENCIA_ALQUILER_DEFECTO
+          : duration;
+        dur = duracionAlquilerAlPrimerEquipo(base, prodElegido.plans);
+        if (dur !== duration) setDuration(dur);
+      }
+    }
     setItems((prev) =>
       prev.map((it, i) => {
         if (i !== idx) return it;
@@ -208,7 +231,7 @@ export function ProposalCreateForm({
               patch.product_id,
               planType,
               prod.plans,
-              duration,
+              dur,
               destinatario,
             );
             // parent_index y el rol sobreviven al cambio de producto: cambiar
@@ -448,7 +471,7 @@ export function ProposalCreateForm({
             onChange={(e) => changeDuration(Number(e.target.value) || 48)}
             className="max-w-[200px]"
           />
-          <p className="text-xs text-muted-foreground">Por defecto 48 meses, modificable.</p>
+          <p className="text-xs text-muted-foreground">Por defecto, la permanencia de la tarifa del equipo (48 meses si no trae), modificable.</p>
         </div>
       )}
 

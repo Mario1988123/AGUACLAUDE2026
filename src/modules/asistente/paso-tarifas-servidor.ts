@@ -36,8 +36,12 @@ export type DatosPaso2 = {
 };
 
 /** Propuesta del recorrido: la viva sin contrato, la aceptada o la del contrato en curso. */
-export async function idPropuestaDelRecorrido(db: Db, customerId: string): Promise<string | null> {
-  const datos = await datosRecorridoCliente(customerId, db);
+export async function idPropuestaDelRecorrido(
+  db: Db,
+  customerId: string,
+  desde?: string | null,
+): Promise<string | null> {
+  const datos = await datosRecorridoCliente(customerId, db, desde);
   if (!datos) return null;
   const p = pasoDeRecorrido(datos);
   if ((p.paso === 2 || p.paso === 3 || p.paso === 4) && p.propuestaId) return p.propuestaId;
@@ -90,7 +94,12 @@ export async function leerPropuestaPaso2(
  * clásica, `listProductsForProposal`) + categoría de cada producto, la
  * propuesta del recorrido y los días de validez de la empresa.
  */
-export async function leerDatosPaso2(db: Db, companyId: string, customerId: string): Promise<DatosPaso2> {
+export async function leerDatosPaso2(
+  db: Db,
+  companyId: string,
+  customerId: string,
+  desde?: string | null,
+): Promise<DatosPaso2> {
   const [productos, categorias, filasCat, propuestaId, diasValidez, multi] = await Promise.all([
     listProductsForProposal(),
     db.from("product_categories").select("id, name, sort_order").eq("company_id", companyId),
@@ -106,7 +115,7 @@ export async function leerDatosPaso2(db: Db, companyId: string, customerId: stri
           .range(desde, hasta),
       { label: "asistente paso2 categorias" },
     ),
-    idPropuestaDelRecorrido(db, customerId),
+    idPropuestaDelRecorrido(db, customerId, desde),
     getDefaultProposalValidityDays().catch(() => 15),
     leerMultiDireccion(db, companyId, customerId),
   ]);

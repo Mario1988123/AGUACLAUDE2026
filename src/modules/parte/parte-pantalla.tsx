@@ -156,6 +156,7 @@ export function PartePantalla({
     status,
     contratoId: datos.contratoId,
     contratoEstado: datos.contratoEstado,
+    contratoFirmadoEn: datos.contratoFirmadoEn ?? null,
     incidenciaAbierta: datos.incidenciaAbierta,
     scheduledAt: datos.scheduledAt,
     ahora,

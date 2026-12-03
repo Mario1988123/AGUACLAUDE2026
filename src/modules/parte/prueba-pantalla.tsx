@@ -281,7 +281,14 @@ export function PruebaPantalla({
             ) : (
               <ul className="space-y-4">
                 {datos.equipos.map((e) => {
-                  const o = lineaOrigenPrueba({ almacen: datos.almacen, hay: datos.hay[e.productId] ?? 0, necesita: e.cantidad });
+                  const o = lineaOrigenPrueba({
+                    almacen: datos.almacen,
+                    hay: datos.hay[e.productId] ?? 0,
+                    necesita: e.cantidad,
+                    respaldo: datos.respaldo
+                      ? { nombre: datos.respaldo.nombre, hay: datos.respaldo.hay[e.productId] ?? 0 }
+                      : null,
+                  });
                   return (
                     <li key={e.productId} className="space-y-1">
                       <p className="flex items-start gap-2 text-base font-medium text-foreground">
@@ -411,7 +418,7 @@ export function PruebaPantalla({
             />
           </TarjetaAsistente>
           <p className="px-1 text-sm text-muted-foreground">
-            Al pulsar «Firmar e instalar» se guardan las dos firmas, se descuenta el stock que haya y empieza a contar la prueba.
+            Al pulsar «Firmar e instalar» se guardan las dos firmas, se descuenta el stock (lo que no haya se avisa a la oficina) y empieza a contar la prueba.
           </p>
         </>
       )}

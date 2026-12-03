@@ -33,10 +33,15 @@ export function cuentaDesdeFila(b: BankAccountRow): CuentaPago {
  * lectura que la ficha; enmascara el IBAN si no es admin) y el plan de la
  * propuesta del recorrido, que decide si el IBAN es obligatorio.
  */
-export async function leerDatosPaso3(db: Db, companyId: string, customerId: string): Promise<DatosPaso3> {
+export async function leerDatosPaso3(
+  db: Db,
+  companyId: string,
+  customerId: string,
+  desde?: string | null,
+): Promise<DatosPaso3> {
   const [cuentas, propuestaId] = await Promise.all([
     listBankAccounts(customerId),
-    idPropuestaDelRecorrido(db, customerId),
+    idPropuestaDelRecorrido(db, customerId, desde),
   ]);
 
   let plan: string | null = null;
