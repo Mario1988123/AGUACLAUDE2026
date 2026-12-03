@@ -400,18 +400,9 @@ async function leerOrigen(
   },
 ): Promise<OrigenParte> {
   try {
-    let furgonetaId: string | null = null;
-    if (o.installerId) {
-      const { data } = await admin
-        .from("warehouses")
-        .select("id")
-        .eq("company_id", o.companyId)
-        .eq("kind", "vehicle")
-        .eq("assigned_user_id", o.installerId)
-        .is("deleted_at", null)
-        .limit(1);
-      furgonetaId = (data?.[0]?.id as string | undefined) ?? null;
-    }
+    // Regla única de la furgoneta (M5), la misma que stockParaCierreAction.
+    const { furgonetaDeTecnico } = await import("@/modules/warehouses/furgoneta-tecnico");
+    const furgonetaId = await furgonetaDeTecnico(admin, o.companyId, [o.installerId]);
     const principalId = almacenPrincipal({ sourceWarehouseId: o.sourceWarehouseId, furgonetaTecnicoId: furgonetaId });
     if (!principalId) return { principal: null, hay: {} };
     const { data: wh } = await admin

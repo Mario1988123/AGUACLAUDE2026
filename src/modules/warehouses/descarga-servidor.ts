@@ -47,34 +47,11 @@ export async function almacenesParaPlan(admin: Admin, companyId: string): Promis
 }
 
 /**
- * Furgoneta del primer usuario de la lista que tenga una (activa y sin
- * borrar). [decide] Orden: el técnico asignado a la orden y, si no tiene, quien
- * cierra el parte.
+ * Furgoneta del primer usuario de la lista que tenga una. Regla única en
+ * `furgoneta-tecnico.ts` (auditoría 2026-12-03 M5); se reexporta aquí para
+ * no cambiar a quien ya la importa de este fichero.
  */
-export async function furgonetaDeTecnico(
-  admin: Admin,
-  companyId: string,
-  usuarios: Array<string | null | undefined>,
-): Promise<string | null> {
-  const ids = Array.from(new Set(usuarios.filter((u): u is string => !!u)));
-  if (ids.length === 0) return null;
-  const { data, error } = await admin
-    .from("warehouses")
-    .select("id, assigned_user_id, created_at")
-    .eq("company_id", companyId)
-    .eq("kind", "vehicle")
-    .eq("is_active", true)
-    .is("deleted_at", null)
-    .in("assigned_user_id", ids)
-    .order("created_at", { ascending: true });
-  if (error) return null;
-  const filas = (data ?? []) as Array<{ id: string; assigned_user_id: string }>;
-  for (const u of ids) {
-    const f = filas.find((x) => x.assigned_user_id === u);
-    if (f) return f.id;
-  }
-  return null;
-}
+export { furgonetaDeTecnico } from "./furgoneta-tecnico";
 
 /**
  * Crea la orden de descarga (furgoneta → almacén, 'requested') con sus

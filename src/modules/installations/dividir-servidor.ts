@@ -7,6 +7,7 @@ import "server-only";
 
 import { multiDireccionDeEmpresa } from "@/modules/asistente/ajustes-servidor";
 import { leerRepartoDeContrato } from "@/modules/contracts/instalaciones-por-direccion-servidor";
+import { lineasConUnidadesPendientes } from "@/modules/contracts/instalaciones-por-direccion";
 import {
   agruparPorDireccion,
   puedeDividir,
@@ -94,6 +95,8 @@ export type InstalacionesPorDireccion = {
   grupos: Array<GrupoDireccion & { texto: string }>;
   /** Líneas del contrato sin ninguna instalación viva (para «Generar instalación»). */
   lineasSinInstalacion: number;
+  /** Unidades (equipos) que faltan por instalar en esas líneas. */
+  unidadesSinInstalacion: number;
 };
 
 function textoDireccion(d: {
@@ -143,19 +146,23 @@ export async function instalacionesPorDireccionDeContrato(
       if (r.error) return null;
       items = (r.data ?? []) as ItemDeInstalacion[];
     }
+    // Unidades cubiertas por instalaciones vivas, sumando cantidades por
+    // display_order (auditoría 2026-12-03 I4: una parte dividida por
+    // unidades que se borra deja la diferencia sin instalación).
     const vivas = new Set(lista.filter((i) => i.status !== "cancelled").map((i) => i.id));
-    const ordenesCubiertos = new Set(
-      (items as Array<ItemDeInstalacion & { display_order?: number | null }>)
-        .filter((it) => vivas.has(it.installation_id))
-        .map((it) => it.display_order ?? null),
-    );
+    const cubiertas = (items as Array<ItemDeInstalacion & { display_order?: number | null }>)
+      .filter((it) => vivas.has(it.installation_id))
+      .map((it) => ({ display_order: it.display_order ?? null, quantity: it.quantity ?? null }));
     const { data: lineas } = await db
       .from("contract_items")
-      .select("id, display_order")
+      .select("id, display_order, quantity")
       .eq("contract_id", contractId);
-    const sinInstalacion = ((lineas ?? []) as Array<{ display_order: number | null }>).filter(
-      (l) => !ordenesCubiertos.has(l.display_order),
-    ).length;
+    const pendientes = lineasConUnidadesPendientes(
+      (lineas ?? []) as Array<{ display_order: number | null; quantity: number }>,
+      cubiertas,
+    );
+    const sinInstalacion = pendientes.length;
+    const unidadesSinInstalacion = pendientes.reduce((n, l) => n + l.quantity, 0);
 
     const grupos = agruparPorDireccion(lista, items);
     const dirIds = grupos.map((g) => g.addressId).filter(Boolean) as string[];
@@ -181,6 +188,7 @@ export async function instalacionesPorDireccionDeContrato(
         texto: g.addressId ? (textos.get(g.addressId) ?? "Otra dirección") : "Dirección principal",
       })),
       lineasSinInstalacion: sinInstalacion,
+      unidadesSinInstalacion,
     };
   } catch {
     return null;

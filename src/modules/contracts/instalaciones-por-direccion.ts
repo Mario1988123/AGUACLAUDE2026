@@ -85,6 +85,34 @@ export function lineasSinInstalacion<T extends { display_order: number | null }>
 }
 
 /**
+ * Líneas del contrato con unidades que aún no están en ninguna instalación
+ * viva (auditoría 2026-12-03 I4). Compara, por `display_order`, la SUMA de
+ * cantidades de installation_items con contract_items.quantity: una línea
+ * dividida por unidades (2 aquí + 1 allí) cuya parte se borró ya no cuenta
+ * como cubierta y vuelve con la diferencia. Cada línea devuelta lleva en
+ * `quantity` solo lo que falta. Un item sin cantidad cubre la línea entera.
+ */
+export function lineasConUnidadesPendientes<T extends { display_order: number | null; quantity: number }>(
+  lineas: T[],
+  cubiertas: Iterable<{ display_order: number | null; quantity: number | null }>,
+): T[] {
+  const cubierto = new Map<number | null, number>();
+  for (const c of cubiertas) {
+    const q = c.quantity == null ? Number.POSITIVE_INFINITY : Math.max(0, Number(c.quantity) || 0);
+    cubierto.set(c.display_order, (cubierto.get(c.display_order) ?? 0) + q);
+  }
+  const out: T[] = [];
+  for (const l of lineas) {
+    const disponible = cubierto.get(l.display_order) ?? 0;
+    const usa = Math.min(disponible, l.quantity);
+    cubierto.set(l.display_order, disponible - usa);
+    const falta = l.quantity - usa;
+    if (falta > 0) out.push({ ...l, quantity: falta });
+  }
+  return out;
+}
+
+/**
  * ¿Se crean varias instalaciones? Solo con 'por_direccion' y dos o más
  * direcciones distintas. En cualquier otro caso, lo de siempre (una).
  */

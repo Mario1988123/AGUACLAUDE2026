@@ -34,10 +34,14 @@ function fecha(iso: string | null): string | null {
 export function InstalacionesPorDireccionCard({
   grupos,
   lineasSinInstalacion,
+  unidadesSinInstalacion,
 }: {
   grupos: Array<GrupoDireccion & { texto: string }>;
   lineasSinInstalacion: number;
+  /** Equipos que faltan (una línea dividida por unidades puede faltar a medias). */
+  unidadesSinInstalacion?: number;
 }) {
+  const faltan = unidadesSinInstalacion ?? lineasSinInstalacion;
   return (
     <Card>
       <CardHeader>
@@ -88,9 +92,9 @@ export function InstalacionesPorDireccionCard({
         ))}
         {lineasSinInstalacion > 0 && (
           <p className="rounded-lg bg-amber-50 p-2 text-xs text-amber-900">
-            {lineasSinInstalacion === 1
-              ? "1 línea del contrato aún no tiene instalación. Usa «Generar instalación»."
-              : `${lineasSinInstalacion} líneas del contrato aún no tienen instalación. Usa «Generar instalación».`}
+            {faltan === 1
+              ? "1 equipo del contrato aún no tiene instalación. Usa «Generar instalación»."
+              : `${faltan} equipos del contrato aún no tienen instalación. Usa «Generar instalación».`}
           </p>
         )}
       </CardContent>

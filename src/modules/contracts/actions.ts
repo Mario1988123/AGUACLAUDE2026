@@ -1061,6 +1061,24 @@ export async function markContractSigned(id: string) {
     console.error("[markContractSigned] cancelar firmas remotas vivas falló:", e);
   }
 
+  // Auditoría 2026-12-03 I2: paso pending_data → signed con la instalación ya
+  // cerrada (raro: instalada antes de firmar). Solo activa si hay una
+  // instalación completada y la fecha de inicio ya llegó; si no, nada.
+  if (updates.status === "signed") {
+    try {
+      const { activarContratoSiYaInstalado } = await import("./activacion-al-instalar-servidor");
+      const { claveDiaMadrid } = await import("@/modules/scheduling/fechas-madrid");
+      await activarContratoSiYaInstalado(admin, {
+        contractId: id,
+        companyId: session.company_id!,
+        hoyIso: claveDiaMadrid(new Date()),
+        actorUserId: session.user_id,
+      });
+    } catch (e) {
+      console.error("[markContractSigned] activar si ya instalado:", e);
+    }
+  }
+
   // Cuando se firma el contrato, el lead origen (si existía) ya cumplió
   // su ciclo: lo soft-deleteamos para que desaparezca de /leads.
   // El cliente sigue visible en /clientes con todo su historial.
@@ -1197,6 +1215,9 @@ export async function markContractSigned(id: string) {
     // que ya hay instalaciones y se salta. Sin multi_direccion, sin
     // reparto_instalacion = 'por_direccion' o con una sola dirección no hace
     // nada y todo sigue como hoy.
+    // Si el reparto se encarga (también «ocupado»), NO se crea además la
+    // instalación clásica (auditoría 2026-12-03 M1).
+    let repartoManejado = false;
     if (instModuleOn) {
       const { crearInstalacionesPorDireccion } = await import("./instalaciones-por-direccion-servidor");
       if (
@@ -1208,6 +1229,7 @@ export async function markContractSigned(id: string) {
         })
       ) {
         installationCreated = true;
+        repartoManejado = true;
       }
     }
     const { count: instCount } = await admin
@@ -1215,7 +1237,7 @@ export async function markContractSigned(id: string) {
       .select("id", { count: "exact", head: true })
       .eq("contract_id", id)
       .is("deleted_at", null);
-    if (instModuleOn && (instCount ?? 0) === 0) {
+    if (instModuleOn && !repartoManejado && (instCount ?? 0) === 0) {
       // Generar reference_code I-YYYY-NNNN (I25: contador con bloqueo)
       const referenceCode = await siguienteReferencia(admin, session.company_id!, "installations", "I");
 
@@ -1713,6 +1735,23 @@ export async function promoteContractToSignedAction(
       payload: { from: "pending_data" },
       actor_user_id: session.user_id,
     });
+
+    // Auditoría 2026-12-03 I2: si la instalación ya se cerró mientras estaba
+    // en pending_data (se escribió service_start_date sin activar) y la fecha
+    // ya llegó, se activa ahora y se programan los mantenimientos. Fecha
+    // futura → lo activa el cron diario, como siempre.
+    try {
+      const { activarContratoSiYaInstalado } = await import("./activacion-al-instalar-servidor");
+      const { claveDiaMadrid } = await import("@/modules/scheduling/fechas-madrid");
+      await activarContratoSiYaInstalado(admin, {
+        contractId: id,
+        companyId: c.company_id,
+        hoyIso: claveDiaMadrid(new Date()),
+        actorUserId: session.user_id,
+      });
+    } catch (e) {
+      console.error("[promoteContract] activar si ya instalado:", e);
+    }
 
     revalidatePath(`/contratos/${id}`);
     revalidatePath("/contratos");

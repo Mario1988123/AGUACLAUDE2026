@@ -506,6 +506,7 @@ export async function submitRemoteSignatureAction(input: {
     // 'pending_data' (luego el admin valida el IBAN). Antes la firma remota se
     // saltaba esto y dejaba contratos 'signed' sin domiciliación válida.
     let contratoFirmado = false;
+    let estadoTrasFirma: string | null = null;
     try {
       let nextStatus = "signed";
       let provisional = false;
@@ -551,6 +552,7 @@ export async function submitRemoteSignatureAction(input: {
         .select("id");
       if (markErr) throw markErr;
       contratoFirmado = ((marcado ?? []) as unknown[]).length > 0;
+      estadoTrasFirma = nextStatus;
     } catch (e) {
       console.error("[remote-sign] mark signed failed:", e);
     }
@@ -559,6 +561,23 @@ export async function submitRemoteSignatureAction(input: {
         ok: false,
         error: "Este contrato ya no está pendiente de firma. Tu firma ha quedado registrada; contacta con la empresa.",
       };
+    }
+
+    // Auditoría 2026-12-03 I2: misma comprobación que la firma presencial
+    // (activa solo si ya hay instalación completada y la fecha llegó).
+    if (estadoTrasFirma === "signed") {
+      try {
+        const { activarContratoSiYaInstalado } = await import("./activacion-al-instalar-servidor");
+        const { claveDiaMadrid } = await import("@/modules/scheduling/fechas-madrid");
+        await activarContratoSiYaInstalado(admin, {
+          contractId: s.contract_id,
+          companyId: s.company_id,
+          hoyIso: claveDiaMadrid(new Date()),
+          actorUserId: null,
+        });
+      } catch (e) {
+        console.error("[remote-sign] activar si ya instalado:", e);
+      }
     }
 
     // Disparar TODOS los efectos post-firma (paridad con la firma presencial):

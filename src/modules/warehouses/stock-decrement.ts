@@ -237,6 +237,8 @@ export async function decrementStockForInstallation(
       .select("id")
       .eq("company_id", i.company_id)
       .is("deleted_at", null)
+      // Un proveedor externo no es origen de stock de una instalación (M5).
+      .neq("kind", "external_supplier")
       .in("id", Array.from(new Set(origenes.map((o) => o.warehouse_id))));
     const validos = new Set(((whs ?? []) as Array<{ id: string }>).map((w) => w.id));
     elegidos = origenesValidos(origenes, principalId, validos);

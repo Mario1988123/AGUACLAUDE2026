@@ -147,6 +147,11 @@ export async function runPostSignSideEffects(opts: {
     const instModuleOn = await isModuleActiveForCompany(companyId, "installations");
     // Varias direcciones (17.2): misma llamada que en markContractSigned. Sin
     // 'por_direccion' o con una sola dirección no hace nada (lo de siempre).
+    // Si el reparto se encarga (también «ocupado»: otra llamada las está
+    // creando ahora mismo), NO se crea además la instalación clásica
+    // (auditoría 2026-12-03 M1): el recuento de abajo podía dar 0 mientras la
+    // otra llamada aún no había insertado.
+    let repartoManejado = false;
     if (instModuleOn) {
       const { crearInstalacionesPorDireccion } = await import("./instalaciones-por-direccion-servidor");
       if (
@@ -158,6 +163,7 @@ export async function runPostSignSideEffects(opts: {
         })
       ) {
         installationCreated = true;
+        repartoManejado = true;
       }
     }
     const { count: instCount } = await admin
@@ -165,7 +171,7 @@ export async function runPostSignSideEffects(opts: {
       .select("id", { count: "exact", head: true })
       .eq("contract_id", contractId)
       .is("deleted_at", null);
-    if (instModuleOn && (instCount ?? 0) === 0) {
+    if (instModuleOn && !repartoManejado && (instCount ?? 0) === 0) {
       // I25: contador con bloqueo y año de Madrid.
       const referenceCode = await siguienteReferencia(admin, companyId, "installations", "I");
 

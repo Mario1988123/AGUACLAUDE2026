@@ -75,12 +75,13 @@ export async function stockParaCierreAction(installationId: string): Promise<Sto
       kind: string;
       assigned_user_id: string | null;
     }>;
-    const furgoneta = i.installer_user_id
-      ? almacenes.find((w) => w.kind === "vehicle" && w.assigned_user_id === i.installer_user_id)
-      : undefined;
+    // Furgoneta del técnico con la regla única (activa, sin borrar, la más
+    // antigua; auditoría 2026-12-03 M5). Misma llamada en el parte nuevo.
+    const { furgonetaDeTecnico } = await import("@/modules/warehouses/furgoneta-tecnico");
+    const furgonetaId = await furgonetaDeTecnico(admin, companyId, [i.installer_user_id]);
     const principalId = almacenPrincipal({
       sourceWarehouseId: i.source_warehouse_id,
-      furgonetaTecnicoId: furgoneta?.id ?? null,
+      furgonetaTecnicoId: furgonetaId,
     });
     const principal = principalId ? almacenes.find((w) => w.id === principalId) : undefined;
 

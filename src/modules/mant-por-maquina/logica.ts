@@ -224,6 +224,8 @@ export interface MaquinaSerie {
 
 export interface VisitaExistenteMaquina extends VisitaExistente {
   customer_equipment_id: string | null;
+  /** maintenance_jobs.kind; sin él cuenta como 'contracted' (lo de siempre). */
+  kind?: string | null;
 }
 
 /** Tolerancia de duplicados por máquina (igual que la serie de «Añadir equipo»). */
@@ -233,8 +235,8 @@ export const TOLERANCIA_MAQUINA_MS = 7 * DIA_MS;
  * Visitas que faltan por crear en la ventana [ahora, hasta] para cada máquina:
  *  - fechas ancla + n·periodicidad (n = 1..total por cobertura);
  *  - nunca antes de la instalación de la máquina;
- *  - sin repetir una visita de esa máquina a ±tolerancia (fecha actual u
- *    original, para que mover una visita no la vuelva a crear).
+ *  - sin repetir una visita CONTRATADA de esa máquina a ±tolerancia (fecha
+ *    actual u original, para que mover una visita no la vuelva a crear).
  */
 export function planSerieMaquinas(input: {
   ancla: Date;
@@ -260,7 +262,11 @@ export function planSerieMaquinas(input: {
       const inst = new Date(m.installedAt);
       if (!isNaN(inst.getTime()) && inst.getTime() > desde.getTime()) desde = inst;
     }
-    const suyas = input.existentes.filter((e) => e.customer_equipment_id === m.id);
+    // Solo las contratadas de esa máquina tapan una de la serie: una visita
+    // puntual o de garantía a ±7 días no la sustituye (auditoría 2026-12-03 M6).
+    const suyas = input.existentes.filter(
+      (e) => e.customer_equipment_id === m.id && (e.kind ?? "contracted") === "contracted",
+    );
     const fechas = fechasTeoricasContrato({
       base: input.ancla,
       periodicidadMeses: c.periodicidadMeses,

@@ -1,5 +1,11 @@
 import "server-only";
-import { elegirDireccionInstalacion, ordenarDirecciones, type DireccionLite } from "./direccion-instalacion";
+import {
+  direccionDeLineas,
+  elegirDireccionInstalacion,
+  ordenarDirecciones,
+  type DireccionLite,
+  type LineaConDireccion,
+} from "./direccion-instalacion";
 
 const COLS =
   "id, is_primary, street, street_number, floor, door, postal_code, city, label, created_at";
@@ -26,8 +32,11 @@ export async function direccionesDelCliente(
 }
 
 /**
- * Dirección por defecto de la instalación de un contrato: la del contrato o
- * la principal del cliente. null solo si el cliente no tiene ninguna.
+ * Dirección por defecto de la instalación de un contrato: la que sale de sus
+ * líneas (`contract_items.installation_address_id`, auditoría 2026-12-03 I1:
+ * todas en B → B; varias → la más repetida, empate → la de la primera línea)
+ * si es del cliente y de la empresa; si no, la principal del cliente. null
+ * solo si el cliente no tiene ninguna.
  */
 export async function direccionPorDefectoDeContrato(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -46,9 +55,32 @@ export async function direccionPorDefectoDeContrato(
     .maybeSingle();
   if (error) console.error("[direccionPorDefectoDeContrato]", error.message);
   const c = contrato as { customer_id: string | null } | null;
+  // direccionesDelCliente filtra por empresa y cliente: una dirección de línea
+  // que no esté aquí (ajena o borrada) se ignora y manda la principal.
   const direcciones = await direccionesDelCliente(admin, p.companyId, p.customerId ?? c?.customer_id ?? null);
+
+  let lineas: LineaConDireccion[] = [];
+  const { data: filas, error: lErr } = await admin
+    .from("contract_items")
+    .select("installation_address_id, display_order")
+    .eq("contract_id", p.contractId)
+    .eq("company_id", p.companyId);
+  if (lErr) console.error("[direccionPorDefectoDeContrato] líneas:", lErr.message);
+  else lineas = (filas ?? []) as LineaConDireccion[];
+
+  const principal = direcciones[0]?.id ?? null;
+  const validas = new Set(direcciones.map((d) => d.id));
+  // Las direcciones de línea que ya no son del cliente cuentan como la principal.
+  const deLineas = direccionDeLineas(
+    lineas.map((l) => ({
+      ...l,
+      installation_address_id:
+        l.installation_address_id && validas.has(l.installation_address_id) ? l.installation_address_id : null,
+    })),
+    principal,
+  );
   return elegirDireccionInstalacion({
-    direccionContratoId: null,
+    direccionContratoId: deLineas,
     direcciones,
   });
 }

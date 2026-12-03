@@ -315,6 +315,48 @@ describe("«Generar instalación» en un contrato por dirección", () => {
     ]);
   });
 
+  it("dividida por unidades y borrada una parte: genera solo las unidades que faltan (I4)", async () => {
+    const b = escenario({ reparto: "por_direccion" });
+    b.tablas.contract_items![0]!.quantity = 3; // 3 unidades a «seg»
+    await llamar(b.db);
+    const seg = b.tablas.installations!.find((i) => i.address_id === "seg")!;
+    const linea = b.tablas.installation_items!.find((it) => it.installation_id === seg.id)!;
+    expect(linea.quantity).toBe(3);
+    // Se divide por unidades (2 aquí + 1 en «dividida») y luego se borra la parte.
+    linea.quantity = 2;
+    b.tablas.installations!.push({ ...seg, id: "dividida", deleted_at: new Date().toISOString(), status: "cancelled" });
+    b.tablas.installation_items!.push({ ...linea, id: "parte", installation_id: "dividida", quantity: 1 });
+    const r = await generarInstalacionesPendientesPorDireccion(b.db, {
+      contractId: "c1",
+      companyId: "co",
+      actorUserId: "u",
+      customerId: null,
+      programacion: {},
+    });
+    expect(r.creadas).toHaveLength(1);
+    const nuevas = b.tablas.installation_items!.filter((it) => it.installation_id === r.creadas[0]);
+    expect(nuevas.map((it) => [it.product_id, it.quantity])).toEqual([["p0", 1]]);
+  });
+
+  it("dividida por unidades con las dos partes vivas: todo cubierto", async () => {
+    const b = escenario({ reparto: "por_direccion" });
+    b.tablas.contract_items![0]!.quantity = 3;
+    await llamar(b.db);
+    const seg = b.tablas.installations!.find((i) => i.address_id === "seg")!;
+    const linea = b.tablas.installation_items!.find((it) => it.installation_id === seg.id)!;
+    linea.quantity = 2;
+    b.tablas.installations!.push({ ...seg, id: "dividida" });
+    b.tablas.installation_items!.push({ ...linea, id: "parte", installation_id: "dividida", quantity: 1 });
+    const r = await generarInstalacionesPendientesPorDireccion(b.db, {
+      contractId: "c1",
+      companyId: "co",
+      actorUserId: "u",
+      customerId: null,
+      programacion: {},
+    });
+    expect(r).toMatchObject({ manejado: true, creadas: [] });
+  });
+
   it("con todo cubierto no crea nada", async () => {
     const b = escenario({ reparto: "por_direccion" });
     await llamar(b.db);

@@ -45,12 +45,13 @@ function textoDe(d: FilaDireccionEntrega): string {
 
 /**
  * Direcciones de entrega: la principal primero (la marcada o, si no hay, la
- * más reciente: mismo criterio que el paso 1 y la pre-firma) y después las
- * demás. La fiscal aparte no recibe equipos y no sale. `filas` llega ordenada
- * de más reciente a más antigua.
+ * más antigua: la misma regla única que la instalación clásica y el reparto,
+ * `ordenarDirecciones` en installations/direccion-instalacion.ts; auditoría
+ * 2026-12-03 M4) y después las demás. La fiscal aparte no recibe equipos y no
+ * sale. `filas` llega ordenada de más reciente a más antigua.
  */
 export function direccionesEntrega(filas: FilaDireccionEntrega[]): DireccionEntrega[] {
-  const principal = filas.find((d) => d.is_primary) ?? filas[0] ?? null;
+  const principal = filas.find((d) => d.is_primary) ?? filas[filas.length - 1] ?? null;
   if (!principal) return [];
   const resto = filas.filter((d) => d.id !== principal.id && d.kind !== "fiscal");
   return [

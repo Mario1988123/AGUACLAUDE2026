@@ -262,12 +262,31 @@ export async function cancelLoadingRequestAction(requestId: string) {
   // Admin + company_id (2026-11-12): antes iba sin filtrar empresa.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const supabase = createAdminClient() as any;
-  const { error } = await supabase
+  // Auditoría 2026-12-03 M7: una DESCARGA (retirada → almacén) no se cancela
+  // desde la lista de cargas: el equipo se quedaría en la furgoneta sin
+  // aviso. La confirma o la mueve la oficina en «Descargas por confirmar».
+  // Sin la columna kind (migración 20261203100000 sin aplicar) no hay
+  // descargas y todo sigue como antes.
+  const { data: lr, error: kindErr } = await supabase
+    .from("loading_requests")
+    .select("kind")
+    .eq("id", requestId)
+    .eq("company_id", session.company_id)
+    .maybeSingle();
+  const hayColumnaKind = !kindErr;
+  if (hayColumnaKind && (lr as { kind?: string | null } | null)?.kind === "descarga") {
+    throw new Error(
+      "Una descarga no se cancela desde aquí: confírmala o muévela en «Descargas por confirmar». El equipo sigue en la furgoneta.",
+    );
+  }
+  let q = supabase
     .from("loading_requests")
     .update({ status: "cancelled" })
     .eq("id", requestId)
     .eq("company_id", session.company_id)
     .neq("status", "delivered");
+  if (hayColumnaKind) q = q.or("kind.is.null,kind.neq.descarga");
+  const { error } = await q;
   if (error) throw new Error(error.message);
   revalidatePath("/almacenes");
 }

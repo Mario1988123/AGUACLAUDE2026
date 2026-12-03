@@ -89,6 +89,8 @@ interface Props {
   maintenancePlans: MaintenancePlan[];
   /** true si el contrato principal YA incluye mantenimiento */
   contractIncludesMaintenance: boolean;
+  /** Contrato «por máquina»: la serie ignora la periodicidad del contrato; no se pide (M3). */
+  contractMaintenancePorMaquina?: boolean;
   /** Periodicidad (en meses) configurada en el contrato. Default 6. */
   contractMaintenancePeriodicityMonths?: number | null;
   /** Meses totales cubiertos por el mantenimiento. Default duration_months. */
@@ -181,6 +183,7 @@ export function InstallationWizard(props: Props) {
     contractId,
     maintenancePlans,
     contractIncludesMaintenance,
+    contractMaintenancePorMaquina = false,
     contractMaintenancePeriodicityMonths,
     contractMaintenanceMonthsIncluded,
     contractDurationMonths,
@@ -586,7 +589,9 @@ export function InstallationWizard(props: Props) {
     // cliente. Lo que confirme se guarda en el contrato y se usa
     // para auto-agendar los jobs de mantenimiento.
     // No aplica en retiradas.
-    if (!isUninstall && contractIncludesMaintenance) {
+    // Contratos «por máquina» (M3): la serie ignora estos valores; no se
+    // piden, igual que en el parte nuevo.
+    if (!isUninstall && contractIncludesMaintenance && !contractMaintenancePorMaquina) {
       setMantPeriodicityOpen(true);
       return;
     }
@@ -1406,8 +1411,11 @@ export function InstallationWizard(props: Props) {
                       contractPlanType === "rental" &&
                       contractStatus !== "completed" &&
                       contractStatus !== "cancelled";
+                    // Por máquina: el mantenimiento va por línea; no se
+                    // ofrece plan aparte (mismo criterio que el parte nuevo).
                     const shouldOffer =
                       !contractIncludesMaintenance &&
+                      !contractMaintenancePorMaquina &&
                       !isRentalActive &&
                       customerId &&
                       maintenancePlans.length > 0;

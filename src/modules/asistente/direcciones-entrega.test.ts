@@ -40,9 +40,9 @@ describe("direcciones de entrega", () => {
     expect(DIRS[1]!.texto).toBe("Segunda residencia — Mar, 7 · Alcúdia");
   });
 
-  it("sin principal marcada, la más reciente; sin filas, vacía", () => {
+  it("sin principal marcada, la más antigua (regla única, M4); sin filas, vacía", () => {
     const d = direccionesEntrega([fila({ id: "a" }), fila({ id: "b" })]);
-    expect(d[0]).toMatchObject({ id: "a", principal: true });
+    expect(d[0]).toMatchObject({ id: "b", principal: true });
     expect(direccionesEntrega([])).toEqual([]);
   });
 

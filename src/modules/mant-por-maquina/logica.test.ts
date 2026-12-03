@@ -176,6 +176,26 @@ describe("planSerieMaquinas", () => {
     expect(r).toEqual([]);
   });
 
+  it("una visita puntual o de garantía a ±7 días no tapa la contratada (M6)", () => {
+    const r = planSerieMaquinas({
+      ...base,
+      maquinas: [maq("b", incl(6, 48))],
+      existentes: [
+        { customer_equipment_id: "b", scheduled_at: "2026-07-17T08:00:00Z", original_scheduled_at: null, kind: "one_off" },
+        { customer_equipment_id: "b", scheduled_at: "2027-01-14T08:00:00Z", original_scheduled_at: null, kind: "warranty" },
+      ],
+    });
+    expect(r.map((x) => dia(x.fecha.toISOString()))).toEqual(["2026-07-15", "2027-01-15"]);
+    const conContratada = planSerieMaquinas({
+      ...base,
+      maquinas: [maq("b", incl(6, 48))],
+      existentes: [
+        { customer_equipment_id: "b", scheduled_at: "2026-07-17T08:00:00Z", original_scheduled_at: null, kind: "contracted" },
+      ],
+    });
+    expect(conContratada.map((x) => dia(x.fecha.toISOString()))).toEqual(["2027-01-15"]);
+  });
+
   it("no duplica: misma fecha (±7 días) o visita movida (fecha original)", () => {
     const r = planSerieMaquinas({
       ...base,

@@ -15,6 +15,7 @@ import {
   type TipoArticulo,
 } from "./carga-sugerida-logica";
 import { esTablaQueFalta, filtrosEnAlmacen } from "./filtros-carga";
+import { furgonetaFilaDeTecnico } from "./furgoneta-tecnico";
 
 /**
  * Datos de la carga sugerida (servidor). Todo con admin + company_id + el
@@ -34,20 +35,10 @@ export interface Furgoneta {
   nombre: string;
 }
 
+/** Furgoneta del técnico con la regla única (furgoneta-tecnico.ts, M5). */
 export async function leerFurgonetaDe(admin: Admin, companyId: string, userId: string): Promise<Furgoneta | null> {
-  const { data } = await admin
-    .from("warehouses")
-    .select("id, name")
-    .eq("company_id", companyId)
-    .eq("kind", "vehicle")
-    .eq("assigned_user_id", userId)
-    .is("deleted_at", null)
-    .order("created_at")
-    .limit(1)
-    .maybeSingle();
-  if (!data) return null;
-  const w = data as { id: string; name: string };
-  return { id: w.id, nombre: w.name };
+  const w = await furgonetaFilaDeTecnico(admin, companyId, [userId]);
+  return w ? { id: w.id, nombre: w.name } : null;
 }
 
 /** Almacén de origen: el principal (o el primer secundario), como en «Registrar carga». */

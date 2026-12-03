@@ -12,12 +12,13 @@ import "server-only";
 import { leerOrigenPack, relinkCopiedItems } from "@/shared/lib/packs/link-items";
 import { siguienteReferencia } from "@/modules/scheduling/referencias";
 import { multiDireccionDeEmpresa } from "@/modules/asistente/ajustes-servidor";
+import { ordenarDirecciones, type DireccionLite } from "@/modules/installations/direccion-instalacion";
 import {
   creaVariasInstalaciones,
   gruposDeInstalacion,
   hayOtraInstalacionCompletada,
   leerRepartoInstalacion,
-  lineasSinInstalacion,
+  lineasConUnidadesPendientes,
   quedaOtraInstalacionAbierta,
   type InstalacionDeContrato,
   type RepartoInstalacion,
@@ -27,21 +28,20 @@ import {
 type Db = any;
 
 /**
- * Dirección principal del cliente: la marcada o, si no hay, la más reciente
- * (mismo criterio que el asistente: `direccionesEntrega`).
+ * Dirección principal del cliente con la regla única de la instalación
+ * clásica (`ordenarDirecciones`: la marcada y, si no hay, la más antigua;
+ * auditoría 2026-12-03 M4).
  */
 async function direccionPrincipal(admin: Db, companyId: string, customerId: string | null): Promise<string | null> {
   if (!customerId) return null;
   const { data, error } = await admin
     .from("addresses")
-    .select("id, is_primary")
+    .select("id, is_primary, street, created_at")
     .eq("customer_id", customerId)
     .eq("company_id", companyId)
-    .is("deleted_at", null)
-    .order("created_at", { ascending: false });
+    .is("deleted_at", null);
   if (error) throw new Error(`direcciones: ${error.message}`);
-  const filas = (data ?? []) as Array<{ id: string; is_primary: boolean | null }>;
-  return (filas.find((d) => d.is_primary) ?? filas[0])?.id ?? null;
+  return ordenarDirecciones((data ?? []) as DireccionLite[])[0]?.id ?? null;
 }
 
 /**
@@ -208,31 +208,39 @@ async function repartirInstalaciones(
     const direccionesGrupo = new Set(grupos.map((g) => g.addressId ?? ""));
     if (modo === "firma" && previas.some((p) => !direccionesGrupo.has(p.address_id ?? ""))) return no;
 
-    // Líneas ya cubiertas por alguna instalación viva (por display_order).
-    const ordenesPorInst = new Map<string, Array<number | null>>();
+    // Unidades ya cubiertas por alguna instalación viva (por display_order,
+    // sumando cantidades: auditoría 2026-12-03 I4).
+    const ordenesPorInst = new Map<string, Array<{ display_order: number | null; quantity: number | null }>>();
     if (previas.length > 0) {
       const { data: ii, error: iiErr } = await admin
         .from("installation_items")
-        .select("installation_id, display_order")
+        .select("installation_id, display_order, quantity")
         .in(
           "installation_id",
           previas.map((p) => p.id),
         );
       if (iiErr) throw new Error(`líneas de las instalaciones: ${iiErr.message}`);
-      for (const r of (ii ?? []) as Array<{ installation_id: string; display_order: number | null }>) {
+      for (const r of (ii ?? []) as Array<{
+        installation_id: string;
+        display_order: number | null;
+        quantity: number | null;
+      }>) {
         const l = ordenesPorInst.get(r.installation_id) ?? [];
-        l.push(r.display_order);
+        l.push({ display_order: r.display_order, quantity: r.quantity });
         ordenesPorInst.set(r.installation_id, l);
       }
     }
-    const pendientes = new Set(
-      lineasSinInstalacion(lineas, Array.from(ordenesPorInst.values()).flat()).map((l) => l.id),
+    // Línea → unidades que faltan (solo las que tienen alguna pendiente).
+    const pendientes = new Map(
+      lineasConUnidadesPendientes(lineas, Array.from(ordenesPorInst.values()).flat()).map((l) => [l.id, l.quantity]),
     );
     const prog = opts.programacion ?? {};
     const reutilizadas = new Set<string>();
 
     for (const g of grupos) {
-      const suyas = g.lineas.filter((l) => pendientes.has(l.id));
+      const suyas = g.lineas
+        .filter((l) => pendientes.has(l.id))
+        .map((l) => ({ ...l, quantity: pendientes.get(l.id) ?? l.quantity }));
       if (suyas.length === 0) continue;
 
       // ¿Una instalación de esta dirección que se quedó sin líneas?

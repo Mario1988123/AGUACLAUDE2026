@@ -191,7 +191,18 @@ export default async function InstallationDetailPage({
   let contractMaintenancePeriodicityMonths: number | null = null;
   let contractMaintenanceMonthsIncluded: number | null = null;
   let contractDurationMonths: number | null = null;
+  // Auditoría 2026-12-03 M3: en contratos «por máquina» la serie usa las
+  // condiciones de cada línea e ignora la periodicidad del contrato; el parte
+  // clásico no la pide (mismo criterio que el parte nuevo, datos-servidor.ts).
+  let contractMaintenancePorMaquina = false;
   if (i.contract_id) {
+    try {
+      const { caminoDeContrato } = await import("@/modules/mant-por-maquina/datos");
+      const { createAdminClient } = await import("@/shared/lib/supabase/admin");
+      contractMaintenancePorMaquina = (await caminoDeContrato(createAdminClient(), i.contract_id)) === "por_maquina";
+    } catch (e) {
+      console.error("[install/page] camino de mantenimiento:", e);
+    }
     try {
       // cobrar_en_oficina (migración 20261202140000): sin ella, sin columna.
       let rp = await sb
@@ -587,6 +598,7 @@ export default async function InstallationDetailPage({
               contractId={i.contract_id}
               maintenancePlans={maintenancePlans}
               contractIncludesMaintenance={contractIncludesMaintenance}
+              contractMaintenancePorMaquina={contractMaintenancePorMaquina}
               contractMaintenancePeriodicityMonths={contractMaintenancePeriodicityMonths}
               contractMaintenanceMonthsIncluded={contractMaintenanceMonthsIncluded}
               contractDurationMonths={contractDurationMonths}

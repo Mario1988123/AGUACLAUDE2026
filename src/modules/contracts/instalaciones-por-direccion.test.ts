@@ -5,6 +5,7 @@ import {
   gruposDeInstalacion,
   hayOtraInstalacionCompletada,
   leerRepartoInstalacion,
+  lineasConUnidadesPendientes,
   ofreceAlcanceCobro,
   pagosDelAlcance,
   quedaOtraInstalacionAbierta,
@@ -122,5 +123,24 @@ describe("cobro por instalación", () => {
     expect(columnaLineaPago(true, null, lineas)).toEqual({});
     expect(columnaLineaPago(true, 0, lineas)).toEqual({ contract_item_id: "ci0" });
     expect(columnaLineaPago(true, 5, lineas)).toEqual({});
+  });
+});
+
+describe("unidades pendientes por línea (I4)", () => {
+  const lin = (id: string, display_order: number, quantity: number) => ({ id, display_order, quantity });
+  it("suma las cantidades de todas las partes vivas por display_order", () => {
+    const lineas = [lin("a", 0, 3), lin("b", 1, 1)];
+    expect(lineasConUnidadesPendientes(lineas, [{ display_order: 0, quantity: 2 }, { display_order: 0, quantity: 1 }, { display_order: 1, quantity: 1 }])).toEqual([]);
+  });
+  it("una parte borrada deja solo la diferencia", () => {
+    const lineas = [lin("a", 0, 3), lin("b", 1, 1)];
+    expect(lineasConUnidadesPendientes(lineas, [{ display_order: 0, quantity: 2 }, { display_order: 1, quantity: 1 }])).toEqual([
+      lin("a", 0, 1),
+    ]);
+  });
+  it("sin ninguna instalación, todo pendiente; un item sin cantidad cubre la línea", () => {
+    const lineas = [lin("a", 0, 3)];
+    expect(lineasConUnidadesPendientes(lineas, [])).toEqual([lin("a", 0, 3)]);
+    expect(lineasConUnidadesPendientes(lineas, [{ display_order: 0, quantity: null }])).toEqual([]);
   });
 });

@@ -2127,41 +2127,30 @@ export async function completeInstallation(input: unknown) {
 
   // Persistir service_start_date en el contrato (fecha de inicio del servicio).
   // Si es hoy o pasada → activar; si es futura → dejar en signed (lo activará el cron).
-  // Varias direcciones (bloque B.3.3): si el contrato YA tiene otra
-  // instalación normal completada, la activación, la fecha de servicio y los
-  // mantenimientos ya los disparó aquella; esta no los vuelve a tocar (ni
-  // mueve service_start_date ni duplica visitas). Con una sola instalación
-  // nunca hay otra completada y todo sigue como hoy. Ante error de lectura,
-  // también lo de hoy.
-  let yaActivadoPorOtra = false;
-  if (i.contract_id) {
-    const { otraInstalacionCompletada } = await import(
-      "@/modules/contracts/instalaciones-por-direccion-servidor"
-    );
-    yaActivadoPorOtra = await otraInstalacionCompletada(admin, i.contract_id, parsed.id);
-  }
-  // Mantenimiento por máquina: la serie de cada máquina se ancla al inicio
-  // del contrato (service_start_date). En estos contratos, si otra
-  // instalación normal ya está completada (con o sin reparto por dirección),
-  // esta no mueve la fecha de inicio: moverla desplazaría el calendario de
-  // las máquinas ya instaladas y crearía visitas duplicadas.
+  // Auditoría 2026-12-03:
+  //  · I2: con el contrato en pending_data también se escribe la fecha, SIN
+  //    activarlo; al promoverlo a signed se activa (activarContratoSiYaInstalado).
+  //  · I3: en contratos con varias instalaciones (reparto «por dirección» o
+  //    mantenimiento por máquina) solo la PRIMERA que cierra fija la fecha,
+  //    activa y programa: UPDATE condicional (service_start_date is null) en
+  //    vez de leer las otras instalaciones (dos cierres a la vez se veían
+  //    mutuamente completados y ninguno activaba). Las siguientes no mueven la
+  //    fecha (desplazaría el calendario de las máquinas ya instaladas). En los
+  //    contratos de siempre, todo igual que hoy.
   let porMaquina = false;
+  let varias = false;
   if (i.contract_id) {
     const { caminoDeContrato } = await import("@/modules/mant-por-maquina/datos");
     porMaquina = (await caminoDeContrato(admin, i.contract_id)) === "por_maquina";
-    if (porMaquina && !yaActivadoPorOtra) {
-      const { instalacionesDelContrato } = await import(
-        "@/modules/contracts/instalaciones-por-direccion-servidor"
-      );
-      const { hayOtraInstalacionCompletada } = await import(
-        "@/modules/contracts/instalaciones-por-direccion"
-      );
-      const filas = await instalacionesDelContrato(admin, i.contract_id);
-      yaActivadoPorOtra = filas ? hayOtraInstalacionCompletada(filas, parsed.id) : false;
-    }
+    const { leerRepartoDeContrato } = await import(
+      "@/modules/contracts/instalaciones-por-direccion-servidor"
+    );
+    const porDireccion =
+      (await leerRepartoDeContrato(admin, i.contract_id).catch(() => null)) === "por_direccion";
+    varias = porMaquina || porDireccion;
   }
   let mantProgramado = false;
-  if (i.contract_id && !yaActivadoPorOtra) {
+  if (i.contract_id) {
     // Respuesta 1 de Mario (2026-12-02): la fecha de inicio acordada por el
     // comercial (contracts.fecha_inicio_acordada) MANDA. Si es anterior al
     // día de instalación, el contrato cuenta como activo desde esa fecha; si
@@ -2190,22 +2179,19 @@ export async function completeInstallation(input: unknown) {
       indicada: parsed.service_start_date ?? null,
       hoy: todayIso,
     });
-    const startIso = inicio.fecha;
-    const isFuture = !inicio.activarYa;
 
-    const update: Record<string, unknown> = { service_start_date: startIso };
-    if (!isFuture) update.status = "active";
-
-    const { data: updated } = await admin
-      .from("contracts")
-      .update(update)
-      .eq("id", i.contract_id)
-      .in("status", ["signed", "active"])
-      .select("id, status");
-    const wasActivatedNow =
-      !isFuture &&
-      ((updated ?? []) as Array<{ id: string; status: string }>).some((r) => r.status === "active");
-    if (wasActivatedNow) {
+    const { escribirInicioAlCerrarInstalacion } = await import(
+      "@/modules/contracts/activacion-al-instalar-servidor"
+    );
+    const r = await escribirInicioAlCerrarInstalacion(admin, {
+      contractId: i.contract_id,
+      companyId: session.company_id!,
+      installationId: parsed.id,
+      startIso: inicio.fecha,
+      activarYa: inicio.activarYa,
+      varias,
+    });
+    if (r.activado) {
       await autoScheduleMaintenanceForContract(i.contract_id);
       mantProgramado = true;
     }

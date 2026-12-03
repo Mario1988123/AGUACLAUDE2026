@@ -908,6 +908,7 @@ export default async function ContractDetailPage({
         <InstalacionesPorDireccionCard
           grupos={porDireccion.grupos}
           lineasSinInstalacion={porDireccion.lineasSinInstalacion}
+          unidadesSinInstalacion={porDireccion.unidadesSinInstalacion}
         />
       )}
 

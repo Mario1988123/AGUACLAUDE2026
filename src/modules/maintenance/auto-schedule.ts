@@ -225,7 +225,7 @@ async function programarPorMaquina(
 
   const { data: existing, error: errExisting } = await a
     .from("maintenance_jobs")
-    .select("customer_equipment_id, scheduled_at, original_scheduled_at")
+    .select("customer_equipment_id, scheduled_at, original_scheduled_at, kind")
     .eq("company_id", c.company_id)
     .in("customer_equipment_id", filas.map((f) => f.id))
     .in("status", ESTADOS_VIVOS_O_HECHOS);

@@ -2,7 +2,9 @@
 
 // Guardar la elección 17.2 del asistente (contracts.reparto_instalacion).
 // Acción NUEVA y aditiva: lo clásico nunca la llama. Solo escribe con el
-// interruptor multi_direccion encendido, el contrato sin firmar y, para
+// interruptor multi_direccion encendido, el contrato sin firmar (estado sin
+// firmar Y signed_at nulo: pending_data puede llegar ya firmado, y cambiar el
+// reparto entonces desactivaría las guardas de las instalaciones) y, para
 // 'por_direccion', con las líneas del contrato en dos o más direcciones.
 
 import { z } from "zod";
@@ -35,13 +37,13 @@ export async function guardarRepartoInstalacionSafeAction(
     const db = (await createClient()) as any;
     const { data, error } = await db
       .from("contracts")
-      .select("id, status, created_by, assigned_user_id")
+      .select("id, status, signed_at, created_by, assigned_user_id")
       .eq("id", id)
       .eq("company_id", session.company_id)
       .is("deleted_at", null)
       .maybeSingle();
     if (error) throw new Error(error.message);
-    const c = data as { status: string; created_by: string | null; assigned_user_id: string | null } | null;
+    const c = data as { status: string; signed_at: string | null; created_by: string | null; assigned_user_id: string | null } | null;
     if (!c) return { ok: false, error: "No se encontró el contrato o no tienes acceso a él." };
     const { resolveVisibleUserIds } = await import("@/shared/lib/auth/role-scope");
     const visibles = await resolveVisibleUserIds(session);
@@ -51,7 +53,7 @@ export async function guardarRepartoInstalacionSafeAction(
         (c.assigned_user_id && visibles.includes(c.assigned_user_id));
       if (!enAlcance) return { ok: false, error: "No se encontró el contrato o no tienes acceso a él." };
     }
-    if (!SIN_FIRMAR.includes(c.status)) {
+    if (!SIN_FIRMAR.includes(c.status) || c.signed_at) {
       return { ok: false, error: "El contrato ya está firmado: las instalaciones ya se crearon." };
     }
 
@@ -78,6 +80,7 @@ export async function guardarRepartoInstalacionSafeAction(
       .eq("id", id)
       .eq("company_id", session.company_id)
       .in("status", SIN_FIRMAR)
+      .is("signed_at", null)
       .select("id");
     if (r.error) throw new Error(r.error.message);
     if (!r.data?.length) return { ok: false, error: "No se pudo guardar cómo se instala." };
