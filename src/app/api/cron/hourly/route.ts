@@ -189,6 +189,21 @@ export async function GET(req: NextRequest) {
     tracker.error("resumen-diario", e);
   }
 
+  // Pruebas gratuitas atascadas (Mario 2026-12-04): a la misma hora, aviso al
+  // admin con el número y enlace a /pruebas-gratuitas/atascadas. Solo si el
+  // número cambió desde el último aviso o pasó una semana.
+  let avisoAtascadas: Record<string, number> | null = null;
+  try {
+    const { madridParts } = await import("@/shared/lib/format-date");
+    const { HORA_RESUMEN_DIARIO } = await import("@/modules/notifications/resumen-diario");
+    if (madridParts(new Date()).hour === HORA_RESUMEN_DIARIO) {
+      const { avisarPruebasAtascadas } = await import("@/modules/free-trials/aviso-atascadas-servidor");
+      avisoAtascadas = await avisarPruebasAtascadas(admin, enServicio.ids);
+    }
+  } catch (e) {
+    tracker.error("aviso-atascadas", e);
+  }
+
   // Vigilante de crons (superauditoría 2026-12-03, I6): compara cron_runs con
   // los horarios de vercel.json y avisa al superadmin de los que no se han
   // ejecutado, se quedaron sin terminar o terminaron con errores.
@@ -205,6 +220,7 @@ export async function GET(req: NextRequest) {
   const stats = {
     vigilante,
     resumen_diario: resumenDiario,
+    aviso_atascadas: avisoAtascadas,
     avisos_pruebas: avisosPruebas,
     punches_closed: punchesClosed,
     notified_users: notifiedUsers,

@@ -11,8 +11,22 @@
  */
 
 export const DIAS_CADUCIDAD_VALORACION = 30;
-/** [decide] Como mucho una petición por cliente cada 30 días (instalación + mantenimiento seguidos = 1 correo). */
-export const DIAS_ENTRE_PETICIONES = 30;
+/**
+ * Mínimo de días entre dos peticiones al mismo cliente. Mario 2026-12-04: se
+ * pide tras CADA servicio (instalación y mantenimiento), así que por defecto
+ * 0 = sin tope. La empresa puede poner un tope en /configuracion/valoraciones
+ * (company_settings.valoracion_dias_entre_peticiones).
+ */
+export const DIAS_ENTRE_PETICIONES = 0;
+export const OPCIONES_DIAS_ENTRE_PETICIONES = [0, 7, 15, 30] as const;
+const MAX_DIAS_ENTRE_PETICIONES = 365;
+
+/** Valor guardado/recibido → días enteros entre 0 y 365 (0 si no es válido). */
+export function normalizarDiasEntrePeticiones(v: unknown): number {
+  const n = typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN;
+  if (!Number.isFinite(n) || n < 0) return DIAS_ENTRE_PETICIONES;
+  return Math.min(MAX_DIAS_ENTRE_PETICIONES, Math.floor(n));
+}
 export const MAX_REFERIDOS_POR_VALORACION = 3;
 export const NOTA_MINIMA_RESENA = 4;
 export const NOTA_MAXIMA_AVISO = 2;

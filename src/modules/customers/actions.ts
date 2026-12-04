@@ -768,6 +768,17 @@ async function crearCliente(
         })
         .eq("id", parsed.source_lead_id)
         .eq("company_id", session.company_id);
+      // IBAN del lead (Mario 2026-12-04) → cuenta bancaria del cliente. Nunca lanza.
+      {
+        const { pasarIbanLeadACliente } = await import("@/modules/leads/iban-lead-servidor");
+        await pasarIbanLeadACliente(admin, {
+          companyId: session.company_id,
+          leadId: parsed.source_lead_id,
+          customerId: newId,
+          userId: session.user_id,
+          titular: null,
+        });
+      }
       // Mover direcciones del lead al customer (UPDATE directo con admin —
       // el RPC vive en schema `app` y no siempre es accesible vía REST).
       await admin

@@ -16,7 +16,7 @@ export const metadata: Metadata = {
   description: "Cómo trata Hidromanager los datos personales.",
 };
 
-const ACTUALIZADA = "3 de diciembre de 2026";
+const ACTUALIZADA = "4 de diciembre de 2026";
 
 function Seccion({ titulo, children }: { titulo: string; children: React.ReactNode }) {
   return (
@@ -111,6 +111,18 @@ export default function PrivacidadPage() {
             6 meses (se guarda solo a quién y cuándo se envió) y los registros de errores de la
             aplicación, a los 12 meses.
           </p>
+          <ul className="list-disc space-y-1 pl-5">
+            <li>
+              Pruebas gratuitas que no acaban en venta: la firma y el DNI de quien firmó se borran a los
+              12 meses de cerrarse la prueba. El resto de la prueba se conserva.
+            </li>
+            <li>Fichajes: la ubicación se guarda 4 años; después se borra y queda solo la hora.</li>
+            <li>Chat interno: los mensajes, con sus notas de voz y adjuntos, se borran a los 2 años.</li>
+            <li>
+              Contactos comerciales que no llegan a ser clientes: se conservan para la empresa, pero el
+              comercial que los llevaba deja de verlos.
+            </li>
+          </ul>
         </Seccion>
 
         <Seccion titulo="Tus derechos y cómo borrar tu cuenta">

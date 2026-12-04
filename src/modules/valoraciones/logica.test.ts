@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  normalizarDiasEntrePeticiones,
   esValoracionPositiva,
   estadoEnlace,
   necesitaAvisoOficina,
@@ -83,5 +84,17 @@ describe("valoraciones: configuración y trabajos", () => {
     expect(trabajoValorable("installation", "free_trial")).toBe(false);
     expect(trabajoValorable("installation", "relocation")).toBe(false);
     expect(trabajoValorable("maintenance")).toBe(true);
+  });
+});
+
+describe("normalizarDiasEntrePeticiones", () => {
+  it("0 por defecto y entero entre 0 y 365", () => {
+    expect(normalizarDiasEntrePeticiones(undefined)).toBe(0);
+    expect(normalizarDiasEntrePeticiones(null)).toBe(0);
+    expect(normalizarDiasEntrePeticiones("30")).toBe(30);
+    expect(normalizarDiasEntrePeticiones(-3)).toBe(0);
+    expect(normalizarDiasEntrePeticiones(7.8)).toBe(7);
+    expect(normalizarDiasEntrePeticiones(9999)).toBe(365);
+    expect(normalizarDiasEntrePeticiones("abc")).toBe(0);
   });
 });

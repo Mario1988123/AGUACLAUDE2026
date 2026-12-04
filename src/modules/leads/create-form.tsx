@@ -8,6 +8,8 @@ import { Input } from "@/shared/ui/input";
 import { Label } from "@/shared/ui/label";
 import { notify } from "@/shared/hooks/use-toast";
 import { AVISO_IBAN_EN_NOTAS, contieneIban } from "@/shared/lib/validations/datos-sensibles";
+import { checkIbanLive } from "@/shared/lib/validations/iban-partial";
+import { IbanInput } from "@/shared/components/iban-input";
 import { createLeadAction } from "./actions";
 import { pedirAvisosEnBuenMomento } from "@/modules/notifications/peticion-avisos";
 import { LEAD_POTENTIAL } from "./schemas";
@@ -55,6 +57,8 @@ export function LeadCreateForm({ origenesPropios = [] }: { origenesPropios?: Ori
   const [origin, setOrigin] = useState("other");
   const [potential, setPotential] = useState("unknown");
   const [notes, setNotes] = useState("");
+  // IBAN opcional (Mario 2026-12-04): se guarda aparte y solo lo ve entero el admin.
+  const [iban, setIban] = useState("");
 
   // Paso 3 — dirección con geolocalización + campos de portal/piso/puerta
   const [streetType, setStreetType] = useState<StreetType>("calle");
@@ -203,6 +207,11 @@ export function LeadCreateForm({ origenesPropios = [] }: { origenesPropios?: Ori
       setStep(2);
       return;
     }
+    if (iban && checkIbanLive(iban).state !== "valid") {
+      notify.warning("IBAN no válido", "Corrígelo o déjalo vacío: es opcional.");
+      setStep(1);
+      return;
+    }
     const fd = new FormData();
     fd.set("party_kind", partyKind);
     const autonomo = partyKind === "company" && isAutonomo;
@@ -227,6 +236,7 @@ export function LeadCreateForm({ origenesPropios = [] }: { origenesPropios?: Ori
     fd.set("origen_id", origenLeido.origen_id ?? "");
     fd.set("potential", potential);
     fd.set("notes", notes);
+    fd.set("iban", iban);
     // I1: el servidor tapa el IBAN de las notas; aquí solo se avisa.
     if (contieneIban(notes)) notify.warning("Número de cuenta tapado en las notas", AVISO_IBAN_EN_NOTAS);
     fd.set("address_street_type", streetType);
@@ -469,6 +479,14 @@ export function LeadCreateForm({ origenesPropios = [] }: { origenesPropios?: Ori
                 rows={3}
                 className="w-full rounded-xl border border-input bg-background p-3 text-base md:text-sm"
               />
+            </div>
+            <div className="mt-3 space-y-2">
+              <Label htmlFor="lead-iban">IBAN (opcional)</Label>
+              <IbanInput id="lead-iban" value={iban} onChange={setIban} />
+              <p className="text-xs text-muted-foreground">
+                Se guarda aparte de las notas: el resto del equipo lo ve tapado. Al convertir el lead pasa a la cuenta del
+                cliente.
+              </p>
             </div>
           </div>
         </div>

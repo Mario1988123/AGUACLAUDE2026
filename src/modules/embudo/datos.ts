@@ -19,7 +19,10 @@ import {
 /**
  * Datos del embudo (E1, 2026-12-04). Consultas en servidor con cliente admin
  * y filtro de empresa EXPLÍCITO; el alcance lo decide `alcanceEmbudo`:
- *  · admin, director comercial y superadmin → toda la empresa;
+ *  · admin y superadmin → toda la empresa;
+ *  · director comercial → SU EQUIPO (Mario 2026-12-04): él y los comerciales
+ *    que dependen de él en `team_assignments` (Configuración → Usuarios →
+ *    Equipos), igual que `resolveVisibleUserIds`;
  *  · comercial y teleoperador → solo sus leads (los que tiene asignados).
  * Todo paginado con fetchAllRows (PostgREST corta a 1.000 filas).
  */
@@ -27,16 +30,19 @@ import {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = any;
 
-export type AlcanceEmbudo = { tipo: "empresa" } | { tipo: "propio"; userId: string } | null;
+export type AlcanceEmbudo =
+  | { tipo: "empresa" }
+  | { tipo: "equipo"; directorId: string }
+  | { tipo: "propio"; userId: string }
+  | null;
 
 export function alcanceEmbudo(session: SessionClaims): AlcanceEmbudo {
   if (!session.company_id && !session.is_superadmin) return null;
-  if (
-    session.is_superadmin ||
-    session.roles.includes("company_admin") ||
-    session.roles.includes("commercial_director")
-  ) {
+  if (session.is_superadmin || session.roles.includes("company_admin")) {
     return { tipo: "empresa" };
+  }
+  if (session.roles.includes("commercial_director")) {
+    return { tipo: "equipo", directorId: session.user_id };
   }
   if (session.roles.includes("sales_rep") || session.roles.includes("telemarketer")) {
     return { tipo: "propio", userId: session.user_id };
@@ -58,9 +64,23 @@ async function porTrozos<T>(ids: string[], leer: (trozo: string[]) => Promise<T[
   return out;
 }
 
+/** Director + los miembros vigentes de su equipo (team_assignments). */
+async function idsDelEquipo(admin: Admin, companyId: string, directorId: string): Promise<string[]> {
+  const { data, error } = await admin
+    .from("team_assignments")
+    .select("member_user_id")
+    .eq("company_id", companyId)
+    .eq("manager_user_id", directorId)
+    .is("revoked_at", null);
+  if (error) throw new Error(`team_assignments: ${error.message}`);
+  const miembros = ((data ?? []) as Array<{ member_user_id: string }>).map((r) => r.member_user_id);
+  return [...new Set([directorId, ...miembros])];
+}
+
 export async function leerEmbudo(companyId: string, alcance: Exclude<AlcanceEmbudo, null>, periodo: Periodo): Promise<DatosEmbudo> {
   const admin: Admin = createAdminClient();
   const { desdeIso, hastaIso } = limitesIso(periodo);
+  const equipo = alcance.tipo === "equipo" ? await idsDelEquipo(admin, companyId, alcance.directorId) : null;
 
   type FilaLead = {
     id: string;
@@ -81,6 +101,7 @@ export async function leerEmbudo(companyId: string, alcance: Exclude<AlcanceEmbu
         .gte("created_at", desdeIso)
         .lt("created_at", hastaIso);
       if (alcance.tipo === "propio") q = q.eq("assigned_user_id", alcance.userId);
+      if (equipo) q = q.in("assigned_user_id", equipo);
       return q.order("created_at", { ascending: true }).order("id", { ascending: true }).range(from, to);
     },
     { maxRows: 50_000, label: "embudo-leads" },

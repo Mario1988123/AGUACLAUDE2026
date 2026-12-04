@@ -35,7 +35,7 @@ const SECTIONS = [
   { href: "/configuracion/horarios", label: "Horarios y vacaciones", icon: "Clock", desc: "Jornada laboral y días por usuario" },
   { href: "/configuracion/festivos", label: "Calendario laboral", icon: "Calendar", desc: "Festivos nacionales y locales" },
   { href: "/configuracion/usuarios", label: "Usuarios", icon: "Users", desc: "Equipo, roles y permisos" },
-  { href: "/configuracion/registro-sensible", label: "Registro de acciones sensibles", icon: "ShieldAlert", desc: "Quién exporta datos, ve un IBAN completo o entra como soporte, con IP" },
+  { href: "/configuracion/registro-sensible", label: "Registro de acciones sensibles", icon: "ShieldAlert", desc: "Quién exporta datos o ve un IBAN completo, con IP" },
   { href: "/configuracion/agenda", label: "Agenda", icon: "Calendar", desc: "Horario, tolerancias y tipos de evento" },
   { href: "/configuracion/zonas", label: "Zonas y rutas", icon: "Route", desc: "Zonas por CP → días + límites de agenda para fechas al cliente" },
   { href: "/configuracion/almacenes", label: "Almacenes", icon: "Warehouse", desc: "Almacenes, furgonetas y stock" },

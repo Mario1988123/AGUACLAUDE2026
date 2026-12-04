@@ -1,5 +1,11 @@
 import { Pagination } from "@/shared/components/pagination";
-import { ACCIONES_SENSIBLES, ETIQUETA_ACCION, describirDetalle, esAccionSensible } from "./logica";
+import {
+  ACCIONES_SENSIBLES,
+  ETIQUETA_ACCION,
+  describirDetalle,
+  esAccionSensible,
+  type AccionSensible,
+} from "./logica";
 import { FILAS_POR_PAGINA, type FilaRegistroSensible } from "./consulta";
 
 /**
@@ -31,6 +37,7 @@ export function TablaRegistroSensible({
   accion,
   pagina,
   conEmpresa,
+  acciones = ACCIONES_SENSIBLES,
 }: {
   basePath: string;
   filas: FilaRegistroSensible[];
@@ -40,6 +47,8 @@ export function TablaRegistroSensible({
   accion: string | null;
   pagina: number;
   conEmpresa: boolean;
+  /** Acciones que se ofrecen en el filtro (el admin de empresa no ve «Entrar como»). */
+  acciones?: readonly AccionSensible[];
 }) {
   return (
     <div className="space-y-4">
@@ -74,7 +83,7 @@ export function TablaRegistroSensible({
             className="h-11 rounded-xl border border-input bg-background px-3 text-base md:text-sm"
           >
             <option value="">Todas</option>
-            {ACCIONES_SENSIBLES.map((a) => (
+            {acciones.map((a) => (
               <option key={a} value={a}>
                 {ETIQUETA_ACCION[a]}
               </option>

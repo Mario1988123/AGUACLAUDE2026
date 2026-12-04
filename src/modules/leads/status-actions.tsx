@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import { Phone, X } from "lucide-react";
 import { Button } from "@/shared/ui/button";
 import { Label } from "@/shared/ui/label";
@@ -18,13 +19,16 @@ import type { LeadStatus } from "./types";
 interface Props {
   leadId: string;
   currentStatus: LeadStatus;
+  /** El comercial deja de ver el lead al perderlo (Mario 2026-12-04): vuelve al listado. */
+  volverAlPerder?: boolean;
 }
 
 /**
  * Botones inline (size="sm") para que entren en la toolbar del header.
  * Estados terminales (lost / converted) → no renderiza nada.
  */
-export function LeadStatusActions({ leadId, currentStatus }: Props) {
+export function LeadStatusActions({ leadId, currentStatus, volverAlPerder = false }: Props) {
+  const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [showLost, setShowLost] = useState(false);
   const [lostReason, setLostReason] = useState("");
@@ -57,6 +61,7 @@ export function LeadStatusActions({ leadId, currentStatus }: Props) {
       notify.success("Marcado como venta perdida");
       setShowLost(false);
       setLostReason("");
+      if (volverAlPerder) router.push("/leads");
     });
   }
 

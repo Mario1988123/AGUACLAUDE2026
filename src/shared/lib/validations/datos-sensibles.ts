@@ -188,6 +188,20 @@ export function notasSinIban<T extends string | null | undefined>(notas: T): T {
   return enmascararIbans(notas).texto as T;
 }
 
+/**
+ * Primer IBAN VÁLIDO (dígito de control correcto) escrito en un texto, en
+ * compacto y mayúsculas, o null. Sirve para rescatar el IBAN que el comercial
+ * apunta en las notas del lead antes de taparlo (Mario 2026-12-04). Las CCC
+ * de 20 dígitos y los IBAN con errata no se rescatan: no se guarda un dato
+ * bancario que no cuadra.
+ */
+export function primerIbanValido(texto: string | null | undefined): string | null {
+  for (const h of detectarIbans(texto)) {
+    if (h.tipo === "iban" && validateIBAN(h.compacto)) return h.compacto;
+  }
+  return null;
+}
+
 /** Aviso único para todos los formularios con notas libres. */
 export const AVISO_IBAN_EN_NOTAS =
   "Hemos tapado el número de cuenta que había en las notas: allí lo ve cualquiera con acceso a la ficha. " +

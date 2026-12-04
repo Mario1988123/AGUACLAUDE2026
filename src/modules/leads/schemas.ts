@@ -96,6 +96,9 @@ export const leadCreateSchema = z
       .default(""),
     potential: z.enum(LEAD_POTENTIAL).default("unknown"),
     notes: z.string().optional().default(""),
+    // IBAN opcional (Mario 2026-12-04): se valida en la acción y se guarda
+    // aparte (lead_datos_bancarios), nunca en la fila del lead.
+    iban: z.string().optional().default(""),
     // Dirección principal opcional al crear lead
     address_street_type: z.string().optional().default("calle"),
     address_street: z.string().optional().default(""),

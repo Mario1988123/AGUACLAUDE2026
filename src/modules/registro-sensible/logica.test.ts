@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  accionesVisibles,
   contarFilasCsv,
   describirDetalle,
   detalleSeguro,
@@ -47,7 +48,16 @@ describe("describirDetalle", () => {
       "Cliente: abc · cuenta …1234",
     );
     expect(describirDetalle("entrar_como", { destino: "Lara" })).toBe("Como: Lara");
+    expect(describirDetalle("iban_revelado", { lead: "l1", iban_final: "9876" })).toBe("Lead: l1 · cuenta …9876");
     expect(describirDetalle("desconocida", {})).toBe("");
+  });
+});
+
+describe("accionesVisibles", () => {
+  it("el admin de empresa no ve «Entrar como»; el superadmin sí", () => {
+    expect(accionesVisibles(false)).not.toContain("entrar_como");
+    expect(accionesVisibles(false)).toContain("iban_revelado");
+    expect(accionesVisibles(true)).toContain("entrar_como");
   });
 });
 

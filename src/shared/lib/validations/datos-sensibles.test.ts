@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  primerIbanValido,
   contieneIban,
   detectarDocumentosIdentidad,
   detectarIbans,
@@ -84,5 +85,18 @@ describe("detectarDocumentosIdentidad", () => {
   it("descarta letras de control incorrectas y números pegados", () => {
     expect(detectarDocumentosIdentidad("12345678A")).toHaveLength(0);
     expect(detectarDocumentosIdentidad("REF912345678Z")).toHaveLength(0);
+  });
+});
+
+describe("primerIbanValido", () => {
+  it("rescata el primer IBAN válido de las notas", () => {
+    expect(primerIbanValido("Pagará por banco: ES91 2100 0418 4502 0005 1332, llamar")).toBe(
+      "ES9121000418450200051332",
+    );
+  });
+  it("ignora el IBAN con errata y la CCC suelta", () => {
+    expect(primerIbanValido("ES91 2100 0418 4502 0005 1333")).toBeNull();
+    expect(primerIbanValido("sin cuenta")).toBeNull();
+    expect(primerIbanValido(null)).toBeNull();
   });
 });

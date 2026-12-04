@@ -951,6 +951,22 @@ export async function GET(req: NextRequest) {
     tracker.error("error_reports purge failed", e);
   }
 
+  // Plazos de conservación (Mario 2026-12-04): firmas y DNI de pruebas sin
+  // venta a los 12 meses, ubicación de fichajes a los 4 años y mensajes del
+  // chat a los 2 años. Por empresa, en lotes, idempotente; deja un evento
+  // rgpd.purga_conservacion por empresa con lo purgado.
+  let purgasConservacion: Record<string, unknown> | null = null;
+  try {
+    const { purgarPlazosConservacion } = await import("@/modules/conservacion/purgas-servidor");
+    const r = await purgarPlazosConservacion(admin, {
+      fueraDeTiempo: () => fueraDeTiempo("purgas-conservacion"),
+    });
+    purgasConservacion = { ...r };
+    if (r.errores > 0) tracker.error("purgas-conservacion", new Error(`${r.errores} pasos con error`));
+  } catch (e) {
+    tracker.error("purgas-conservacion", e);
+  }
+
   // ============================================================================
   // ============================================================================
   // FASE 2 — Automatizaciones cross-módulo
@@ -1605,6 +1621,7 @@ export async function GET(req: NextRequest) {
     mailing_purged: mailingPurged,
     email_outbox_purged: outboxPurged,
     error_reports_purged: errorReportsPurged,
+    purgas_conservacion: purgasConservacion,
     phase2,
     monthly_invoicing: monthlyInvoicing,
     sales_reconcile: salesReconcile,

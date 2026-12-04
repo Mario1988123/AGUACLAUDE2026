@@ -7,6 +7,9 @@
 --   1) Clientes con un IBAN en las notas que NO está en customer_bank_accounts:
 --      lo da de alta allí (sin validar, principal solo si no tiene otra cuenta).
 --   2) Leads ya convertidos: lo mismo, en la ficha del cliente resultante.
+--   2b) Leads SIN convertir (Mario 2026-12-04): el IBAN pasa al campo nuevo
+--      del lead (tabla lead_datos_bancarios) si aún no tiene uno. Al
+--      convertirlo en cliente, la app lo pasa a su cuenta bancaria.
 --   3) Tapa el IBAN en las notas de leads y clientes (4+4: «ES91 **** 1332")
 --      y deja intacto el resto del texto. Misma máscara que la app
 --      (src/shared/lib/validations/datos-sensibles.ts).
@@ -24,10 +27,12 @@
 --   · DNI/NIE en notas (formato): 2 leads y 1 cliente. NO se tocan (pueden
 --     ser datos de contacto legítimos); solo se cuentan.
 --
--- Ojo: los 9 leads sin convertir pierden el IBAN completo (no hay dónde
--- guardarlo en un lead). Se pedirá al firmar el contrato. Si Mario prefiere
--- conservarlos hasta la conversión, comentar el UPDATE de leads del paso 3 y
--- añadir «and converted_to_customer_id is not null».
+-- ORDEN (2026-12-04): PRIMERO la migración
+--   supabase/migrations/20261204130000_iban_lead_registro_soporte_valoraciones.sql
+-- (crea lead_datos_bancarios) y DESPUÉS este script. Si la tabla no existe,
+-- el script se detiene antes de tocar nada.
+-- Recuento del 04-12-2026: 9 leads sin convertir con IBAN en notas (ninguno
+-- borrado) → 9 filas esperadas en lead_datos_bancarios.
 -- =============================================================================
 
 -- 0) RECUENTO PREVIO (solo lectura) ------------------------------------------
@@ -41,12 +46,25 @@ where notes ~* '(^|[^0-9a-z])es[ .-]?[0-9]{2}([ .-]?[0-9]){20}([^0-9]|$)'
    or notes ~ '(^|[^0-9A-Za-z])BE[0-9]{2}([ .-]?[0-9]){12}([^0-9A-Za-z]|$)'
    or notes ~ '(^|[^0-9A-Za-z])IE[0-9]{2}([ .-]?[A-Z0-9]){18}([^0-9A-Za-z]|$)'
 union all
+select 'leads sin convertir (IBAN -> lead_datos_bancarios)', count(*)
+from public.leads
+where converted_to_customer_id is null
+  and notes ~* '(^|[^0-9a-z])es[ .-]?[0-9]{2}([ .-]?[0-9]){20}([^0-9]|$)'
+union all
 select 'dni_nie_en_notas (no se toca)', count(*) from (
   select notes from public.leads union all select notes from public.customers
 ) n
 where notes ~* '(^|[^0-9a-z])([xyz][ -]?[0-9]{7}|[0-9]{8})[ -]?[a-z]([^0-9a-z]|$)';
 
 begin;
+
+-- La tabla del IBAN del lead tiene que existir (migración 20261204130000).
+do $$
+begin
+  if to_regclass('public.lead_datos_bancarios') is null then
+    raise exception 'Falta aplicar la migración 20261204130000 (lead_datos_bancarios): no se toca nada';
+  end if;
+end $$;
 
 -- Extrae el primer IBAN (compacto, en mayúsculas) de un texto de notas.
 create or replace function pg_temp.iban_de_notas(t text) returns text
@@ -103,6 +121,30 @@ select n.customer_id, n.company_id, n.iban,
 from nuevas n;
 -- Esperado hoy: unas 4-5 filas (2 clientes sin cuenta, 1 con otra cuenta y
 -- los 2 leads convertidos cuya cuenta no estaba en el cliente).
+
+-- 2b) Leads sin convertir: el IBAN pasa al campo del lead ---------------------
+insert into public.lead_datos_bancarios (lead_id, company_id, iban)
+select l.id, l.company_id, pg_temp.iban_de_notas(l.notes)
+from public.leads l
+where l.converted_to_customer_id is null
+  and pg_temp.iban_de_notas(l.notes) is not null
+on conflict (lead_id) do nothing;
+-- Esperado hoy: 9 filas.
+
+-- Comprobación: ningún lead sin convertir se queda sin su IBAN.
+do $$
+declare
+  perdidos int;
+begin
+  select count(*) into perdidos
+  from public.leads l
+  where l.converted_to_customer_id is null
+    and pg_temp.iban_de_notas(l.notes) is not null
+    and not exists (select 1 from public.lead_datos_bancarios b where b.lead_id = l.id);
+  if perdidos > 0 then
+    raise exception 'Hay % leads sin convertir cuyo IBAN no se ha guardado: se deshace todo', perdidos;
+  end if;
+end $$;
 
 -- 3) Tapar el IBAN en las notas ----------------------------------------------
 update public.customers

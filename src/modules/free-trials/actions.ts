@@ -1120,6 +1120,17 @@ export async function acceptFreeTrialAction(input: {
       } catch (e) {
         console.error("[acceptFreeTrial] migrar direcciones lead→cliente:", e);
       }
+      // IBAN del lead (Mario 2026-12-04) → cuenta bancaria del cliente. Nunca lanza.
+      {
+        const { pasarIbanLeadACliente } = await import("@/modules/leads/iban-lead-servidor");
+        await pasarIbanLeadACliente(admin, {
+          companyId: session.company_id,
+          leadId: l.id,
+          customerId,
+          userId: session.user_id,
+          titular: null,
+        });
+      }
       // Marcar lead convertido y soft-delete (mismo flow que markContractSigned)
       await admin
         .from("leads")

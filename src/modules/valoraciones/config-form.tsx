@@ -7,16 +7,22 @@ import { Label } from "@/shared/ui/label";
 import { notify } from "@/shared/hooks/use-toast";
 import { guardarConfigValoracionAction } from "./config-actions";
 import type { ConfigValoracion } from "./servidor";
+import { OPCIONES_DIAS_ENTRE_PETICIONES } from "./logica";
 
 export function ConfigValoracionForm({ inicial }: { inicial: ConfigValoracion }) {
   const [activa, setActiva] = useState(inicial.activa);
   const [url, setUrl] = useState(inicial.google_resenas_url ?? "");
+  const [dias, setDias] = useState(inicial.dias_entre_peticiones);
   const [pending, startTransition] = useTransition();
 
   function guardar(e: React.FormEvent) {
     e.preventDefault();
     startTransition(async () => {
-      const r = await guardarConfigValoracionAction({ activa, google_resenas_url: url });
+      const r = await guardarConfigValoracionAction({
+        activa,
+        google_resenas_url: url,
+        dias_entre_peticiones: dias,
+      });
       if (!r.ok) {
         notify.error("No se pudo guardar", r.error);
         return;
@@ -43,11 +49,33 @@ export function ConfigValoracionForm({ inicial }: { inicial: ConfigValoracion })
         <span className="text-sm">
           <span className="block font-semibold">Pedir valoración al cerrar instalaciones y mantenimientos</span>
           <span className="block text-xs text-muted-foreground">
-            Se manda un correo con un enlace (una sola respuesta, caduca en 30 días). Como mucho uno por cliente cada
-            30 días. Con nota de 1 o 2 te llega un aviso para llamarle.
+            Se manda un correo con un enlace tras cada servicio (una sola respuesta, caduca en 30 días). Con nota
+            de 1 o 2 te llega un aviso para llamarle.
           </span>
         </span>
       </label>
+      <div className="space-y-1.5">
+        <Label htmlFor="dias-entre">Frecuencia por cliente</Label>
+        <select
+          id="dias-entre"
+          value={String(dias)}
+          disabled={!inicial.disponible || pending}
+          onChange={(e) => setDias(Number(e.target.value))}
+          className="h-11 w-full rounded-xl border border-input bg-background px-3 text-base md:text-sm"
+        >
+          {/* Un valor guardado fuera de la lista (p. ej. 60) se conserva. */}
+          {[...new Set<number>([...OPCIONES_DIAS_ENTRE_PETICIONES, dias])]
+            .sort((a, b) => a - b)
+            .map((d) => (
+              <option key={d} value={d}>
+                {d === 0 ? "Tras cada servicio" : `Como mucho una cada ${d} días`}
+              </option>
+            ))}
+        </select>
+        <p className="text-xs text-muted-foreground">
+          Con «Tras cada servicio», un cliente con instalación y mantenimiento seguidos recibe dos correos.
+        </p>
+      </div>
       <div className="space-y-1.5">
         <Label htmlFor="google-url">Enlace a tus reseñas de Google</Label>
         <Input

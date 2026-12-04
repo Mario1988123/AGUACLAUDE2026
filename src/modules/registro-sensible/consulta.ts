@@ -1,7 +1,7 @@
 import "server-only";
 
 import { createAdminClient } from "@/shared/lib/supabase/admin";
-import { esAccionSensible, type AccionSensible } from "./logica";
+import { ACCIONES_SOLO_SUPERADMIN, esAccionSensible, type AccionSensible } from "./logica";
 
 /**
  * Lectura del registro de acciones sensibles (G6, 2026-12-04). Con cliente
@@ -28,6 +28,8 @@ export interface FiltroRegistro {
   dias: number;
   accion?: string | null;
   pagina: number;
+  /** true = sin las entradas de soporte «Entrar como» (admin de empresa). */
+  ocultarSoporte?: boolean;
 }
 
 export function normalizarFiltro(sp: { dias?: string; accion?: string; page?: string }): {
@@ -56,6 +58,13 @@ export async function listarRegistroSensible(
     .range(ini, ini + FILAS_POR_PAGINA - 1);
   if (f.companyId) q = q.eq("company_id", f.companyId);
   if (f.accion) q = q.eq("accion", f.accion);
+  if (f.ocultarSoporte) {
+    // Mario 2026-12-04: «Entrar como» solo lo ve el superadmin.
+    if (f.accion && (ACCIONES_SOLO_SUPERADMIN as readonly string[]).includes(f.accion)) {
+      return { filas: [], total: 0, disponible: true };
+    }
+    for (const a of ACCIONES_SOLO_SUPERADMIN) q = q.neq("accion", a);
+  }
   const { data, error, count } = await q;
   if (error) {
     // Migración 20261204090000 sin aplicar: la pantalla lo dice en vez de romper.

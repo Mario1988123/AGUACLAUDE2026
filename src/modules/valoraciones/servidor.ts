@@ -11,6 +11,7 @@ import { empresaEstaEnServicio } from "@/shared/lib/empresas/en-servicio";
 import {
   DIAS_CADUCIDAD_VALORACION,
   DIAS_ENTRE_PETICIONES,
+  normalizarDiasEntrePeticiones,
   normalizarUrlResenas,
   textoTrabajo,
   type TipoTrabajo,
@@ -36,6 +37,8 @@ export interface ConfigValoracion {
   disponible: boolean;
   activa: boolean;
   google_resenas_url: string | null;
+  /** Tope por cliente en días; 0 = una petición tras cada servicio. */
+  dias_entre_peticiones: number;
 }
 
 export async function leerConfigValoracion(admin: Admin, companyId: string): Promise<ConfigValoracion> {
@@ -45,21 +48,24 @@ export async function leerConfigValoracion(admin: Admin, companyId: string): Pro
       .select("*")
       .eq("company_id", companyId)
       .maybeSingle();
-    if (error) return { disponible: false, activa: false, google_resenas_url: null };
+    const nada = { disponible: false, activa: false, google_resenas_url: null, dias_entre_peticiones: DIAS_ENTRE_PETICIONES };
+    if (error) return nada;
     const fila = (data ?? null) as Record<string, unknown> | null;
     if (!fila) {
       // Sin fila de ajustes: valen los valores por defecto de la migración.
       const r = await admin.from("company_settings").select("valoracion_activa").limit(1);
-      return { disponible: !r.error, activa: !r.error, google_resenas_url: null };
+      return { disponible: !r.error, activa: !r.error, google_resenas_url: null, dias_entre_peticiones: DIAS_ENTRE_PETICIONES };
     }
-    if (!("valoracion_activa" in fila)) return { disponible: false, activa: false, google_resenas_url: null };
+    if (!("valoracion_activa" in fila)) return nada;
     return {
       disponible: true,
       activa: fila.valoracion_activa !== false,
       google_resenas_url: normalizarUrlResenas(fila.google_resenas_url),
+      // Columna de la migración 20261204130000: sin ella, 0 (tras cada servicio).
+      dias_entre_peticiones: normalizarDiasEntrePeticiones(fila.valoracion_dias_entre_peticiones),
     };
   } catch {
-    return { disponible: false, activa: false, google_resenas_url: null };
+    return { disponible: false, activa: false, google_resenas_url: null, dias_entre_peticiones: DIAS_ENTRE_PETICIONES };
   }
 }
 
@@ -101,18 +107,21 @@ export async function pedirValoracionTrasCierre(
     if (!cfg.activa) return "desactivada";
     if (!(await empresaEstaEnServicio(admin, p.companyId))) return "desactivada";
 
-    // Como mucho un correo por cliente cada DIAS_ENTRE_PETICIONES.
-    const desde = new Date(Date.now() - DIAS_ENTRE_PETICIONES * DIA_MS).toISOString();
-    const { data: recientes, error: errRec } = await admin
-      .from("valoraciones")
-      .select("id")
-      .eq("company_id", p.companyId)
-      .eq("customer_id", p.customerId)
-      .eq("envio_estado", "enviada")
-      .gte("created_at", desde)
-      .limit(1);
-    if (errRec) return tablaNoExiste(errRec.message) ? "no_disponible" : "fallida";
-    if ((recientes ?? []).length > 0) return "reciente";
+    // Mario 2026-12-04: una petición tras CADA servicio. Solo si la empresa
+    // puso un tope (días > 0) se frena la segunda dentro de ese plazo.
+    if (cfg.dias_entre_peticiones > 0) {
+      const desde = new Date(Date.now() - cfg.dias_entre_peticiones * DIA_MS).toISOString();
+      const { data: recientes, error: errRec } = await admin
+        .from("valoraciones")
+        .select("id")
+        .eq("company_id", p.companyId)
+        .eq("customer_id", p.customerId)
+        .eq("envio_estado", "enviada")
+        .gte("created_at", desde)
+        .limit(1);
+      if (errRec) return tablaNoExiste(errRec.message) ? "no_disponible" : "fallida";
+      if ((recientes ?? []).length > 0) return "reciente";
+    }
 
     const { data: cliente } = await admin
       .from("customers")

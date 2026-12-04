@@ -9,8 +9,8 @@ export const dynamic = "force-dynamic";
 
 /**
  * Embudo de ventas (E1, 2026-12-04): lead → prueba → propuesta → contrato, por
- * origen y por comercial. Admin y director comercial ven la empresa; el
- * comercial, solo sus leads.
+ * origen y por comercial. Admin ve la empresa; el director comercial, su
+ * equipo (él y sus comerciales en team_assignments); el comercial, sus leads.
  */
 export default async function EmbudoPage({
   searchParams,
@@ -33,7 +33,12 @@ export default async function EmbudoPage({
         <div>
           <h1 className="text-2xl font-extrabold tracking-tight sm:text-3xl">Embudo de ventas</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            {alcance.tipo === "propio" ? "Tus leads" : "Leads de la empresa"} creados del {fmt(periodo.desde)} al{" "}
+            {alcance.tipo === "propio"
+              ? "Tus leads"
+              : alcance.tipo === "equipo"
+                ? "Leads de tu equipo"
+                : "Leads de la empresa"}{" "}
+            creados del {fmt(periodo.desde)} al{" "}
             {fmt(periodo.hasta)}, y hasta dónde han llegado (aunque sea después).
           </p>
         </div>
@@ -50,7 +55,7 @@ export default async function EmbudoPage({
         filas={filasOrdenadas(resultado.porOrigen, (k) => nombreOrigen.get(k) ?? "Otro")}
       />
 
-      {alcance.tipo === "empresa" && (
+      {alcance.tipo !== "propio" && (
         <TablaEmbudo
           titulo="Por comercial"
           cabecera="Comercial"

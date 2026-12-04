@@ -98,8 +98,18 @@ describe("pedirValoracionTrasCierre", () => {
     expect(correos).toHaveLength(0);
   });
 
-  it("una petición enviada en los últimos 30 días frena la siguiente", async () => {
+  it("por defecto se pide tras cada servicio aunque haya otra reciente (Mario 2026-12-04)", async () => {
     const admin = adminFalso({ company_settings: [ajustes], valoraciones: [{ id: "otra" }], customers: [cliente] });
+    expect(await pedirValoracionTrasCierre(admin, pedir)).toBe("enviada");
+    expect(correos).toHaveLength(1);
+  });
+
+  it("con un tope configurado, una petición reciente frena la siguiente", async () => {
+    const admin = adminFalso({
+      company_settings: [{ ...ajustes, valoracion_dias_entre_peticiones: 30 }],
+      valoraciones: [{ id: "otra" }],
+      customers: [cliente],
+    });
     expect(await pedirValoracionTrasCierre(admin, pedir)).toBe("reciente");
     expect(correos).toHaveLength(0);
   });

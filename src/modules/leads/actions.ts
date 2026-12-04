@@ -23,7 +23,9 @@ import { diasRestantesPrueba, pruebaEstaActiva } from "./prueba-lead";
 import { CAMPOS_EDITABLES_LEAD, elegirCampos } from "@/modules/customers/campos-editables";
 import { comprobarOrigenPropio } from "./origenes-servidor";
 import { LEAD_ORIGIN } from "./schemas";
-import { notasSinIban } from "@/shared/lib/validations/datos-sensibles";
+import { notasSinIban, primerIbanValido } from "@/shared/lib/validations/datos-sensibles";
+import { validateIBAN } from "@/shared/lib/validations/spanish";
+import { esLeadPerdido, veLeadsPerdidos } from "./visibilidad-perdidos";
 
 export async function listLeads(filters?: {
   status?: LeadStatus;
@@ -35,6 +37,8 @@ export async function listLeads(filters?: {
   const { resolveVisibleUserIds, isLevel1 } = await import("@/shared/lib/auth/role-scope");
   const visibleUserIds = await resolveVisibleUserIds(session);
   if (visibleUserIds && visibleUserIds.length === 0) return [];
+  // Leads perdidos (Mario 2026-12-04): el comercial no los ve; admin y directores sí.
+  if (esLeadPerdido(filters?.status) && !veLeadsPerdidos(session)) return [];
 
   const supabase = await createClient();
 
@@ -378,6 +382,14 @@ export async function createLeadAction(formData: FormData) {
   }
   const originFinal = origenId ? "other" : parsed.origin;
 
+  // IBAN (Mario 2026-12-04): el del campo o, si no, el primero válido que el
+  // comercial haya escrito en las notas (luego se tapa en la nota).
+  const ibanCampo = (parsed.iban ?? "").replace(/[\s.-]/g, "").toUpperCase();
+  if (ibanCampo && !validateIBAN(ibanCampo)) {
+    return { ok: false as const, error: "IBAN no válido: revisa los dígitos." };
+  }
+  const ibanLead = ibanCampo || primerIbanValido(parsed.notes);
+
   const supabase = await createClient();
   const isLevel3 = session.roles.includes("sales_rep") || session.roles.includes("telemarketer");
   const insertPayload: Record<string, unknown> = {
@@ -433,6 +445,21 @@ export async function createLeadAction(formData: FormData) {
   const { data, error } = res;
   if (error) throw error;
   const newId = (data as { id: string }).id;
+
+  if (ibanLead) {
+    try {
+      const { guardarIbanLead } = await import("./iban-lead-servidor");
+      await guardarIbanLead(createAdminClient(), {
+        companyId: session.company_id,
+        leadId: newId,
+        iban: ibanLead,
+        userId: session.user_id,
+      });
+    } catch (e) {
+      // El lead ya está creado: no se pierde el alta por el IBAN.
+      console.error("[createLead] IBAN:", e instanceof Error ? e.message : e);
+    }
+  }
 
   // Si rellenó la dirección opcional al crear, persistirla como principal
   if (parsed.address_street && parsed.address_postal_code) {
@@ -595,6 +622,22 @@ export async function convertLeadToCustomerAction(leadId: string): Promise<strin
     throw new Error(`No se pudo crear cliente: ${e2.message}`);
   }
   const customerId = (created as { id: string }).id;
+
+  // IBAN del lead (Mario 2026-12-04) → cuenta bancaria del cliente. Nunca lanza.
+  {
+    const { pasarIbanLeadACliente } = await import("./iban-lead-servidor");
+    const titular =
+      l.party_kind === "company"
+        ? l.legal_name || l.trade_name
+        : `${l.first_name ?? ""} ${l.last_name ?? ""}`.trim();
+    await pasarIbanLeadACliente(admin, {
+      companyId: session.company_id,
+      leadId: l.id,
+      customerId,
+      userId: session.user_id,
+      titular: titular || null,
+    });
+  }
 
   // Mover TODAS las propuestas del lead al nuevo cliente. Admin client
   // porque la policy proposals_update_draft bloquea updates a propuestas
@@ -857,8 +900,35 @@ export async function updateLeadAction(
     payload.origen_id = null;
   }
   if (Object.keys(payload).length === 0) throw new Error("Nada que actualizar");
-  // I1 (auditoría 2026-12-03): el IBAN no se guarda en las notas.
-  if (typeof payload.notes === "string") payload.notes = notasSinIban(payload.notes);
+  // I1 (auditoría 2026-12-03): el IBAN no se guarda en las notas. Mario
+  // 2026-12-04: si el lead aún no tiene IBAN, el primero válido de la nota
+  // pasa a su campo antes de taparlo.
+  if (typeof payload.notes === "string") {
+    const ibanNota = primerIbanValido(payload.notes);
+    if (ibanNota) {
+      try {
+        const { guardarIbanLead, leerIbanLead } = await import("./iban-lead-servidor");
+        const { data: actualLead } = await admin
+          .from("leads")
+          .select("id, status")
+          .eq("id", leadId)
+          .eq("company_id", session.company_id)
+          .maybeSingle();
+        const st = (actualLead as { status?: string } | null)?.status;
+        if (actualLead && st !== "converted" && !(await leerIbanLead(admin, session.company_id, leadId))) {
+          await guardarIbanLead(admin, {
+            companyId: session.company_id,
+            leadId,
+            iban: ibanNota,
+            userId: session.user_id,
+          });
+        }
+      } catch (e) {
+        console.error("[updateLead] IBAN de la nota:", e instanceof Error ? e.message : e);
+      }
+    }
+    payload.notes = notasSinIban(payload.notes);
+  }
   // SEGURIDAD: admin salta RLS → filtrar por company_id.
   let r = await admin
     .from("leads")

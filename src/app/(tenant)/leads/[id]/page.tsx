@@ -12,6 +12,10 @@ import { STATUS_LABEL, STATUS_VARIANT } from "@/modules/leads/schemas";
 import { listarOrigenesPropios } from "@/modules/leads/origenes-actions";
 import { etiquetaOrigen, valorSelectOrigen } from "@/modules/leads/origen-valor";
 import { LeadStatusActions } from "@/modules/leads/status-actions";
+import { ocultarLeadPerdido, veLeadsPerdidos } from "@/modules/leads/visibilidad-perdidos";
+import { IbanLeadCard } from "@/modules/leads/iban-lead-card";
+import { ibanLeadParaPantalla } from "@/modules/leads/iban-lead-servidor";
+import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { ConvertLeadButton } from "@/modules/leads/convert-button";
 import { EditLeadButton } from "@/modules/leads/edit-lead-button";
 import { LeadContactButtons } from "@/modules/leads/contact-buttons";
@@ -76,10 +80,21 @@ export default async function LeadDetailPage({
       if (!inScope) notFound();
     }
   }
+  // Leads perdidos (Mario 2026-12-04): no se borran, pero el comercial deja de verlos.
+  if (ocultarLeadPerdido(lead.status, session)) notFound();
   const canReassign =
     session.is_superadmin || session.roles.includes("company_admin");
   const hasProposals = proposals.length > 0;
   const isConverted = lead.status === "converted";
+  const ibanLead =
+    !isConverted && session.company_id
+      ? await ibanLeadParaPantalla(
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          createAdminClient() as any,
+          session.company_id,
+          lead.id,
+        ).catch(() => null)
+      : null;
 
   let assignedName: string | null = null;
   let lastContactAt: string | null = null;
@@ -238,7 +253,11 @@ export default async function LeadDetailPage({
             >
               🎁 {pruebaLead ? "Ver prueba gratuita" : "Prueba gratuita"}
             </Link>
-            <LeadStatusActions leadId={lead.id} currentStatus={lead.status} />
+            <LeadStatusActions
+              leadId={lead.id}
+              currentStatus={lead.status}
+              volverAlPerder={!veLeadsPerdidos(session)}
+            />
             {!hasProposals && <ConvertLeadButton leadId={lead.id} alreadyConverted={false} />}
             {canReassign && (
               <ReassignLeadButton
@@ -337,6 +356,16 @@ export default async function LeadDetailPage({
           )}
         </CardContent>
       </Card>
+
+      {/* IBAN del lead (Mario 2026-12-04): enmascarado; al convertir pasa al cliente. */}
+      {!isConverted && ibanLead && (
+        <IbanLeadCard
+          leadId={lead.id}
+          enmascarado={ibanLead.enmascarado}
+          disponible={ibanLead.disponible}
+          esAdmin={canReassign}
+        />
+      )}
 
       {/* Direcciones */}
       <Card>

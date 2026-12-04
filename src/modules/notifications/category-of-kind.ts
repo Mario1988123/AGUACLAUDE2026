@@ -83,6 +83,8 @@ export function categoryOfKind(kind: string): "alert" | "event" {
     "invoice.reminder_3_sent",
     // Pruebas gratuitas caducadas (decidir)
     "free_trial.expired",
+    // Pruebas gratuitas atascadas, aviso al admin (2026-12-04)
+    "free_trial.stuck_summary",
     // Google Maps — presupuesto desbordado
     "gmaps.budget_alert",
     // Almacenes — sugerencia de compra

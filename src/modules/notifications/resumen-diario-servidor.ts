@@ -332,6 +332,9 @@ async function resumenEmpresa(admin: Admin, companyId: string, ahora: Date) {
     }
     if (u.perfiles.includes("oficina")) {
       Object.assign(datos, empresa);
+      // El admin recibe su propio aviso de pruebas atascadas (cambio o semanal,
+      // aviso-atascadas-servidor.ts): aquí no se repite cada mañana.
+      delete datos.pruebasAtascadas;
     } else if (u.perfiles.includes("direccion_tecnica")) {
       datos.visitasSinTecnico = empresa.visitasSinTecnico;
       datos.visitasVencidas = empresa.visitasVencidas;

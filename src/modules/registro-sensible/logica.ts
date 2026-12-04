@@ -26,6 +26,18 @@ export const ETIQUETA_ACCION: Record<AccionSensible, string> = {
   entrar_como: "Entrar como (soporte)",
 };
 
+/**
+ * Acciones que solo ve el superadmin (Mario 2026-12-04): las entradas de
+ * soporte «Entrar como» no salen en el registro del admin de empresa, solo en
+ * /superadmin/registro-sensible.
+ */
+export const ACCIONES_SOLO_SUPERADMIN: readonly AccionSensible[] = ["entrar_como"];
+
+/** Acciones que puede ver (y filtrar) quien mira el registro. */
+export function accionesVisibles(esSuperadmin: boolean): AccionSensible[] {
+  return ACCIONES_SENSIBLES.filter((a) => esSuperadmin || !ACCIONES_SOLO_SUPERADMIN.includes(a));
+}
+
 export function esAccionSensible(v: unknown): v is AccionSensible {
   return typeof v === "string" && (ACCIONES_SENSIBLES as readonly string[]).includes(v);
 }
@@ -77,7 +89,11 @@ export function describirDetalle(accion: string, detalle: Record<string, unknown
     case "exportacion_comisiones":
       return [txt("formato").toUpperCase(), txt("ciclo") && `ciclo ${txt("ciclo")}`].filter(Boolean).join(" · ");
     case "iban_revelado":
-      return [txt("cliente") && `Cliente: ${txt("cliente")}`, txt("iban_final") && `cuenta …${txt("iban_final")}`]
+      return [
+        txt("cliente") && `Cliente: ${txt("cliente")}`,
+        txt("lead") && `Lead: ${txt("lead")}`,
+        txt("iban_final") && `cuenta …${txt("iban_final")}`,
+      ]
         .filter(Boolean)
         .join(" · ");
     case "entrar_como":
