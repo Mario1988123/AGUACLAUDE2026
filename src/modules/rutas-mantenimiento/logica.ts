@@ -29,6 +29,8 @@ export interface ZonaServicio {
   postal_prefixes: string[] | null;
   weekdays: number[] | null;
   active: boolean | null;
+  /** Técnico habitual (fase 2, opcional; puede no existir la columna aún). */
+  technician_user_id?: string | null;
 }
 
 /** Visita ya resuelta con su dirección (la resolución la hace datos.ts). */
@@ -52,6 +54,11 @@ export interface VisitaRuta {
   kind: string | null;
   technician_user_id: string | null;
   customer_equipment_id: string | null;
+  /** Coordenadas de la dirección (fase 2: orden y desplazamientos). */
+  lat?: number | null;
+  lng?: number | null;
+  /** Fecha que no se mueve: confirmada o elegida/hablada con el cliente (fase 2). */
+  fecha_fija?: boolean;
 }
 
 export interface Parada {

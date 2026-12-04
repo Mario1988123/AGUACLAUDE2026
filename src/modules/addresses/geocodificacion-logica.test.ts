@@ -5,6 +5,7 @@ import {
   esGeocodificable,
   estadoDireccionSinLocalizar,
   filtroPendientes,
+  priorizarLote,
 } from "./geocodificacion-logica";
 
 const AHORA = new Date("2026-12-04T01:00:00.000Z");
@@ -127,5 +128,18 @@ describe("estadoDireccionSinLocalizar", () => {
     expect(
       estadoDireccionSinLocalizar({ ...base, geo_source: "geocoded", geo_intentado_at: "x", latitude: 39, geo_precision: "calle" }),
     ).toEqual({ clave: "aproximada", texto: "Aproximada: centro de la calle" });
+  });
+});
+
+describe("priorizarLote", () => {
+  it("primero las direcciones con visita próxima, sin repetir y sin pasar del máximo", () => {
+    const d = (id: string) => ({ id });
+    expect(priorizarLote([d("v1"), d("v2")], [d("a"), d("v1"), d("b"), d("c")], 4).map((x) => x.id)).toEqual([
+      "v1",
+      "v2",
+      "a",
+      "b",
+    ]);
+    expect(priorizarLote([d("v1"), d("v2")], [d("a")], 1).map((x) => x.id)).toEqual(["v1"]);
   });
 });

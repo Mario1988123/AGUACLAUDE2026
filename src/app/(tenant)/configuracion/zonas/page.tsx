@@ -1,11 +1,17 @@
 import { redirect } from "next/navigation";
 import { requireSession } from "@/shared/lib/auth/session";
+import { puedeAsignarTecnicoMant } from "@/shared/lib/auth/role-scope";
+import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { BackButton } from "@/shared/components/back-button";
 import {
   listServiceZones,
   getSchedulingSettings,
 } from "@/modules/scheduling/zones-actions";
 import { ZonesManager } from "@/modules/scheduling/zones-manager";
+import { listInstallers } from "@/modules/agenda/actions";
+import { leerZonas } from "@/modules/rutas-mantenimiento/datos";
+import { leerAjustesRutas } from "@/modules/rutas-mantenimiento/propuesta-datos";
+import { AjustesRutas } from "@/modules/rutas-mantenimiento/ajustes-rutas-client";
 
 export const dynamic = "force-dynamic";
 
@@ -26,6 +32,30 @@ export default async function ZonasPage() {
     })),
   ]);
 
+  // Ajustes de las rutas de mantenimiento (fase 2): solo quien puede asignar técnico.
+  let rutas: React.ComponentProps<typeof AjustesRutas> | null = null;
+  if (session.company_id && puedeAsignarTecnicoMant(session)) {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const admin = createAdminClient() as any;
+      const [ajustes, zonasRuta, instaladores] = await Promise.all([
+        leerAjustesRutas(admin, session.company_id),
+        leerZonas(admin, session.company_id),
+        listInstallers().catch(() => []),
+      ]);
+      rutas = {
+        params: ajustes.params,
+        conColumnas: ajustes.conColumnas,
+        instaladores,
+        zonas: zonasRuta
+          .map((z) => ({ id: z.id, name: z.name, tecnicoId: z.technician_user_id ?? null }))
+          .sort((a, b) => a.name.localeCompare(b.name, "es")),
+      };
+    } catch (e) {
+      console.error("[configuracion/zonas] ajustes de rutas:", e);
+    }
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap sm:flex-nowrap items-start justify-between gap-3">
@@ -40,6 +70,7 @@ export default async function ZonasPage() {
         <BackButton href="/configuracion" />
       </div>
       <ZonesManager initialZones={zones} initialSettings={settings} />
+      {rutas && <AjustesRutas {...rutas} />}
     </div>
   );
 }

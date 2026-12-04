@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowLeft, Info } from "lucide-react";
+import { ArrowLeft, CalendarClock, Info } from "lucide-react";
 import { requireSession } from "@/shared/lib/auth/session";
 import { assertModuleActive } from "@/shared/lib/auth/module-guard";
 import { puedeAsignarTecnicoMant, puedeVerRutasMant } from "@/shared/lib/auth/role-scope";
@@ -73,6 +73,12 @@ export default async function RutasMantenimientoPage({
           Selecciona varias para asignarles técnico (recibe un solo aviso), quitárselo o mandar al cliente el
           correo para que confirme la cita.
         </p>
+        <Link
+          href={"/mantenimientos/rutas/propuesta" as never}
+          className="mt-3 inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-primary px-4 text-sm font-semibold text-primary hover:bg-primary/10 sm:w-auto"
+        >
+          <CalendarClock className="h-4 w-4" /> Proponer rutas por días
+        </Link>
       </div>
 
       <form className="grid grid-cols-2 items-end gap-3 rounded-xl border bg-card p-3 sm:flex sm:flex-wrap sm:p-4">

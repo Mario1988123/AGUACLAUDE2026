@@ -153,3 +153,24 @@ export function estadoDireccionSinLocalizar(
   if (d.geo_source === "none" && d.geo_intentado_at) return { clave: "no_encontrada", texto: "No la encuentra el mapa" };
   return { clave: "en_cola", texto: "Pendiente de localizar esta noche" };
 }
+
+/** Días hacia delante en los que una visita de mantenimiento pendiente da prioridad a su dirección. */
+export const DIAS_PRIORIDAD_VISITA = 90;
+
+/**
+ * Lote de la noche con prioridad (rutas de mantenimiento, diseño §6.4):
+ * primero las direcciones con una visita pendiente en los próximos
+ * DIAS_PRIORIDAD_VISITA días, después el resto por antigüedad, sin repetir y
+ * sin pasar de `max`. Conserva el orden de cada lista.
+ */
+export function priorizarLote<T extends { id: string }>(prioritarias: T[], resto: T[], max: number): T[] {
+  const out: T[] = [];
+  const vistos = new Set<string>();
+  for (const d of [...prioritarias, ...resto]) {
+    if (out.length >= max) break;
+    if (vistos.has(d.id)) continue;
+    vistos.add(d.id);
+    out.push(d);
+  }
+  return out;
+}
