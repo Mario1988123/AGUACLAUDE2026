@@ -25,7 +25,8 @@ export interface DayPunch {
 }
 
 export interface ClockExtended {
-  status: "working" | "stopped" | "on_break";
+  /** finished = ya fichó la salida hoy (no se puede reabrir la jornada). */
+  status: "working" | "stopped" | "on_break" | "finished";
   since?: string;
   shift?: { starts_at: string; ends_at: string } | null;
   canPunch: boolean;

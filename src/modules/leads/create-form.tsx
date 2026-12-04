@@ -21,7 +21,7 @@ import { MapPicker } from "@/shared/components/map-picker";
 import { PlacesAutocomplete } from "@/shared/components/places-autocomplete";
 import { TaxIdInput } from "@/shared/components/tax-id-input";
 import { PhoneInput } from "@/shared/components/phone-input";
-import { DedupeWarning } from "@/shared/components/dedupe-warning";
+import { DedupeWarning, enfocarAvisoDuplicado } from "@/shared/components/dedupe-warning";
 import { useDedupe } from "@/shared/hooks/use-dedupe";
 import { STREET_TYPE, STREET_TYPE_LABEL, type StreetType } from "@/modules/addresses/schemas";
 import { detectStreetType } from "@/shared/lib/geocoding/street-type";
@@ -256,6 +256,8 @@ export function LeadCreateForm({ origenesPropios = [] }: { origenesPropios?: Ori
         // En éxito redirige (NEXT_REDIRECT, no llega aquí). {ok:false} = aviso legible.
         if (res && res.ok === false) {
           notify.error("No se pudo crear", res.error);
+          // A6: el aviso «Ya existe» ofrece abrir la ficha o pedir el traspaso.
+          if (/^Duplicado:/.test(res.error)) enfocarAvisoDuplicado();
         }
       } catch (err) {
         if (err && typeof err === "object" && "digest" in err) {
@@ -427,7 +429,7 @@ export function LeadCreateForm({ origenesPropios = [] }: { origenesPropios?: Ori
             </div>
           </div>
 
-          <DedupeWarning matches={dedupeMatches} partyKind={partyKind} />
+          <DedupeWarning matches={dedupeMatches} partyKind={partyKind} contacto={{ tax_id: taxId, email, phone }} />
 
           <div className="border-t pt-4">
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">

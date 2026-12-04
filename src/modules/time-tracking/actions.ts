@@ -13,6 +13,11 @@ import type {
   PunchResult,
 } from "./types";
 import { toActionError } from "@/shared/lib/actions/safe-error";
+import {
+  estadoDeFichajes,
+  estadoParaReloj,
+  motivoFichajeNoValido,
+} from "./estado-fichaje";
 
 interface PunchInput {
   geo_latitude: number | null;
@@ -208,19 +213,10 @@ export async function getMyClockExtended(): Promise<ClockExtended> {
       .limit(20);
     type P = { punch_kind: PunchKind; punched_at: string };
     const list = (punches ?? []) as P[];
-    const last = list[0] ?? null;
-    let status: ClockExtended["status"] = "stopped";
-    let since: string | undefined;
-    if (last) {
-      if (last.punch_kind === "clock_in" || last.punch_kind === "break_end") {
-        status = "working";
-        const firstIn = [...list].reverse().find((p) => p.punch_kind === "clock_in");
-        since = firstIn?.punched_at;
-      } else if (last.punch_kind === "break_start") {
-        status = "on_break";
-        since = last.punched_at;
-      }
-    }
+    // A7 (2026-12-04): el estado sale de la misma lógica que valida el fichaje.
+    const actual = estadoDeFichajes(list);
+    const status: ClockExtended["status"] = estadoParaReloj(actual.estado);
+    const since: string | undefined = actual.estado === "fuera" ? undefined : actual.desde;
 
     // Horario hoy (defensivo: si la tabla no existe, sin shift)
     const dow = (new Date().getDay() + 6) % 7;
@@ -348,42 +344,9 @@ export async function punchKindAction(
       .order("punched_at", { ascending: true });
     type P = { punch_kind: PunchKind; punched_at: string };
     const todays = (todayPunches ?? []) as P[];
-    const hasClockIn = todays.some((p) => p.punch_kind === "clock_in");
-    const hasClockOut = todays.some((p) => p.punch_kind === "clock_out");
-    const lastKind = todays[todays.length - 1]?.punch_kind ?? null;
-
-    if (kind === "clock_in") {
-      if (hasClockIn) {
-        return {
-          ok: false,
-          error: "Ya fichaste entrada hoy. No puedes abrir otra jornada en el mismo día.",
-        };
-      }
-    } else if (kind === "clock_out") {
-      if (!hasClockIn) {
-        return { ok: false, error: "No has fichado entrada hoy. Ficha primero la entrada." };
-      }
-      if (hasClockOut) {
-        return { ok: false, error: "Ya fichaste salida hoy." };
-      }
-      if (lastKind === "break_start") {
-        return { ok: false, error: "Estás en descanso. Reanuda antes de fichar la salida." };
-      }
-    } else if (kind === "break_start") {
-      if (!hasClockIn) {
-        return { ok: false, error: "Ficha entrada antes de iniciar un descanso." };
-      }
-      if (hasClockOut) {
-        return { ok: false, error: "La jornada ya está cerrada." };
-      }
-      if (lastKind === "break_start") {
-        return { ok: false, error: "Ya estás en descanso. Reanuda primero." };
-      }
-    } else if (kind === "break_end") {
-      if (lastKind !== "break_start") {
-        return { ok: false, error: "No hay un descanso abierto que reanudar." };
-      }
-    }
+    // Misma regla que decide qué botones enseña el widget (estado-fichaje.ts).
+    const motivo = motivoFichajeNoValido(kind, todays);
+    if (motivo) return { ok: false, error: motivo };
     // INSERT con todos los campos. Si la migración 20260503320000 (que añade
     // needs_geo_review/accuracy_meters) aún no se ha aplicado, reintentar
     // con el set mínimo de columnas que sí existen desde el inicio.
@@ -461,7 +424,7 @@ export async function punchKindAction(
           ? ("working" as const)
           : kind === "break_start"
             ? ("on_break" as const)
-            : ("stopped" as const);
+            : ("finished" as const);
       return {
         ok: true,
         state: {

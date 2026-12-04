@@ -150,6 +150,9 @@ export function PunchPageClient({
             {state.status === "stopped" && (
               <span className="text-muted-foreground">○ Sin fichar</span>
             )}
+            {state.status === "finished" && (
+              <span className="text-muted-foreground">■ Jornada cerrada</span>
+            )}
           </div>
         </div>
       </div>
@@ -224,25 +227,28 @@ export function PunchPageClient({
               </Button>
             </div>
           )}
+          {/* En descanso solo se puede reanudar: la salida exige volver antes
+              (A7, 2026-12-04; regla en estado-fichaje.ts). */}
           {state.status === "on_break" && (
-            <div className="grid grid-cols-2 gap-2">
+            <div className="space-y-2">
               <Button
                 size="lg"
                 variant="success"
+                className="w-full text-base"
                 disabled={pending}
                 onClick={() => doPunch("break_end")}
               >
-                <Play className="h-4 w-4" /> Reanudar
+                <Play className="h-5 w-5" /> Reanudar jornada
               </Button>
-              <Button
-                size="lg"
-                variant="destructive"
-                disabled={pending}
-                onClick={() => doPunch("clock_out")}
-              >
-                <StopCircle className="h-4 w-4" /> Fichar salida
-              </Button>
+              <p className="text-center text-xs text-muted-foreground">
+                Para fichar la salida, reanuda primero.
+              </p>
             </div>
+          )}
+          {state.status === "finished" && (
+            <p className="rounded-lg border bg-muted p-3 text-center text-sm text-muted-foreground">
+              Ya fichaste la salida hoy. Si te has equivocado, pide una corrección en Fichajes.
+            </p>
           )}
           {geoStatus === "denied" && (
             <button

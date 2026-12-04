@@ -317,7 +317,11 @@ export function PasoDatos({
         </div>
         {dedupe.length > 0 && (
           <div className="mt-4">
-            <DedupeWarning matches={dedupe} partyKind={partyDeTipo(form.tipo).party_kind} />
+            <DedupeWarning
+              matches={dedupe}
+              partyKind={partyDeTipo(form.tipo).party_kind}
+              contacto={{ tax_id: form.taxId, email: form.email, phone: form.telefono }}
+            />
           </div>
         )}
       </TarjetaAsistente>

@@ -1,6 +1,7 @@
 import { requireSession } from "@/shared/lib/auth/session";
 import Link from "next/link";
 import { Gift } from "lucide-react";
+import { alcanceEmbudo } from "@/modules/embudo/datos";
 import { puedeAgendarPrueba } from "@/modules/free-trials/permisos";
 import { contarPruebasPorAgendar } from "@/modules/free-trials/por-agendar";
 import { mesMadrid, rangoMesMadridUtc } from "@/modules/scheduling/fechas-madrid";
@@ -578,7 +579,18 @@ async function renderDashboard({
         <SalesByMonthChart data={salesData} />
         {/* Funnel de leads: solo si la persona ve leads (nivel 1/2 o comercial). */}
         {(isLevel1 || isLevel2 || session.roles.includes("sales_rep") || session.roles.includes("telemarketer")) && (
-          <FunnelChart data={funnelData} />
+          <div className="space-y-2">
+            <FunnelChart data={funnelData} />
+            {/* E1 (2026-12-04): embudo completo por origen y comercial. */}
+            {alcanceEmbudo(session) && (
+            <Link
+              href={"/informes/embudo" as never}
+              className="inline-flex min-h-11 items-center text-sm font-semibold text-primary hover:underline"
+            >
+              Ver el embudo por origen y comercial →
+            </Link>
+            )}
+          </div>
         )}
       </div>
 

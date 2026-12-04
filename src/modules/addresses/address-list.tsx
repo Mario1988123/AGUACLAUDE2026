@@ -39,6 +39,19 @@ export function AddressList({
     }
   }, [sp, addresses.length]);
 
+  // ?editar_direccion=<id>: viene de «Direcciones sin localizar» (A5,
+  // 2026-12-04) para poner la chincheta de esa dirección.
+  useEffect(() => {
+    const id = sp?.get("editar_direccion");
+    if (!id) return;
+    const a = addresses.find((x) => x.id === id);
+    if (!a) return;
+    setEditing(a);
+    requestAnimationFrame(() =>
+      document.getElementById("direcciones")?.scrollIntoView({ block: "start", behavior: "smooth" }),
+    );
+  }, [sp, addresses]);
+
   async function handleDelete(id: string) {
     const ok = await ask({
       message: "¿Eliminar esta dirección?",
@@ -72,15 +85,17 @@ export function AddressList({
 
   if (editing) {
     return (
-      <AddressForm
-        customerId={customerId}
-        leadId={leadId}
-        initial={editing}
-        onDone={() => {
-          setEditing(null);
-          location.reload();
-        }}
-      />
+      <div id="direcciones" className="scroll-mt-20">
+        <AddressForm
+          customerId={customerId}
+          leadId={leadId}
+          initial={editing}
+          onDone={() => {
+            setEditing(null);
+            location.reload();
+          }}
+        />
+      </div>
     );
   }
 

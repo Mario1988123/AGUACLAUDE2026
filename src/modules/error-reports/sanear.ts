@@ -22,6 +22,10 @@ export function sanearMensajeError(mensaje: string): string {
     .replace(/“[^”\n]{1,200}”/g, `“${OCULTO}”`);
   // «(asignado a Nombre Apellido)»
   m = m.replace(/\(asignad[oa] a [^)]{1,120}\)/gi, `(asignado a ${OCULTO})`);
+  // Textos de duplicado de A6 (2026-12-04): «(lo lleva Nombre)» y
+  // «otro comercial (Nombre)».
+  m = m.replace(/\(lo lleva [^)]{1,120}\)/gi, `(lo lleva ${OCULTO})`);
+  m = m.replace(/otro comercial \([^)]{1,120}\)/gi, `otro comercial (${OCULTO})`);
   // Correos.
   m = m.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "[correo]");
   // Teléfonos (9 cifras españolas, con o sin +34 y separadores). Antes que

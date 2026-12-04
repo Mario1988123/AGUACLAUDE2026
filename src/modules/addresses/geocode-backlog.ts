@@ -1,130 +1,108 @@
 import "server-only";
 
 // Sin "use server" (superauditoría 2026-12-03, I4): geocodifica direcciones de
-// todas las empresas y gasta cuota. Solo lo llama el cron diario.
+// todas las empresas. Solo lo llama el cron nocturno /api/cron/geocodificar.
 
 import { idsParaFiltro, type EmpresasEnServicio } from "@/shared/lib/empresas/en-servicio";
 import { createAdminClient } from "@/shared/lib/supabase/admin";
-import { forwardGeocodeAction } from "@/shared/lib/geocoding/actions";
-
-interface BacklogRow {
-  id: string;
-  street: string | null;
-  street_number: string | null;
-  postal_code: string | null;
-  city: string | null;
-  province: string | null;
-  notes: string | null;
-  geo_retries: number | null;
-}
+import { resolverDireccionAction } from "@/shared/lib/geocoding/actions";
+import {
+  LOTE_NOCHE,
+  cambiosTrasIntento,
+  esGeocodificable,
+  filtroPendientes,
+  type DireccionPendiente,
+  type ResultadoIntento,
+} from "./geocodificacion-logica";
 
 /**
- * Procesa direcciones sin coordenadas (latitude/longitude IS NULL) en
- * lotes pequeños — útil tras importaciones masivas CSV donde el
- * geocode bloquearía la transacción.
+ * Cola nocturna de direcciones sin coordenadas (A5, 2026-12-04).
  *
- * Reglas:
- *  · Solo procesa filas con calle Y CP (mínimo viable para Nominatim).
- *  · Respeta el rate limit de Nominatim (1 req/seg) → pausa 1100 ms
- *    entre llamadas.
- *  · Tras 3 reintentos fallidos pone `geo_source='none'` con nota para
- *    revisión humana y no vuelve a intentarlo.
- *  · `maxBatch` para no superar `maxDuration` del cron en Vercel.
- *
- * Devuelve resumen de lo procesado.
+ * Antes: Nominatim por texto libre, 30 por noche, dentro del cron diario, y
+ * tres fallos seguidos de la MISMA dirección (la cola siempre cogía las
+ * mismas 30). Ahora: el mismo motor que el alta (`resolverDireccionAction`:
+ * CartoCiudad → Nominatim; sin sesión no usa Google, así que no gasta cuota),
+ * solo se guarda si encuentra el portal exacto, y cada dirección se intenta
+ * como mucho dos veces con una semana de separación (reglas en
+ * geocodificacion-logica.ts). Para dentro del presupuesto de tiempo.
  */
 export async function processGeocodeBacklog(
-  maxBatch = 30,
-  /** Solo direcciones de empresas en servicio (pausadas y de baja no gastan geocodificación). */
-  enServicio?: EmpresasEnServicio,
+  opciones: {
+    maxBatch?: number;
+    enServicio?: EmpresasEnServicio;
+    /** Devuelve true cuando hay que parar (presupuesto del cron agotado). */
+    parar?: () => boolean;
+    ahora?: Date;
+  } = {},
 ): Promise<{
   processed: number;
   succeeded: number;
+  approximate: number;
   failed: number;
   exhausted: number;
+  errors: number;
 }> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const admin = createAdminClient() as any;
+  const ahora = opciones.ahora ?? new Date();
+  const maxBatch = Math.max(1, Math.min(opciones.maxBatch ?? LOTE_NOCHE, 500));
 
   let consulta = admin
     .from("addresses")
-    .select(
-      "id, street, street_number, postal_code, city, province, notes, geo_retries",
-    )
+    .select("id, street, street_number, postal_code, city, province, geo_source, geo_retries, geo_intentado_at")
     .is("latitude", null)
-    .is("longitude", null)
-    .or("geo_source.is.null,geo_source.neq.none")
+    .is("deleted_at", null)
     .not("street", "is", null)
-    .not("postal_code", "is", null)
-    .lt("geo_retries", 3);
-  if (enServicio) consulta = consulta.in("company_id", idsParaFiltro(enServicio));
-  const { data: rows } = await consulta
+    .or(filtroPendientes(ahora));
+  if (opciones.enServicio) consulta = consulta.in("company_id", idsParaFiltro(opciones.enServicio));
+  const { data: rows, error } = await consulta
+    .order("geo_intentado_at", { ascending: true, nullsFirst: true })
     .order("created_at", { ascending: true })
     .limit(maxBatch);
+  if (error) throw new Error(`addresses: ${error.message}`);
 
-  const list = (rows ?? []) as BacklogRow[];
-  let succeeded = 0;
-  let failed = 0;
-  let exhausted = 0;
-
-  for (const r of list) {
-    const query = [
-      r.street,
-      r.street_number,
-      r.postal_code,
-      r.city,
-      r.province,
-      "España",
-    ]
-      .filter(Boolean)
-      .join(", ");
-    try {
-      const result = await forwardGeocodeAction(query);
-      if (result) {
-        await admin
-          .from("addresses")
-          .update({
-            latitude: result.lat,
-            longitude: result.lng,
-            geo_source: "geocoded",
-            geo_retries: 0,
-          })
-          .eq("id", r.id);
-        succeeded += 1;
-      } else {
-        const retries = (r.geo_retries ?? 0) + 1;
-        if (retries >= 3) {
-          await admin
-            .from("addresses")
-            .update({
-              geo_source: "none",
-              geo_retries: retries,
-              notes: r.notes
-                ? `${r.notes}\n[auto-geocode] No se pudo geocodificar tras 3 intentos.`
-                : "[auto-geocode] No se pudo geocodificar tras 3 intentos.",
-            })
-            .eq("id", r.id);
-          exhausted += 1;
-        } else {
-          await admin
-            .from("addresses")
-            .update({ geo_retries: retries })
-            .eq("id", r.id);
-          failed += 1;
+  const stats = { processed: 0, succeeded: 0, approximate: 0, failed: 0, exhausted: 0, errors: 0 };
+  for (const r of (rows ?? []) as DireccionPendiente[]) {
+    if (opciones.parar?.()) break;
+    stats.processed += 1;
+    let resultado: ResultadoIntento = { tipo: "nada" };
+    if (esGeocodificable(r)) {
+      try {
+        const res = await resolverDireccionAction({
+          calle: r.street ?? "",
+          numero: r.street_number,
+          cp: r.postal_code,
+          poblacion: r.city ?? "",
+          provincia: r.province,
+        });
+        if (res.ok && res.exacta && typeof res.lat === "number" && typeof res.lng === "number") {
+          resultado = { tipo: "exacta", lat: res.lat, lng: res.lng };
+        } else if (res.ok) {
+          resultado = { tipo: "aproximada" };
         }
+      } catch (e) {
+        // Fallo de red o del servicio: no se cuenta como intento.
+        console.error("[geocode-backlog]", r.id, e instanceof Error ? e.message : e);
+        stats.errors += 1;
+        continue;
       }
-    } catch (e) {
-      console.error("[geocode-backlog]", r.id, e);
-      failed += 1;
     }
-    // Respetar 1 req/seg de Nominatim
+    const cambios = cambiosTrasIntento(r, resultado, new Date());
+    const { error: eUpd } = await admin.from("addresses").update(cambios).eq("id", r.id);
+    if (eUpd) {
+      console.error("[geocode-backlog] update", r.id, eUpd.message);
+      stats.errors += 1;
+      continue;
+    }
+    if (resultado.tipo === "exacta") stats.succeeded += 1;
+    else {
+      if (resultado.tipo === "aproximada") stats.approximate += 1;
+      if (cambios.geo_source === "none") stats.exhausted += 1;
+      else stats.failed += 1;
+    }
+    // Nominatim pide 1 petición por segundo (resolverDireccion cae a él si
+    // CartoCiudad no encuentra el portal).
     await new Promise((res) => setTimeout(res, 1100));
   }
-
-  return {
-    processed: list.length,
-    succeeded,
-    failed,
-    exhausted,
-  };
+  return stats;
 }

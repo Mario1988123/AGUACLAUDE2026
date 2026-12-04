@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { requireSession } from "@/shared/lib/auth/session";
+import { registrarAccionSensible } from "@/modules/registro-sensible/registrar";
 import { CONSERVADO_POR_LEY, ejecutarBorradoRgpd } from "./rgpd-borrado";
 
 /**
@@ -72,6 +73,14 @@ export async function exportCustomerDataAction(
       kind: "customer.rgpd_export",
       payload: { reason: "RGPD art. 15 — derecho de acceso" },
       actor_user_id: session.user_id,
+    });
+
+    // G6 (2026-12-04): registro con IP (el evento de arriba no la guarda).
+    await registrarAccionSensible({
+      companyId: session.company_id,
+      userId: session.user_id,
+      accion: "exportacion_rgpd",
+      detalle: { cliente: customerId },
     });
 
     return {

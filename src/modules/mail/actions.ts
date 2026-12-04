@@ -2,6 +2,7 @@
 
 import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { requireSession } from "@/shared/lib/auth/session";
+import { registrarAccionSensible } from "@/modules/registro-sensible/registrar";
 
 /**
  * Histórico de emails (módulo MAIL).
@@ -200,6 +201,13 @@ export async function exportMailCsvAction(
     throw new Error("Solo admin puede exportar");
   }
   const { rows } = await listMailHistory({ ...filters, limit: 10000, offset: 0 });
+  // G6 (2026-12-04): registro de la exportación (quién, cuándo, IP).
+  await registrarAccionSensible({
+    companyId: session.company_id,
+    userId: session.user_id,
+    accion: "exportacion_correo",
+    detalle: { filas: rows.length },
+  });
   const escape = (v: unknown) => {
     if (v === null || v === undefined) return "";
     const s = String(v).replace(/"/g, '""');

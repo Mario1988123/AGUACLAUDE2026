@@ -2,6 +2,7 @@ import "server-only";
 import { cookies, headers } from "next/headers";
 import { createClient } from "@/shared/lib/supabase/server";
 import { createAdminClient } from "@/shared/lib/supabase/admin";
+import { registrarAccionSensible } from "@/modules/registro-sensible/registrar";
 
 /**
  * «Entrar como» del superadmin (pedido por Mario el 25-11-2026, copiando el
@@ -287,6 +288,14 @@ export async function entrarComo(destino: { userId?: unknown; companyId?: unknow
     subject_type: "user",
     subject_id: destinoUserId,
     payload: { email, entrada_id: (fila as { id: string }).id },
+  });
+  // G6 (2026-12-04): también en el registro de acciones sensibles, que ve el
+  // admin de la empresa destino (transparencia del soporte).
+  await registrarAccionSensible({
+    companyId: p.company_id,
+    userId: yo.user.id,
+    accion: "entrar_como",
+    detalle: { destino: p.full_name ?? email, destino_usuario: destinoUserId },
   });
 
   const { data: canje, error: eCanje } = await supabase.auth.verifyOtp({ token_hash: tokenHash, type: "magiclink" });

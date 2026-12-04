@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Menu, X, Building2, Package, LogOut, MessageCircle } from "lucide-react";
+import { Menu, X, Building2, Package, LogOut, MessageCircle, Activity, ShieldAlert } from "lucide-react";
 import { cn } from "@/shared/lib/utils";
 import { CajonLateral } from "@/shared/components/cajon-lateral";
 import { SelectorCambiarA, type EmpresaOpcion } from "@/modules/superadmin/entrar-como-ui";
@@ -16,6 +16,8 @@ const ITEMS = [
   { href: "/superadmin", label: "Empresas", icon: Building2, exact: true },
   { href: "/superadmin/catalogo", label: "Catálogo maestro", icon: Package, exact: false },
   { href: "/superadmin/captacion", label: "Salud de captación", icon: MessageCircle, exact: false },
+  { href: "/superadmin/adopcion", label: "Adopción y salud", icon: Activity, exact: false },
+  { href: "/superadmin/registro-sensible", label: "Acciones sensibles", icon: ShieldAlert, exact: false },
 ] as const;
 
 interface Props {

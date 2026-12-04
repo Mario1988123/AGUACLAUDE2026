@@ -10,7 +10,7 @@ import { CAMPOS_EDITABLES_CLIENTE, elegirCampos } from "./campos-editables";
 import { parseOrFriendly } from "@/shared/lib/zod-friendly";
 import type { CustomerDetail, CustomerListItem } from "./types";
 import { checkDedupe } from "@/shared/lib/dedupe/check-dedupe";
-import { isBlockingDuplicate } from "@/shared/lib/dedupe/rules";
+import { isBlockingDuplicate, textoDuplicado } from "@/shared/lib/dedupe/rules";
 import { normalizeSpanishPhone, isPlaceholderTaxId } from "@/shared/lib/validations/spanish";
 import { notasSinIban } from "@/shared/lib/validations/datos-sensibles";
 import { fetchAllRows, POSTGREST_MAX_ROWS } from "@/shared/lib/supabase/fetch-all";
@@ -664,15 +664,10 @@ async function crearCliente(
     })
   ).filter((m) => isBlockingDuplicate(m, parsed.party_kind));
   if (dups.length > 0) {
-    const first = dups[0]!;
-    const fieldLabel =
-      first.field === "tax_id" ? "DNI/CIF" : first.field === "email" ? "email" : "teléfono";
-    // Patrón result: en producción Next redacta el mensaje de un throw, así que
-    // el aviso de duplicado (útil para el comercial) se perdía. Lo devolvemos.
-    return {
-      ok: false as const,
-      error: `Duplicado: ${fieldLabel} ya registrado en ${first.entity === "lead" ? "lead" : "cliente"} "${first.display_name}"${first.assigned_user_name ? ` (asignado a ${first.assigned_user_name})` : ""}`,
-    };
+    // A6 (2026-12-04): sin el nombre si el usuario no puede ver esa ficha; el
+    // aviso «Ya existe» del formulario ofrece abrirla o pedir el traspaso.
+    // Patrón result: en producción Next redacta el mensaje de un throw.
+    return { ok: false as const, error: textoDuplicado(dups[0]!) };
   }
 
   const supabase = await createClient();

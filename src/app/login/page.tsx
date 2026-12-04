@@ -10,6 +10,7 @@ import { notify } from "@/shared/hooks/use-toast";
 import { PasswordInput } from "@/shared/components/password-input";
 import { authErrorEs } from "@/shared/lib/auth/auth-error-es";
 import { RUTA_VERIFICAR_ACCESO, siguienteSeguro } from "@/shared/lib/auth/segundo-factor";
+import { registrarInicioSesionAction } from "@/modules/auth/acceso-actions";
 
 const loginSchema = z.object({
   email: z.string().email("Email no válido"),
@@ -47,6 +48,8 @@ function LoginForm() {
       router.push(`${RUTA_VERIFICAR_ACCESO}?next=${encodeURIComponent(next)}` as never);
       return;
     }
+    // E2 (2026-12-04): último acceso, que antes no se escribía nunca.
+    await registrarInicioSesionAction().catch(() => {});
     notify.success("Sesión iniciada");
     // typedRoutes: el `next` viene del query param y puede ser cualquier ruta interna.
     router.push(next as never);

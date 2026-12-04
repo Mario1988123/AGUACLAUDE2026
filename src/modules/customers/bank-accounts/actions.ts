@@ -5,6 +5,7 @@ import { z } from "zod";
 import { createClient } from "@/shared/lib/supabase/server";
 import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { requireSession } from "@/shared/lib/auth/session";
+import { registrarAccionSensible } from "@/modules/registro-sensible/registrar";
 import { validateIBAN } from "@/shared/lib/validations/spanish";
 import { isPendingIban } from "@/shared/lib/validations/iban-partial";
 import { parseOrFriendly } from "@/shared/lib/zod-friendly";
@@ -116,14 +117,23 @@ export async function revelarIbanCuentaAction(
     const admin = createAdminClient() as any;
     const { data, error } = await admin
       .from("customer_bank_accounts")
-      .select("iban")
+      .select("iban, customer_id")
       .eq("id", parsedId.data)
       .eq("company_id", session.company_id)
       .is("deleted_at", null)
       .maybeSingle();
     if (error) return { ok: false, error: toActionError(error) };
-    const iban = (data as { iban: string | null } | null)?.iban;
+    const fila = data as { iban: string | null; customer_id: string | null } | null;
+    const iban = fila?.iban;
     if (!iban) return { ok: false, error: "Cuenta no encontrada" };
+    // G6 (2026-12-04): quién ve un IBAN completo, cuándo y desde qué IP.
+    // Solo los 4 últimos dígitos en el registro, nunca el IBAN.
+    await registrarAccionSensible({
+      companyId: session.company_id,
+      userId: session.user_id,
+      accion: "iban_revelado",
+      detalle: { cliente: fila?.customer_id ?? null, cuenta: parsedId.data, iban_final: iban.replace(/\s/g, "").slice(-4) },
+    });
     return { ok: true, iban };
   } catch (e) {
     return { ok: false, error: toActionError(e) };

@@ -9,11 +9,13 @@ import { punchKindAction, getMyClockExtended } from "./actions";
 import type { ClockExtended } from "./types";
 
 /**
- * Widget de fichaje en el header. Tres botones según estado:
+ * Widget de fichaje en el header. Solo ofrece la acción que el servidor
+ * aceptará (A7, 2026-12-04; regla en estado-fichaje.ts):
  *  - stopped + canPunch → "▶ Fichar entrada"
  *  - stopped + !canPunch → bloqueado con tooltip explicativo
  *  - working → cronómetro + "⏸ Pausa" + "⏹ Terminar"
- *  - on_break → "▶ Reanudar" + "⏹ Terminar"
+ *  - on_break → cronómetro de pausa + "▶ Reanudar" (para salir hay que reanudar)
+ *  - finished → «Jornada cerrada», sin botón (no se reabre el mismo día)
  */
 export function TimeClockWidget() {
   const [state, setState] = useState<ClockExtended | null>(null);
@@ -129,6 +131,18 @@ export function TimeClockWidget() {
 
   if (!state) return null;
 
+  if (state.status === "finished") {
+    return (
+      <span
+        className="hidden sm:inline-flex h-10 items-center gap-2 rounded-xl border-2 border-border bg-muted px-3 text-sm font-bold text-muted-foreground"
+        title="Ya fichaste la salida hoy"
+      >
+        <StopCircle className="h-4 w-4" aria-hidden />
+        Jornada cerrada
+      </span>
+    );
+  }
+
   // Estado: STOPPED → botón de entrada. Si canPunch=false (ausencia
   // aprobada), el botón queda DESHABILITADO con el motivo como tooltip.
   // En cualquier otro caso (warning suave de fuera de turno), permite
@@ -212,19 +226,10 @@ export function TimeClockWidget() {
         onClick={() => doPunch("break_end")}
         disabled={pending}
         className="inline-flex items-center gap-1 border-l-2 border-amber-500 px-3 hover:bg-emerald-100 hover:text-emerald-700"
-        title="Reanudar jornada"
+        title="Reanudar jornada (para fichar la salida, reanuda primero)"
       >
         <Play className="h-4 w-4 fill-current" />
         <span className="text-sm font-bold">Reanudar</span>
-      </button>
-      <button
-        type="button"
-        onClick={endShift}
-        disabled={pending}
-        className="inline-flex items-center justify-center border-l-2 border-amber-500 px-3 hover:bg-red-100 hover:text-red-700"
-        title="Terminar jornada"
-      >
-        <StopCircle className="h-4 w-4" />
       </button>
     </div>
   );

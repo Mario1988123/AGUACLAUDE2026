@@ -11,6 +11,10 @@ let sesion: { company_id: string | null; is_superadmin: boolean; roles: string[]
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/shared/lib/supabase/server", () => ({ createClient: vi.fn() }));
 vi.mock("@/shared/lib/auth/session", () => ({ requireSession: async () => sesion }));
+const registrarAccionSensible = vi.fn(async (_e: unknown) => {});
+vi.mock("@/modules/registro-sensible/registrar", () => ({
+  registrarAccionSensible: (e: unknown) => registrarAccionSensible(e),
+}));
 
 type Fila = Record<string, unknown>;
 const cuentas: Fila[] = [];
@@ -73,6 +77,22 @@ describe("listBankAccounts", () => {
 describe("revelarIbanCuentaAction", () => {
   it("el admin recibe el IBAN completo de una cuenta de su empresa", async () => {
     await expect(revelarIbanCuentaAction(ID1)).resolves.toEqual({ ok: true, iban: "ES9121000418450200051332" });
+  });
+
+  it("deja rastro (G6) con solo los 4 últimos dígitos, nunca el IBAN", async () => {
+    registrarAccionSensible.mockClear();
+    await revelarIbanCuentaAction(ID1);
+    expect(registrarAccionSensible).toHaveBeenCalledTimes(1);
+    const e = registrarAccionSensible.mock.calls[0]![0] as { accion: string; detalle: Record<string, unknown> };
+    expect(e.accion).toBe("iban_revelado");
+    expect(e.detalle).toMatchObject({ cliente: "cli", cuenta: ID1, iban_final: "1332" });
+    expect(JSON.stringify(e)).not.toContain("ES9121000418450200051332");
+  });
+
+  it("si no puede verlo, no deja rastro de revelado", async () => {
+    registrarAccionSensible.mockClear();
+    await revelarIbanCuentaAction(ID_OTRA);
+    expect(registrarAccionSensible).not.toHaveBeenCalled();
   });
 
   it("no revela cuentas de otra empresa", async () => {

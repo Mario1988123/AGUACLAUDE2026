@@ -223,7 +223,9 @@ export function LeadCortoPantalla({
           </p>
           <p className="mt-0.5 break-words text-foreground">{errorServidor.texto}</p>
           {errorServidor.duplicado && (
-            <p className="mt-1 text-muted-foreground">Revisa el teléfono o el email antes de seguir.</p>
+            <p className="mt-1 text-muted-foreground">
+              Mira el aviso «Ya existe»: puedes abrir la ficha o pedir el traspaso.
+            </p>
           )}
         </div>
       </div>
@@ -492,7 +494,11 @@ export function LeadCortoPantalla({
         </div>
         {dedupe.length > 0 && (
           <div className="mt-4">
-            <DedupeWarning matches={dedupe} partyKind={tipo} />
+            <DedupeWarning
+              matches={dedupe}
+              partyKind={tipo}
+              contacto={{ email, phone: numero.trim() ? telefono : "" }}
+            />
           </div>
         )}
       </TarjetaAsistente>

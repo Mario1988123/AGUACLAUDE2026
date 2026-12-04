@@ -182,12 +182,12 @@ describe("createCustomerAction (alta clásica) — comportamiento fijado", () =>
 
   it("dedupe que bloquea: devuelve el aviso legible y no guarda ni redirige", async () => {
     checkDedupe.mockResolvedValue([
-      { field: "tax_id", entity: "customer", display_name: "Otra Persona", assigned_user_name: "Lara" },
+      { field: "tax_id", entity: "customer", display_name: "Otra Persona", assigned_user_id: "u-lara", assigned_user_name: "Lara", visible: true },
     ]);
     const r = await createCustomerAction(fd(PARTICULAR));
     expect(r).toEqual({
       ok: false,
-      error: 'Duplicado: DNI/CIF ya registrado en cliente "Otra Persona" (asignado a Lara)',
+      error: 'Duplicado: ese DNI/CIF ya está en el cliente "Otra Persona" (lo lleva Lara). Ábrelo desde el aviso «Ya existe».',
     });
     expect(redirect).not.toHaveBeenCalled();
     expect(revalidatePath).not.toHaveBeenCalled();
@@ -246,10 +246,10 @@ describe("createCustomerSafeAction — sigue igual", () => {
   });
 
   it("devuelve el duplicado como dato", async () => {
-    checkDedupe.mockResolvedValue([{ field: "tax_id", entity: "lead", display_name: "X" }]);
+    checkDedupe.mockResolvedValue([{ field: "tax_id", entity: "lead", display_name: "X", visible: true }]);
     expect(await createCustomerSafeAction(fd(PARTICULAR))).toEqual({
       ok: false,
-      error: 'Duplicado: DNI/CIF ya registrado en lead "X"',
+      error: 'Duplicado: ese DNI/CIF ya está en el lead "X". Ábrelo desde el aviso «Ya existe».',
     });
   });
 });
@@ -266,10 +266,10 @@ describe("createCustomerReturningIdAction — núcleo sin redirección (asistent
   });
 
   it("devuelve el duplicado y los fallos como dato", async () => {
-    checkDedupe.mockResolvedValue([{ field: "tax_id", entity: "customer", display_name: "Y" }]);
+    checkDedupe.mockResolvedValue([{ field: "tax_id", entity: "customer", display_name: "", id: "", assigned_user_id: "u-otro", assigned_user_name: "Luis", visible: false }]);
     expect(await createCustomerReturningIdAction(fd(PARTICULAR))).toEqual({
       ok: false,
-      error: 'Duplicado: DNI/CIF ya registrado en cliente "Y"',
+      error: 'Duplicado: ese DNI/CIF ya está en un cliente que lleva otro comercial (Luis). Pide el traspaso desde el aviso «Ya existe».',
     });
     checkDedupe.mockResolvedValue([]);
     resolverServer = () => ({ data: null, error: { message: "boom" } });

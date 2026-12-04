@@ -11,7 +11,7 @@ import { AVISO_IBAN_EN_NOTAS, contieneIban } from "@/shared/lib/validations/dato
 import { createCustomerSafeAction } from "./actions";
 import { TaxIdInput } from "@/shared/components/tax-id-input";
 import { PhoneInput } from "@/shared/components/phone-input";
-import { DedupeWarning } from "@/shared/components/dedupe-warning";
+import { DedupeWarning, enfocarAvisoDuplicado } from "@/shared/components/dedupe-warning";
 import { useDedupe } from "@/shared/hooks/use-dedupe";
 
 interface Props {
@@ -105,6 +105,8 @@ export function CustomerCreateForm({ sourceLeadId }: Props) {
         // error de BD), que con la versión Safe sí llega en producción.
         if (res && res.ok === false) {
           notify.error("No se pudo crear", res.error);
+          // A6: el aviso «Ya existe» ofrece abrir la ficha o pedir el traspaso.
+          if (/^Duplicado:/.test(res.error)) enfocarAvisoDuplicado();
         }
       } catch (err) {
         if (err && typeof err === "object" && "digest" in err) {
@@ -257,7 +259,7 @@ export function CustomerCreateForm({ sourceLeadId }: Props) {
             </div>
           </div>
 
-          <DedupeWarning matches={dedupeMatches} partyKind={partyKind} />
+          <DedupeWarning matches={dedupeMatches} partyKind={partyKind} contacto={{ tax_id: taxId, email, phone }} />
         </div>
       )}
 

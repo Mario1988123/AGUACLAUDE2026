@@ -3,6 +3,8 @@ import { createClient } from "@/shared/lib/supabase/server";
 import { requireSession, hasAnyRole } from "@/shared/lib/auth/session";
 import { toCsv } from "@/shared/lib/csv/to-csv";
 import { fetchAllRows } from "@/shared/lib/supabase/fetch-all";
+import { registrarAccionSensible } from "@/modules/registro-sensible/registrar";
+import { contarFilasCsv } from "@/modules/registro-sensible/logica";
 
 // Exportar datos personales (DNI/email/teléfono/IBAN/geolocalización) es
 // privilegio de administración. Un nivel 3 (comercial/instalador) NO debe poder
@@ -483,6 +485,15 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ ent
       break;
     }
   }
+
+  // G6 (2026-12-04): quién, cuándo, empresa e IP de cada exportación.
+  // Filas aproximadas (líneas del CSV menos la cabecera).
+  await registrarAccionSensible({
+    companyId: session.company_id,
+    userId: session.user_id,
+    accion: "exportacion_csv",
+    detalle: { entidad: entity, filas: contarFilasCsv(csv) },
+  });
 
   const today = new Date().toISOString().slice(0, 10);
   return new NextResponse(csv, {

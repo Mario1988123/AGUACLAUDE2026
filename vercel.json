@@ -46,6 +46,10 @@
       "schedule": "0 8 * * *"
     },
     {
+      "path": "/api/cron/geocodificar",
+      "schedule": "0 1 * * *"
+    },
+    {
       "path": "/api/cron/captacion-diario",
       "schedule": "30 2 * * *"
     },

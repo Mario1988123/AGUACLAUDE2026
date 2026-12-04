@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/shared/lib/auth/session";
+import { registrarAccionSensible } from "@/modules/registro-sensible/registrar";
 import { getCycleDetail } from "@/modules/points/cycles-actions";
 import { reasonLabel } from "@/modules/points/reason-labels";
 import { toCsv } from "@/shared/lib/csv/to-csv";
@@ -37,6 +38,15 @@ export async function GET(
   }
 
   const periodLabel = `${MONTH_NAMES[detail.cycle.cycle_month - 1]}_${detail.cycle.cycle_year}`;
+  if (format === "csv" || format === "pdf") {
+    // G6 (2026-12-04): registro de la exportación (sin el contenido).
+    await registrarAccionSensible({
+      companyId: session.company_id,
+      userId: session.user_id,
+      accion: "exportacion_comisiones",
+      detalle: { formato: format, ciclo: `${detail.cycle.cycle_month}/${detail.cycle.cycle_year}` },
+    });
+  }
   const baseFilename = `comisiones_${periodLabel}`;
 
   if (format === "csv") {
