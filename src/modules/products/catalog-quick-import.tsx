@@ -62,7 +62,9 @@ export function CatalogQuickImport() {
         return;
       }
       notify.success("Producto creado desde el catálogo", "Ahora pon su precio y stock.");
-      router.push(`/productos/${r.id}` as never);
+      // ?nuevo=1 → la ficha abre la ventana «¿Añadir stock?», igual que el
+      // alta a mano (el alta desde el catálogo no la tenía, 2026-12-04).
+      router.push(`/productos/${r.id}?nuevo=1` as never);
     });
   }
 
