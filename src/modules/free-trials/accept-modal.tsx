@@ -14,6 +14,9 @@ import {
 } from "@/shared/ui/dialog";
 import { MoneyInput } from "@/shared/components/money-input";
 import { notify } from "@/shared/hooks/use-toast";
+import { madridDateKey } from "@/shared/lib/format-date";
+import { EleccionPrimeraCuota } from "@/modules/contracts/fecha-inicio-ui";
+import { puedeElegirMesPrimeraCuota } from "@/modules/invoices/primera-cuota";
 import {
   acceptFreeTrialAction,
   equiposParaQuedarseSafeAction,
@@ -68,6 +71,10 @@ export function AcceptFreeTrialButton({
   const [installationIncluded, setInstallationIncluded] = useState(true);
   const [installationCents, setInstallationCents] = useState<number | null>(null);
   const [chargeFirstNow, setChargeFirstNow] = useState(false);
+  // 1ª cuota «este mes / el siguiente» si hoy es después del 15 (Mario
+  // 2026-12-04). Con el equipo de la prueba el contrato empieza al firmar.
+  const [primeraCuotaMesSiguiente, setPrimeraCuotaMesSiguiente] = useState(false);
+  const hoy = useMemo(() => madridDateKey(new Date()), []);
   const [maintenanceIncluded, setMaintenanceIncluded] = useState(true);
   const [maintPeriodicity, setMaintPeriodicity] = useState<number>(12);
   const [maintMonthsIncluded, setMaintMonthsIncluded] = useState<number | null>(null);
@@ -173,6 +180,7 @@ export function AcceptFreeTrialButton({
         deposit_cents: plan === "rental" ? depositCents : null,
         installation_cents: installationIncluded ? null : installationCents,
         charge_first_payment_now: plan === "rental" ? chargeFirstNow : false,
+        primera_cuota_mes_siguiente: plan !== "cash" && !cambia ? primeraCuotaMesSiguiente : false,
         maintenance_included: maintenanceIncluded,
         maintenance_periodicity_months: maintenanceIncluded ? maintPeriodicity : null,
         maintenance_months_included: maintenanceIncluded ? maintMonthsIncluded : null,
@@ -341,6 +349,22 @@ export function AcceptFreeTrialButton({
                       />
                       Cobrar la 1ª cuota al firmar
                     </label>
+                  )}
+                  {cambia ? (
+                    puedeElegirMesPrimeraCuota(hoy) && (
+                      <p className="text-xs text-muted-foreground">
+                        Con cambio de equipo, el mes de la primera cuota se elige al firmar, con la fecha de
+                        inicio.
+                      </p>
+                    )
+                  ) : (
+                    <EleccionPrimeraCuota
+                      id="aceptar-prueba"
+                      fecha={hoy}
+                      mesSiguiente={primeraCuotaMesSiguiente}
+                      onChange={setPrimeraCuotaMesSiguiente}
+                      disabled={pending}
+                    />
                   )}
                 </>
               )}

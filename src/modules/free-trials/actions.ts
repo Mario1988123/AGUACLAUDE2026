@@ -8,8 +8,9 @@ import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { requireSession } from "@/shared/lib/auth/session";
 import { adjustStockBatch, isFunctionMissingError } from "@/modules/warehouses/adjust-stock";
 import { parseOrFriendly } from "@/shared/lib/zod-friendly";
-import { madridLocalToUtcISO } from "@/shared/lib/format-date";
+import { madridDateKey, madridLocalToUtcISO } from "@/shared/lib/format-date";
 import { toActionError } from "@/shared/lib/actions/safe-error";
+import { primeraCuotaMesSiguienteAGuardar } from "@/modules/invoices/primera-cuota";
 import { disponibilidadSchema } from "./disponibilidad";
 import { esSoloTecnico } from "@/shared/lib/auth/role-scope";
 import { puedeAgendarPrueba, puedeInstalarPrueba, ROLES_QUE_AGENDAN_PRUEBA } from "./permisos";
@@ -941,6 +942,12 @@ export async function acceptFreeTrialAction(input: {
   destino_equipo?: "se_queda" | "reinstalar" | "cambiar";
   /** Equipo nuevo cuando destino_equipo = «cambiar». */
   producto_nuevo_id?: string | null;
+  /**
+   * 1ª cuota «el mes siguiente» (Mario 2026-12-04): solo vale en alquiler o
+   * renting, si el equipo de la prueba se queda (el contrato empieza al
+   * firmar) y hoy es después del día 15. Por defecto, «este mes».
+   */
+  primera_cuota_mes_siguiente?: boolean;
 }): Promise<
   { ok: true; contract_id: string; customer_id: string }
   | { ok: false; error: string }
@@ -1211,36 +1218,54 @@ export async function acceptFreeTrialAction(input: {
     // 4) Crear contrato en draft con customer_snapshot
     const planType = input.plan_type ?? "renting";
     const maintenanceIncluded = input.maintenance_included ?? false;
-    const { data: createdContract, error: kErr } = await admin
-      .from("contracts")
-      .insert({
-        company_id: session.company_id,
-        customer_id: customerId,
-        reference_code: referenceCode,
-        status: "draft",
-        plan_type: planType,
-        monthly_cents: input.monthly_cents ?? null,
-        total_cash_cents: input.total_cents ?? null,
-        duration_months: input.duration_months ?? null,
-        permanence_months: planType === "rental" ? input.duration_months ?? null : null,
-        deposit_cents: input.deposit_cents ?? null,
-        maintenance_included: maintenanceIncluded,
-        maintenance_periodicity_months: maintenanceIncluded
-          ? input.maintenance_periodicity_months ?? 12
-          : null,
-        maintenance_months_included: maintenanceIncluded
-          ? input.maintenance_months_included ?? null
-          : null,
-        source_free_trial_id: trial.id,
-        customer_snapshot: customerSnapshot,
-        clauses_snapshot: clausesSnapshot,
-        created_by: session.user_id,
-        // Sin esto la venta quedaba sin comercial (auditoría 2026-11-26).
-        assigned_user_id: comercialVenta,
-        assigned_at: new Date().toISOString(),
-      })
-      .select("id")
-      .single();
+    // Con el equipo de la prueba el contrato se activa al firmar con inicio
+    // ese día (contrato-de-prueba.ts): la elección se toma con la fecha de hoy.
+    // Si cambia de equipo, el inicio es el de la instalación nueva y se elige
+    // al firmar, con la fecha de inicio. Si se firma otro día del 1 al 15, el
+    // generador la ignora (mesDeLaPrimeraCuota).
+    const primeraCuotaMesSiguiente =
+      ["rental", "renting"].includes(planType) &&
+      destino !== "cambiar" &&
+      primeraCuotaMesSiguienteAGuardar(madridDateKey(new Date()), input.primera_cuota_mes_siguiente === true);
+    const insertarContrato = (extra: Record<string, unknown>) =>
+      admin
+        .from("contracts")
+        .insert({
+          company_id: session.company_id,
+          customer_id: customerId,
+          reference_code: referenceCode,
+          status: "draft",
+          plan_type: planType,
+          monthly_cents: input.monthly_cents ?? null,
+          total_cash_cents: input.total_cents ?? null,
+          duration_months: input.duration_months ?? null,
+          permanence_months: planType === "rental" ? input.duration_months ?? null : null,
+          deposit_cents: input.deposit_cents ?? null,
+          maintenance_included: maintenanceIncluded,
+          maintenance_periodicity_months: maintenanceIncluded
+            ? input.maintenance_periodicity_months ?? 12
+            : null,
+          maintenance_months_included: maintenanceIncluded
+            ? input.maintenance_months_included ?? null
+            : null,
+          source_free_trial_id: trial.id,
+          customer_snapshot: customerSnapshot,
+          clauses_snapshot: clausesSnapshot,
+          created_by: session.user_id,
+          // Sin esto la venta quedaba sin comercial (auditoría 2026-11-26).
+          assigned_user_id: comercialVenta,
+          assigned_at: new Date().toISOString(),
+          ...extra,
+        })
+        .select("id")
+        .single();
+    let { data: createdContract, error: kErr } = await insertarContrato(
+      primeraCuotaMesSiguiente ? { primera_cuota_mes_siguiente: true } : {},
+    );
+    // Sin la migración 20261204170000: se crea como siempre («este mes»).
+    if (kErr && primeraCuotaMesSiguiente && /primera_cuota_mes_siguiente/i.test(kErr.message ?? "")) {
+      ({ data: createdContract, error: kErr } = await insertarContrato({}));
+    }
     if (kErr) return { ok: false, error: `No se pudo crear contrato: ${kErr.message}` };
     const contractId = (createdContract as { id: string }).id;
 

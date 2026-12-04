@@ -36,6 +36,14 @@ import { puedeEditarDisponibilidadContrato } from "@/modules/contracts/disponibi
 import { leerDisponibilidad } from "@/modules/free-trials/disponibilidad";
 import { leerFechaInicio, puedeEditarFechaInicioContrato } from "@/modules/contracts/fecha-inicio";
 import { FechaInicioContratoFicha } from "@/modules/contracts/fecha-inicio-ui";
+import { PrimeraCuotaContratoFicha } from "@/modules/contracts/primera-cuota-ficha";
+import {
+  estadoCambioPrimeraCuota,
+  fechaInicioParaPrimeraCuota,
+  mesDeFecha,
+  mesSiguienteDe,
+  puedeElegirMesPrimeraCuota,
+} from "@/modules/invoices/primera-cuota";
 import { madridDateKey } from "@/shared/lib/format-date";
 import { ViewA4Button } from "@/modules/contracts/view-a4-button";
 import { ContractCompleteWizard } from "@/modules/contracts/complete-wizard";
@@ -172,6 +180,41 @@ export default async function ContractDetailPage({
     ["rental", "renting"].includes(contract.plan_type) && ((contract as { monthly_cents?: number | null }).monthly_cents ?? 0) > 0;
   const primeraCuotaMesSiguiente =
     (contract as { primera_cuota_mes_siguiente?: unknown }).primera_cuota_mes_siguiente === true;
+  // Ya firmado (Mario 2026-12-04): se ve de qué mes es la 1ª cuota y la
+  // administración puede cambiarla mientras el mes de inicio y el siguiente
+  // no tengan cuota generada (estadoCambioPrimeraCuota).
+  const fechaPrimeraCuota = fechaInicioParaPrimeraCuota(
+    contract as { service_start_date?: string | null; fecha_inicio_acordada?: string | null },
+  );
+  const mostrarPrimeraCuotaFirmado =
+    hayColumnaPrimeraCuota &&
+    conCuotaMensual &&
+    !["draft", "pending_signature"].includes(contract.status) &&
+    puedeElegirMesPrimeraCuota(fechaPrimeraCuota);
+  let cambioPrimeraCuota: { puede: boolean; motivoBloqueo?: string } = { puede: false };
+  if (mostrarPrimeraCuotaFirmado && session.company_id) {
+    try {
+      const { createAdminClient } = await import("@/shared/lib/supabase/admin");
+      const { mesesConCuotaGenerada } = await import("@/modules/contracts/primera-cuota-servidor");
+      const mesIni = mesDeFecha(fechaPrimeraCuota)!;
+      const estado = estadoCambioPrimeraCuota({
+        fechaInicio: fechaPrimeraCuota,
+        status: contract.status,
+        planType: contract.plan_type,
+        monthlyCents: (contract as { monthly_cents?: number | null }).monthly_cents ?? null,
+        esAdmin: session.is_superadmin || session.roles.includes("company_admin"),
+        mesesConCuota: await mesesConCuotaGenerada(createAdminClient(), session.company_id, contract.id, [
+          mesIni,
+          mesSiguienteDe(mesIni),
+        ]),
+      });
+      cambioPrimeraCuota = estado.puede
+        ? { puede: true }
+        : { puede: false, motivoBloqueo: estado.bloqueadaPorCuota ? estado.motivo : undefined };
+    } catch (e) {
+      console.error("[contrato] primera cuota:", e instanceof Error ? e.message : e);
+    }
+  }
   const puedeFechaInicio = puedeEditarFechaInicioContrato({
     status: contract.status,
     roles: session.roles,
@@ -425,9 +468,21 @@ export default async function ContractDetailPage({
                   contract.signed_at ? madridDateKey(new Date(contract.signed_at)) : madridDateKey(new Date())
                 }
                 editable={puedeFechaInicio}
-                primeraCuotaMesSiguiente={hayColumnaPrimeraCuota && conCuotaMensual ? primeraCuotaMesSiguiente : undefined}
+                primeraCuotaMesSiguiente={
+                  hayColumnaPrimeraCuota && conCuotaMensual && !mostrarPrimeraCuotaFirmado
+                    ? primeraCuotaMesSiguiente
+                    : undefined
+                }
               />
             </div>
+          )}
+          {mostrarPrimeraCuotaFirmado && fechaPrimeraCuota && (
+            <PrimeraCuotaContratoFicha
+              contractId={contract.id}
+              fechaInicio={fechaPrimeraCuota}
+              mesSiguiente={primeraCuotaMesSiguiente}
+              cambio={cambioPrimeraCuota}
+            />
           )}
         </div>
         <div className="flex items-center gap-3 flex-wrap">

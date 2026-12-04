@@ -109,3 +109,100 @@ export function cuotaPendienteTrasPrimeraCuota(args: {
   if (mesPagado !== monthLabel) return monthlyCents;
   return Math.max(0, monthlyCents - primeraCuotaCents);
 }
+
+// ---------------------------------------------------------------------------
+// Cambiar la elección después de firmar (Mario 2026-12-04)
+// ---------------------------------------------------------------------------
+
+const MESES_NOMBRE = [
+  "enero",
+  "febrero",
+  "marzo",
+  "abril",
+  "mayo",
+  "junio",
+  "julio",
+  "agosto",
+  "septiembre",
+  "octubre",
+  "noviembre",
+  "diciembre",
+];
+
+/** «diciembre de 2026» de un "AAAA-MM". */
+export function nombreMesConAnyo(mes: string): string {
+  const n = MESES_NOMBRE[Number(mes.slice(5, 7)) - 1];
+  return n ? `${n} de ${mes.slice(0, 4)}` : mes;
+}
+
+/**
+ * Fecha con la que el generador de cuotas decide: `service_start_date` si ya
+ * la tiene (es la que lee create-core); si no, la acordada (al instalar,
+ * service_start_date = acordada).
+ */
+export function fechaInicioParaPrimeraCuota(c: {
+  service_start_date?: string | null;
+  fecha_inicio_acordada?: string | null;
+}): string | null {
+  return mesDeFecha(c.service_start_date) ? c.service_start_date!.slice(0, 10) : (c.fecha_inicio_acordada ?? null);
+}
+
+export type EstadoCambioPrimeraCuota =
+  | { puede: true; mesInicio: string; mesSiguiente: string }
+  | {
+      puede: false;
+      motivo: string;
+      /** Hay cuota del mes de inicio o del siguiente: la elección ya se aplicó al dinero. */
+      bloqueadaPorCuota: boolean;
+    };
+
+/**
+ * ¿Se puede cambiar «1ª cuota este mes / el mes siguiente» ya firmado?
+ *
+ * La elección decide cuánto se cobra del MES DE INICIO (con «mes siguiente»,
+ * 0) y del MES SIGUIENTE (con «mes siguiente», ahí se descuenta la «1ª cuota»
+ * cobrada al firmar). El cron solo lo aplica al generar cada mes y una
+ * omisión no deja rastro, así que mientras NINGUNO de esos dos meses tenga
+ * cuota generada (factura no anulada, cobro de cuota gestionado o apunte de
+ * wallet vivo), cambiarla no cobra dos veces ni se salta un mes: el cron
+ * aplicará la elección nueva. En cuanto uno de los dos la tiene, se bloquea.
+ *
+ * Solo administración (company_admin o superadmin), contratos con cuota
+ * mensual que empiezan después del 15 y que no estén cancelados ni terminados.
+ */
+export function estadoCambioPrimeraCuota(args: {
+  fechaInicio: string | null | undefined;
+  status: string;
+  planType: string | null | undefined;
+  monthlyCents: number | null | undefined;
+  esAdmin: boolean;
+  /** Meses "AAAA-MM" del contrato que ya tienen cuota generada. */
+  mesesConCuota: ReadonlyArray<string>;
+}): EstadoCambioPrimeraCuota {
+  const no = (motivo: string, bloqueadaPorCuota = false): EstadoCambioPrimeraCuota => ({
+    puede: false,
+    motivo,
+    bloqueadaPorCuota,
+  });
+  if (!["rental", "renting"].includes(args.planType ?? "") || !((args.monthlyCents ?? 0) > 0)) {
+    return no("El contrato no tiene cuota mensual.");
+  }
+  if (args.status === "cancelled") return no("El contrato está cancelado.");
+  if (args.status === "completed") return no("El contrato está terminado.");
+  if (!puedeElegirMesPrimeraCuota(args.fechaInicio)) {
+    return no("Empieza entre el día 1 y el 15: la primera cuota es siempre la de ese mes.");
+  }
+  const mesInicio = mesDeFecha(args.fechaInicio)!;
+  const mesSig = mesSiguienteDe(mesInicio);
+  const generados = new Set(args.mesesConCuota);
+  for (const mes of [mesInicio, mesSig]) {
+    if (generados.has(mes)) {
+      return no(
+        `Ya se generó la cuota de ${nombreMesConAnyo(mes)}: cambiarla ahora descuadraría lo cobrado.`,
+        true,
+      );
+    }
+  }
+  if (!args.esAdmin) return no("Solo la administración de la empresa puede cambiarla.");
+  return { puede: true, mesInicio, mesSiguiente: mesSig };
+}
