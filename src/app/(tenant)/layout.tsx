@@ -1,6 +1,7 @@
 export const dynamic = "force-dynamic";
 
-import { headers } from "next/headers";
+import { cookies, headers } from "next/headers";
+import { COOKIE_VISTA, claseVista, vistaDesdeCookie } from "@/modules/asistente/vista-dispositivo";
 import { requireSession, enforcePasswordChange } from "@/shared/lib/auth/session";
 import { entradasAsistenteActivas } from "@/modules/asistente/entradas-servidor";
 import { EntradaDoble } from "@/modules/asistente/entradas-ui";
@@ -208,8 +209,12 @@ export default async function TenantLayout({ children }: { children: React.React
         )
       : false;
 
+  // Vista elegida en este dispositivo (Automática / AS / Por defecto).
+  const vista = vistaDesdeCookie((await cookies()).get(COOKIE_VISTA)?.value);
+  const clase = claseVista(vista, menuTactil !== null);
+
   return (
-    <div className="flex h-dvh overflow-hidden">
+    <div className={`flex h-dvh overflow-hidden ${clase}`.trim()}>
       <EntradaDoble
         activo={menuTactil !== null}
         asistente={
@@ -257,6 +262,7 @@ export default async function TenantLayout({ children }: { children: React.React
           showNewLead={!soloTecnico}
           asistente={asistente}
           menuTactil={menuTactil !== null}
+          vista={vista}
         />
         <main className="marco-px flex-1 overflow-y-auto overscroll-contain bg-background py-3 [--marco-pad:0.75rem] sm:py-4 sm:[--marco-pad:1rem] lg:py-8 lg:[--marco-pad:2rem]">
           {children}

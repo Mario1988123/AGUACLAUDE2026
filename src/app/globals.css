@@ -4,9 +4,16 @@
 @custom-variant dark (&:is(.dark *));
 
 /* Asistente AS (fase 11): «táctil» = puntero de dedo o ancho < 1024 px.
-   El ancho solo no vale: un iPad en horizontal mide 1024–1366 px. */
+   El ancho solo no vale: un iPad en horizontal mide 1024–1366 px.
+   Elección del usuario en su dispositivo (cookie hm_vista, vista-dispositivo.ts):
+   `.vista-as` lo fuerza también en ordenador; `.vista-clasica` lo anula. */
 @custom-variant tactil {
   @media (pointer: coarse), (max-width: 1023px) {
+    &:where(:not(.vista-clasica *)) {
+      @slot;
+    }
+  }
+  &:where(.vista-as *) {
     @slot;
   }
 }

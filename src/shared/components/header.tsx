@@ -12,6 +12,12 @@ import { TimeClockWidget } from "@/modules/time-tracking/time-clock-widget";
 import { EntradaDoble } from "@/modules/asistente/entradas-ui";
 import { RUTA_ASISTENTE_LEAD } from "@/modules/asistente/entradas";
 import { borrarBorradoresParte } from "@/modules/parte/borrador";
+import {
+  COOKIE_VISTA,
+  ETIQUETA_VISTA_DISPOSITIVO,
+  VISTAS_DISPOSITIVO,
+  type VistaDispositivo,
+} from "@/modules/asistente/vista-dispositivo";
 
 interface HeaderProps {
   unreadCount?: number;
@@ -27,6 +33,8 @@ interface HeaderProps {
   /** Menú táctil del comercial (fase 13) o del técnico (fase 8 del parte): en
    *  táctil la hamburguesa se oculta (el cajón lo sustituye su «Más»). */
   menuTactil?: boolean;
+  /** Vista elegida en este dispositivo; el selector sale si hay menú táctil. */
+  vista?: VistaDispositivo;
 }
 
 function initials(name: string | null | undefined, email: string | null | undefined): string {
@@ -46,12 +54,23 @@ export function Header({
   showNewLead = true,
   asistente = false,
   menuTactil = false,
+  vista = "auto",
 }: HeaderProps) {
   const [open, setOpen] = useState(false);
   const menuAbierto = useMenuLateral();
   const ref = useRef<HTMLDivElement | null>(null);
   const router = useRouter();
   const [, startTransition] = useTransition();
+
+  function elegirVista(v: VistaDispositivo) {
+    // Cookie del navegador: cada dispositivo recuerda su vista (1 año).
+    document.cookie =
+      v === "auto"
+        ? `${COOKIE_VISTA}=; path=/; max-age=0; samesite=lax`
+        : `${COOKIE_VISTA}=${v}; path=/; max-age=31536000; samesite=lax`;
+    setOpen(false);
+    router.refresh();
+  }
 
   function replayTour() {
     setOpen(false);
@@ -201,6 +220,31 @@ export function Header({
                 >
                   <User className="h-4 w-4" /> Configuración
                 </a>
+                )}
+                {menuTactil && (
+                  <div className="mb-1 border-b px-3 pb-3 pt-1">
+                    <div className="mb-1.5 text-xs font-semibold text-muted-foreground">
+                      Vista en este dispositivo
+                    </div>
+                    <div role="radiogroup" aria-label="Vista en este dispositivo" className="grid grid-cols-3 gap-1 rounded-xl bg-muted p-1">
+                      {VISTAS_DISPOSITIVO.map((v) => (
+                        <button
+                          key={v}
+                          type="button"
+                          role="radio"
+                          aria-checked={vista === v}
+                          onClick={() => elegirVista(v)}
+                          className={`min-h-9 rounded-lg px-1 text-xs font-semibold transition-colors duration-100 ${
+                            vista === v
+                              ? "bg-card text-foreground shadow-sm"
+                              : "text-muted-foreground hover:text-foreground"
+                          }`}
+                        >
+                          {ETIQUETA_VISTA_DISPOSITIVO[v]}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 )}
                 <button
                   type="button"
