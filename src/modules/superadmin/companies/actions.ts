@@ -10,7 +10,7 @@ import { parseOrFriendly } from "@/shared/lib/zod-friendly";
 import { generateTempPassword } from "@/shared/lib/auth/temp-password";
 import type { CompanyDetail, CompanyListItem } from "./types";
 import { toActionError } from "@/shared/lib/actions/safe-error";
-import { aplicarCategoriasPlantilla, leerPlantilla, modulosAActivar } from "./plantilla-sector";
+import { aplicarCategoriasPlantilla, leerPlantilla, modulosAActivar, modulosElegidosAlta } from "./plantilla-sector";
 
 async function ensureSuperadmin() {
   const session = await requireSession();
@@ -164,6 +164,13 @@ export async function createCompanyAction(formData: FormData) {
   // alta y acabaría en el UPDATE de companies, que no tiene esa columna).
   const plantilla = leerPlantilla(raw.plantilla);
   delete raw.plantilla;
+  // Módulos elegidos a mano en el alta (Mario 2026-12-04). `modulos_elegidos`
+  // marca que el formulario trae casillas: entonces se guarda EXACTAMENTE lo
+  // marcado (+ core). Sin la marca (formulario antiguo), lo de la plantilla.
+  const hayEleccionModulos = raw.modulos_elegidos === "1";
+  const modulosMarcados = formData.getAll("modulos").map(String);
+  delete raw.modulos_elegidos;
+  delete raw.modulos;
   // Normalizamos slug en server por si viene "OSMO FILTER S.L." o vacío.
   // Si llega vacío, lo derivamos del name. Antes Zod throwaba con mensaje
   // opaco "Solo minúsculas, números y guiones" como digest 3731663788.
@@ -246,12 +253,18 @@ export async function createCompanyAction(formData: FormData) {
     default_active: boolean;
     is_core: boolean;
   }[];
-  // H3 (2026-12-04): con la plantilla «agua» solo los recomendados (+ core);
-  // «En blanco» = como antes (core + default_active). Upsert sin pisar: la
-  // empresa es nueva, pero así repetirlo no duplica ni cambia nada.
-  const toActivate = modulosAActivar(modules, plantilla);
+  // Lo marcado en las casillas (+ core). La plantilla solo PREMARCA en el
+  // formulario («agua» = los recomendados; «En blanco» = core + default_active);
+  // sin casillas (formulario antiguo) se usa la plantilla como antes. Upsert sin
+  // pisar: la empresa es nueva, pero así repetirlo no duplica ni cambia nada.
+  if (modulesRes.error) {
+    console.error("[createCompany] modules_catalog:", modulesRes.error.message);
+  }
+  const toActivate = hayEleccionModulos
+    ? modulosElegidosAlta(modules, modulosMarcados)
+    : modulosAActivar(modules, plantilla);
   if (toActivate.length > 0) {
-    await supabase.from("company_modules").upsert(
+    const { error: modErr } = await supabase.from("company_modules").upsert(
       toActivate.map((key) => ({
         company_id: companyId,
         module_key: key,
@@ -260,6 +273,8 @@ export async function createCompanyAction(formData: FormData) {
       })),
       { onConflict: "company_id,module_key", ignoreDuplicates: true },
     );
+    // La empresa ya está creada: se apunta y se corrige desde su ficha (Módulos).
+    if (modErr) console.error("[createCompany] company_modules:", modErr.message);
   }
 
   // Crear company_settings con defaults. Las empresas nuevas nacen con la
@@ -300,7 +315,7 @@ export async function createCompanyAction(formData: FormData) {
         name: parsed.name,
         slug: parsed.slug,
         plantilla,
-        modulos: toActivate.length,
+        modulos: toActivate,
         categorias: resultadoPlantilla?.categoriasCreadas ?? 0,
       },
     });

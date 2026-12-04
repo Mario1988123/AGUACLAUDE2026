@@ -707,6 +707,9 @@ export function AltaAsistente({
                 onChange: t4.setFechaInicio,
                 error: t4.errorFechaInicio,
                 aviso: t4.avisoFechaInicio,
+                primeraCuota: t4.ofrecePrimeraCuota
+                  ? { mesSiguiente: t4.primeraCuotaMesSiguiente, onChange: t4.setPrimeraCuotaMesSiguiente }
+                  : undefined,
               }}
               reparto={{ valor: t4.reparto, onChange: t4.setReparto }}
             />

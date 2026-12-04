@@ -157,6 +157,9 @@ export function esColumnaFechaInicioQueFalta(mensaje: string | null | undefined)
   );
 }
 
+export const AVISO_PRIMERA_CUOTA_SIN_COLUMNA =
+  "La elección del mes de la primera cuota no se pudo guardar (falta aplicar una actualización de la base de datos).";
+
 export const AVISO_FECHA_INICIO_SIN_COLUMNA =
   "La fecha de inicio no se pudo guardar todavía (falta aplicar una actualización de la base de datos). El resto se ha guardado bien.";
 

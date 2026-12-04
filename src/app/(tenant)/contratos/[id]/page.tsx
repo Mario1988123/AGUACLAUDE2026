@@ -165,6 +165,13 @@ export default async function ContractDetailPage({
   const fechaInicioContrato = leerFechaInicio((contract as { fecha_inicio_acordada?: unknown }).fecha_inicio_acordada);
   // Tras la migración la columna viene en el select("*") (aunque sea null).
   const hayColumnaFechaInicio = "fecha_inicio_acordada" in (contract as object);
+  // 1ª cuota «este mes / el siguiente» (Mario 2026-12-04): solo contratos con
+  // cuota mensual y con la migración 20261204170000 aplicada.
+  const hayColumnaPrimeraCuota = "primera_cuota_mes_siguiente" in (contract as object);
+  const conCuotaMensual =
+    ["rental", "renting"].includes(contract.plan_type) && ((contract as { monthly_cents?: number | null }).monthly_cents ?? 0) > 0;
+  const primeraCuotaMesSiguiente =
+    (contract as { primera_cuota_mes_siguiente?: unknown }).primera_cuota_mes_siguiente === true;
   const puedeFechaInicio = puedeEditarFechaInicioContrato({
     status: contract.status,
     roles: session.roles,
@@ -418,6 +425,7 @@ export default async function ContractDetailPage({
                   contract.signed_at ? madridDateKey(new Date(contract.signed_at)) : madridDateKey(new Date())
                 }
                 editable={puedeFechaInicio}
+                primeraCuotaMesSiguiente={hayColumnaPrimeraCuota && conCuotaMensual ? primeraCuotaMesSiguiente : undefined}
               />
             </div>
           )}
@@ -448,7 +456,13 @@ export default async function ContractDetailPage({
             canEditCollectedPayments={canEditCollectedPayments}
             fechaInicio={
               hayColumnaFechaInicio
-                ? { inicial: fechaInicioContrato, porDefecto: madridDateKey(new Date()), editable: puedeFechaInicio }
+                ? {
+                    inicial: fechaInicioContrato,
+                    porDefecto: madridDateKey(new Date()),
+                    editable: puedeFechaInicio,
+                    primeraCuotaMesSiguiente:
+                      hayColumnaPrimeraCuota && conCuotaMensual ? primeraCuotaMesSiguiente : undefined,
+                  }
                 : undefined
             }
             preview={{

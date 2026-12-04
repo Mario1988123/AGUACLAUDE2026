@@ -431,6 +431,8 @@ export function PasoFirma({
     error: string | null;
     /** No se pudo guardar (p. ej. migración sin aplicar): se avisa, no se rompe. */
     aviso: string | null;
+    /** Elección «1ª cuota este mes / el siguiente» (solo alquiler/renting; se ve si empieza después del 15). */
+    primeraCuota?: { mesSiguiente: boolean; onChange: (v: boolean) => void };
   };
   /** Fase 14 (17.2): elección controlada por el hook (se guarda al firmar). */
   reparto?: { valor: RepartoInstalacion; onChange: (r: RepartoInstalacion) => void };
@@ -653,6 +655,7 @@ export function PasoFirma({
               valor={fechaInicio.valor}
               onChange={fechaInicio.onChange}
               claseInput={cn(CLASE_CAMPO, "sm:max-w-xs")}
+              primeraCuota={fechaInicio.primeraCuota}
             />
           </Campo>
           {fechaInicio.aviso && (

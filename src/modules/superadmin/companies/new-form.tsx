@@ -1,13 +1,24 @@
 "use client";
 
 import Link from "next/link";
-import { useState, useTransition } from "react";
+import { useMemo, useState, useTransition } from "react";
+import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
 import { Label } from "@/shared/ui/label";
 import { notify } from "@/shared/hooks/use-toast";
 import { createCompanySafeAction } from "./actions";
-import { PLANTILLAS_ALTA, type PlantillaAlta } from "./plantilla-sector";
+import { PLANTILLAS_ALTA, agruparModulos, modulosAActivar, type PlantillaAlta } from "./plantilla-sector";
+
+export interface ModuloAlta {
+  key: string;
+  label_es: string;
+  description_es: string | null;
+  is_core: boolean;
+  is_parked: boolean;
+  default_active: boolean;
+  sort_order: number;
+}
 
 /** Convierte cualquier nombre en un slug válido [a-z0-9-]+, máx 50.
  *  Quita acentos, baja a minúsculas, sustituye no-alfanuméricos por
@@ -27,13 +38,31 @@ function slugify(input: string): string {
  * Cliente form para crear empresa. Captura errores y los muestra como
  * toast en vez de propagar a 500 sin mensaje legible.
  */
-export function NewCompanyForm() {
+export function NewCompanyForm({ modulos }: { modulos: ModuloAlta[] }) {
   const [pending, startTransition] = useTransition();
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
   // Si el usuario edita el slug a mano, paramos el auto-derive.
   const [slugTouched, setSlugTouched] = useState(false);
   const [plantilla, setPlantilla] = useState<PlantillaAlta>("agua");
+  // Módulos marcados. La plantilla solo premarca; se guarda lo que quede marcado.
+  const [marcados, setMarcados] = useState<Set<string>>(() => new Set(modulosAActivar(modulos, "agua")));
+  const grupos = useMemo(() => agruparModulos(modulos), [modulos]);
+  const totalMarcados = modulos.filter((m) => m.is_core || marcados.has(m.key)).length;
+
+  function elegirPlantilla(p: PlantillaAlta) {
+    setPlantilla(p);
+    setMarcados(new Set(modulosAActivar(modulos, p)));
+  }
+
+  function alternarModulo(key: string) {
+    setMarcados((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }
 
   function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -51,6 +80,13 @@ export function NewCompanyForm() {
       fd.set("monthly_cost_cents", "0");
     }
     fd.delete("monthly_cost_euros");
+    // Casillas de módulos: solo si el catálogo cargó (si no, el servidor usa
+    // la plantilla como antes).
+    fd.delete("modulos");
+    if (modulos.length > 0) {
+      fd.set("modulos_elegidos", "1");
+      for (const m of modulos) if (m.is_core || marcados.has(m.key)) fd.append("modulos", m.key);
+    }
     startTransition(async () => {
       try {
         const res = await createCompanySafeAction(fd);
@@ -150,7 +186,7 @@ export function NewCompanyForm() {
                 name="plantilla"
                 value={p.valor}
                 checked={plantilla === p.valor}
-                onChange={() => setPlantilla(p.valor)}
+                onChange={() => elegirPlantilla(p.valor)}
                 className="mt-1 h-5 w-5 shrink-0 accent-primary"
               />
               <span className="min-w-0">
@@ -164,6 +200,67 @@ export function NewCompanyForm() {
           Los equipos no se copian solos: después, el administrador de la empresa los importa uno a
           uno desde Productos → Nuevo → «¿Está en el catálogo del fabricante?», buscando por referencia.
         </p>
+      </fieldset>
+
+      <fieldset className="space-y-4">
+        <legend className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+          Módulos contratados
+        </legend>
+        {modulos.length === 0 ? (
+          <p className="rounded-md border border-dashed p-3 text-sm text-muted-foreground">
+            No se pudo cargar el catálogo de módulos. Se encenderán los de la plantilla y podrás cambiarlos desde
+            la ficha de la empresa.
+          </p>
+        ) : (
+          <>
+            <p className="text-xs text-muted-foreground">
+              La plantilla premarca los recomendados; marca o desmarca lo que contrate esta empresa. Se guarda
+              exactamente lo marcado ({totalMarcados} de {modulos.length}). Al cambiar de plantilla se vuelven a
+              premarcar.
+            </p>
+            {grupos.map((g) => (
+              <div key={g.grupo} className="space-y-2">
+                <h3 className="text-sm font-semibold">{g.etiqueta}</h3>
+                <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {g.modulos.map((m) => {
+                    const activo = m.is_core || marcados.has(m.key);
+                    return (
+                      <li key={m.key}>
+                        <label
+                          className={`flex min-h-11 gap-3 rounded-lg border p-3 transition-colors ${
+                            m.is_core
+                              ? "cursor-not-allowed bg-muted/40"
+                              : activo
+                                ? "cursor-pointer border-primary bg-primary/5"
+                                : "cursor-pointer hover:bg-muted/40"
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={activo}
+                            disabled={m.is_core}
+                            onChange={() => alternarModulo(m.key)}
+                            className="mt-0.5 h-5 w-5 shrink-0 accent-primary"
+                          />
+                          <span className="min-w-0">
+                            <span className="flex flex-wrap items-center gap-2 text-sm font-medium">
+                              {m.label_es}
+                              {m.is_core && <Badge variant="outline">siempre</Badge>}
+                              {m.is_parked && <Badge variant="secondary">aparcado</Badge>}
+                            </span>
+                            {m.description_es && (
+                              <span className="mt-0.5 block text-xs text-muted-foreground">{m.description_es}</span>
+                            )}
+                          </span>
+                        </label>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ))}
+          </>
+        )}
       </fieldset>
 
       <fieldset className="grid grid-cols-1 gap-4 sm:grid-cols-3">

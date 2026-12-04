@@ -85,7 +85,13 @@ export function ContractCompleteWizard({
   canEdit: boolean;
   canEditCollectedPayments?: boolean;
   /** Opcional y aditivo: sin él, el asistente se comporta como siempre. */
-  fechaInicio?: { inicial: string | null; porDefecto: string; editable: boolean };
+  fechaInicio?: {
+    inicial: string | null;
+    porDefecto: string;
+    editable: boolean;
+    /** Elección guardada de la 1ª cuota; undefined = no se ofrece (sin cuota mensual o sin la columna). */
+    primeraCuotaMesSiguiente?: boolean;
+  };
 }) {
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
@@ -257,6 +263,7 @@ export function ContractCompleteWizard({
                       inicial={fechaInicio.inicial}
                       porDefecto={fechaInicio.porDefecto}
                       editable={fechaInicio.editable}
+                      primeraCuotaMesSiguiente={fechaInicio.primeraCuotaMesSiguiente}
                     />
                   )}
                 </div>

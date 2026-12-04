@@ -3,7 +3,15 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 vi.mock("@/modules/config/fiscal/load", () => ({ loadFiscalSettings: vi.fn() }));
 
-import { cuotaPendienteTrasPrimeraCuota, mesDeFecha } from "./primera-cuota";
+import {
+  cuotaPendienteTrasPrimeraCuota,
+  diaDeFecha,
+  mesDeFecha,
+  mesDeLaPrimeraCuota,
+  mesSiguienteDe,
+  primeraCuotaMesSiguienteAGuardar,
+  puedeElegirMesPrimeraCuota,
+} from "./primera-cuota";
 import { registrarCuotaMensualContrato } from "./create-core";
 
 describe("cuotaPendienteTrasPrimeraCuota", () => {
@@ -117,5 +125,147 @@ describe("registrarCuotaMensualContrato con 1ª cuota", () => {
       monthLabel: "2026-12",
     }).catch((e: unknown) => ({ estado: "error", e }));
     expect((r as { estado: string }).estado).not.toBe("omitida");
+  });
+});
+
+describe("1ª cuota este mes / el mes siguiente (inicio después del 15)", () => {
+  it("solo se puede elegir si empieza después del día 15", () => {
+    expect(puedeElegirMesPrimeraCuota("2026-12-15")).toBe(false);
+    expect(puedeElegirMesPrimeraCuota("2026-12-16")).toBe(true);
+    expect(puedeElegirMesPrimeraCuota("2026-12-01")).toBe(false);
+    expect(puedeElegirMesPrimeraCuota("2026-12-31")).toBe(true);
+    expect(puedeElegirMesPrimeraCuota("2027-02-28")).toBe(true);
+    expect(puedeElegirMesPrimeraCuota("2027-02-29")).toBe(false); // no existe
+    expect(puedeElegirMesPrimeraCuota("2028-02-29")).toBe(true);
+    expect(puedeElegirMesPrimeraCuota(null)).toBe(false);
+    expect(diaDeFecha("2026-04-31")).toBeNull();
+  });
+
+  it("lo que se guarda: true solo si se eligió y empieza después del 15", () => {
+    expect(primeraCuotaMesSiguienteAGuardar("2026-12-16", true)).toBe(true);
+    expect(primeraCuotaMesSiguienteAGuardar("2026-12-15", true)).toBe(false);
+    expect(primeraCuotaMesSiguienteAGuardar("2026-12-20", false)).toBe(false);
+    expect(primeraCuotaMesSiguienteAGuardar(null, true)).toBe(false);
+  });
+
+  it("mes siguiente cruza de año y de febrero", () => {
+    expect(mesSiguienteDe("2026-12")).toBe("2027-01");
+    expect(mesSiguienteDe("2027-01")).toBe("2027-02");
+    expect(mesSiguienteDe("2027-02")).toBe("2027-03");
+  });
+
+  it("mes que paga la 1ª cuota", () => {
+    expect(mesDeLaPrimeraCuota("2026-12-20", false)).toBe("2026-12");
+    expect(mesDeLaPrimeraCuota("2026-12-20", true)).toBe("2027-01");
+    // Día 15: la marca no cuenta.
+    expect(mesDeLaPrimeraCuota("2026-12-15", true)).toBe("2026-12");
+    expect(mesDeLaPrimeraCuota("2027-01-31", true)).toBe("2027-02");
+    expect(mesDeLaPrimeraCuota("2027-02-28", true)).toBe("2027-03");
+    expect(mesDeLaPrimeraCuota(null, true)).toBeNull();
+  });
+
+  const cuota = (monthLabel: string, serviceStartDate: string, mesSiguiente: boolean, primera = 3290) =>
+    cuotaPendienteTrasPrimeraCuota({
+      monthLabel,
+      serviceStartDate,
+      monthlyCents: 3290,
+      primeraCuotaCents: primera,
+      primeraCuotaMesSiguiente: mesSiguiente,
+    });
+
+  it("«este mes» (por defecto): como siempre, descuenta el mes de inicio", () => {
+    expect(cuota("2026-12", "2026-12-20", false)).toBe(0);
+    expect(cuota("2027-01", "2026-12-20", false)).toBe(3290);
+  });
+
+  it("«mes siguiente»: el mes de inicio no se cobra y la 1ª cuota paga el siguiente", () => {
+    expect(cuota("2026-12", "2026-12-20", true)).toBe(0);
+    expect(cuota("2027-01", "2026-12-20", true)).toBe(0);
+    expect(cuota("2027-02", "2026-12-20", true)).toBe(3290);
+  });
+
+  it("«mes siguiente» con 1ª cuota parcial: el siguiente se cobra solo la diferencia", () => {
+    expect(cuota("2027-01", "2026-12-20", true, 2000)).toBe(1290);
+  });
+
+  it("«mes siguiente» sin 1ª cuota cobrada: el mes de inicio sigue sin cobrarse y el siguiente va entero", () => {
+    expect(cuota("2026-12", "2026-12-20", true, 0)).toBe(0);
+    expect(cuota("2027-01", "2026-12-20", true, 0)).toBe(3290);
+  });
+
+  it("día 15 con la marca puesta: se ignora (lo de siempre)", () => {
+    expect(cuota("2026-12", "2026-12-15", true)).toBe(0);
+    expect(cuota("2027-01", "2026-12-15", true)).toBe(3290);
+  });
+
+  it("fin de mes y febrero", () => {
+    expect(cuota("2027-01", "2027-01-31", true)).toBe(0);
+    expect(cuota("2027-02", "2027-01-31", true)).toBe(0);
+    expect(cuota("2027-03", "2027-01-31", true)).toBe(3290);
+    expect(cuota("2027-02", "2027-02-28", true)).toBe(0);
+    expect(cuota("2027-03", "2027-02-28", true)).toBe(0);
+    expect(cuota("2027-04", "2027-02-28", true)).toBe(3290);
+  });
+
+  it("ni se cobra dos veces ni se salta un mes: un año completo cuadra", () => {
+    // Lo cobrado (1ª cuota + cuotas) cubre exactamente los meses de servicio
+    // facturables: 12 meses desde el que paga la 1ª cuota.
+    for (const mesSiguiente of [false, true]) {
+      const inicio = "2026-12-20";
+      const primerMes = mesDeLaPrimeraCuota(inicio, mesSiguiente)!;
+      let mes = primerMes;
+      let total = 3290; // la 1ª cuota cobrada al firmar
+      for (let i = 0; i < 12; i++) {
+        total += cuota(mes, inicio, mesSiguiente);
+        mes = mesSiguienteDe(mes);
+      }
+      expect(total).toBe(12 * 3290);
+      // Y el mes de inicio, con «mes siguiente», no suma nada aparte.
+      if (mesSiguiente) expect(cuota("2026-12", inicio, true)).toBe(0);
+    }
+  });
+});
+
+describe("registrarCuotaMensualContrato con 1ª cuota del mes siguiente", () => {
+  const datos = (mesSiguiente: boolean | undefined) =>
+    bd({
+      invoices: [],
+      contracts: [
+        {
+          id: "c1",
+          company_id: "co",
+          service_start_date: "2026-12-20",
+          ...(mesSiguiente === undefined ? {} : { primera_cuota_mes_siguiente: mesSiguiente }),
+        },
+      ],
+      contract_payments: [
+        { contract_id: "c1", company_id: "co", concept: "1ª cuota · Ósmosis", amount_cents: 3290, status: "validated" },
+      ],
+    });
+  const registrar = (db: ReturnType<typeof bd>, monthLabel: string) =>
+    registrarCuotaMensualContrato({
+      admin: db,
+      companyId: "co",
+      contract: { id: "c1", customer_id: "cli", monthly_cents: 3290 },
+      monthLabel,
+    }).catch((e: unknown) => ({ estado: "error", e }));
+
+  it("omite el mes de inicio y el siguiente (cubierto); no inserta nada", async () => {
+    const db = datos(true);
+    expect((await registrar(db, "2026-12")) as { estado: string }).toMatchObject({ estado: "omitida" });
+    expect((await registrar(db, "2027-01")) as { estado: string }).toMatchObject({ estado: "omitida" });
+    expect(db.insertadas).toEqual([]);
+  });
+
+  it("el mes después del cubierto sigue adelante (no se omite)", async () => {
+    const r = await registrar(datos(true), "2027-02");
+    expect((r as { estado: string }).estado).not.toBe("omitida");
+  });
+
+  it("sin la marca (o sin la columna) el siguiente al de inicio se cobra como siempre", async () => {
+    for (const marca of [false, undefined]) {
+      const r = await registrar(datos(marca), "2027-01");
+      expect((r as { estado: string }).estado).not.toBe("omitida");
+    }
   });
 });

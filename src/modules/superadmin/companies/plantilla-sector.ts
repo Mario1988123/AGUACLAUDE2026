@@ -19,12 +19,12 @@ export const PLANTILLAS_ALTA: ReadonlyArray<{ valor: PlantillaAlta; etiqueta: st
     valor: "agua",
     etiqueta: "Tratamiento de agua (recomendada)",
     detalle:
-      "Enciende solo los módulos del día a día (leads, propuestas, contratos, pruebas, instalaciones, mantenimientos, stock y cobros) y crea las categorías de producto estándar del sector. Sin datos de ejemplo.",
+      "Premarca los módulos del día a día (leads, propuestas, contratos, pruebas, instalaciones, mantenimientos, stock y cobros) y crea las categorías de producto estándar del sector. Sin datos de ejemplo.",
   },
   {
     valor: "blanco",
     etiqueta: "En blanco",
-    detalle: "Como hasta ahora: módulos por defecto del catálogo y sin categorías.",
+    detalle: "Premarca los módulos por defecto del catálogo y no crea categorías.",
   },
 ];
 
@@ -71,6 +71,71 @@ export function modulosAActivar(catalogo: ModuloCatalogo[], plantilla: Plantilla
     .map((m) => m.key);
 }
 
+/**
+ * Módulos a guardar en el alta cuando el superadmin los ha elegido a mano
+ * (Mario 2026-12-04): exactamente lo marcado que exista en el catálogo, más los
+ * `is_core`, que van siempre. Orden del catálogo, sin repetidos.
+ */
+export function modulosElegidosAlta(catalogo: ModuloCatalogo[], elegidos: Iterable<string>): string[] {
+  const marcados = new Set(elegidos);
+  return catalogo.filter((m) => m.is_core || marcados.has(m.key)).map((m) => m.key);
+}
+
+export type GrupoModulo = "base" | "comercial" | "venta_cobro" | "tecnico_stock" | "equipo" | "otros";
+
+export const GRUPOS_MODULO: ReadonlyArray<{ grupo: GrupoModulo; etiqueta: string }> = [
+  { grupo: "base", etiqueta: "Base (siempre incluidos)" },
+  { grupo: "comercial", etiqueta: "Comercial" },
+  { grupo: "venta_cobro", etiqueta: "Contratos, ventas y cobros" },
+  { grupo: "tecnico_stock", etiqueta: "Técnico y stock" },
+  { grupo: "equipo", etiqueta: "Equipo" },
+  { grupo: "otros", etiqueta: "Otros" },
+];
+
+const GRUPO_POR_MODULO: Record<string, GrupoModulo> = {
+  dashboard: "comercial",
+  agenda: "comercial",
+  leads: "comercial",
+  customers: "comercial",
+  proposals: "comercial",
+  referrals: "comercial",
+  lost_sales: "comercial",
+  savings_calculator: "comercial",
+  captacion: "comercial",
+  voice_agent: "comercial",
+  mail: "comercial",
+  contracts: "venta_cobro",
+  free_trials: "venta_cobro",
+  sales: "venta_cobro",
+  wallet: "venta_cobro",
+  financiers: "venta_cobro",
+  invoicing: "venta_cobro",
+  products: "tecnico_stock",
+  warehouses: "tecnico_stock",
+  installations: "tecnico_stock",
+  maintenance: "tecnico_stock",
+  incidents: "tecnico_stock",
+  routes: "tecnico_stock",
+  points: "equipo",
+  time_tracking: "equipo",
+};
+
+/** Grupo de un módulo: los core van a «Base»; los desconocidos, a «Otros». */
+export function grupoDeModulo(m: Pick<ModuloCatalogo, "key" | "is_core">): GrupoModulo {
+  if (m.is_core) return "base";
+  return GRUPO_POR_MODULO[m.key] ?? "otros";
+}
+
+/** Agrupa el catálogo (respetando su orden) y quita los grupos vacíos. */
+export function agruparModulos<T extends Pick<ModuloCatalogo, "key" | "is_core">>(
+  catalogo: T[],
+): Array<{ grupo: GrupoModulo; etiqueta: string; modulos: T[] }> {
+  return GRUPOS_MODULO.map((g) => ({
+    ...g,
+    modulos: catalogo.filter((m) => grupoDeModulo(m) === g.grupo),
+  })).filter((g) => g.modulos.length > 0);
+}
+
 export interface CategoriaGlobal {
   id: string;
   key: string;
@@ -80,6 +145,42 @@ export interface CategoriaGlobal {
   icon: string | null;
   sort_order: number;
   is_active: boolean;
+}
+
+export type TipoEquipoCategoria = "fuente" | "osmosis" | "horeca";
+
+/**
+ * Tipo de equipo (`product_categories.tipo_equipo`, CHECK fuente/osmosis/horeca)
+ * que se pone a la categoría al clonarla en el alta. Por la `key` del catálogo
+ * global (no por el nombre, que la empresa puede cambiar):
+ * - `osmosis` y sus hijas (`osmosis_*` o con `parent_key` ósmosis) → ósmosis
+ *   (la UF cuenta como ósmosis);
+ * - `dispensers` → fuente (los dispensadores son fuentes);
+ * - `horeca` → horeca.
+ * El resto (descalcificadores, filtros, UV, grifos, recambios…) queda sin tipo:
+ * no son equipos que se identifiquen por modelo.
+ */
+export function tipoEquipoCategoriaGlobal(
+  g: Pick<CategoriaGlobal, "key" | "parent_key">,
+  globales: ReadonlyArray<Pick<CategoriaGlobal, "key" | "parent_key">> = [],
+): TipoEquipoCategoria | null {
+  const directo = (key: string): TipoEquipoCategoria | null => {
+    const k = key.toLowerCase();
+    if (k === "osmosis" || k.startsWith("osmosis_")) return "osmosis";
+    if (k === "dispensers") return "fuente";
+    if (k === "horeca") return "horeca";
+    return null;
+  };
+  const propio = directo(g.key);
+  if (propio) return propio;
+  // Hija de una categoría con tipo (un nivel; dos como mucho por si acaso).
+  let padreKey = g.parent_key;
+  for (let i = 0; padreKey && i < 2; i++) {
+    const t = directo(padreKey);
+    if (t) return t;
+    padreKey = globales.find((x) => x.key === padreKey)?.parent_key ?? null;
+  }
+  return null;
 }
 
 export interface CategoriaLocalExistente {
@@ -186,22 +287,30 @@ export async function aplicarCategoriasPlantilla(
   const nuevas = categoriasAClonar(globales, await leerLocales());
   let categoriasCreadas = 0;
   if (nuevas.length > 0) {
-    const { data, error } = await admin
-      .from("product_categories")
-      .upsert(
-        nuevas.map((g) => ({
-          company_id: companyId,
-          cloned_from_global_id: g.id,
-          name: g.name_es,
-          default_kind: g.default_kind,
-          icon: g.icon,
-          sort_order: g.sort_order,
-          is_active: true,
-          created_by: userId,
-        })),
-        { onConflict: "company_id,name", ignoreDuplicates: true },
-      )
-      .select("id");
+    const filas = nuevas.map((g) => ({
+      company_id: companyId,
+      cloned_from_global_id: g.id,
+      name: g.name_es,
+      default_kind: g.default_kind,
+      icon: g.icon,
+      sort_order: g.sort_order,
+      is_active: true,
+      created_by: userId,
+      // Solo en la clonación del alta (Mario 2026-12-04); no toca empresas existentes.
+      tipo_equipo: tipoEquipoCategoriaGlobal(g, globales),
+    }));
+    const insertar = (rows: Array<Record<string, unknown>>) =>
+      admin
+        .from("product_categories")
+        .upsert(rows, { onConflict: "company_id,name", ignoreDuplicates: true })
+        .select("id");
+    let { data, error } = await insertar(filas);
+    // Tolerante: si la columna tipo_equipo no existiera (entorno sin la
+    // migración 20261113090000), se clona sin tipo como antes.
+    if (error && /tipo_equipo/i.test(error.message ?? "")) {
+      avisos.push(`Categorías sin tipo de equipo: ${error.message}`);
+      ({ data, error } = await insertar(filas.map(({ tipo_equipo: _t, ...resto }) => resto)));
+    }
     if (error) avisos.push(`Categorías: ${error.message}`);
     else categoriasCreadas = ((data ?? []) as unknown[]).length;
   }

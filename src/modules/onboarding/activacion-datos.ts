@@ -4,6 +4,7 @@ import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { fetchAllRows } from "@/shared/lib/supabase/fetch-all";
 import {
   CLAVE_ACTIVACION_OCULTA,
+  ROLES_TECNICO_ACTIVACION,
   combinarFuentes,
   resumirActivacion,
   type FechasActivacion,
@@ -24,7 +25,7 @@ import {
 type Admin = any;
 
 /** Roles que cuentan como «técnico» para el paso de los avisos. */
-const ROLES_TECNICO = ["installer"];
+const ROLES_TECNICO = [...ROLES_TECNICO_ACTIVACION];
 
 async function primeraFecha(
   admin: Admin,

@@ -30,6 +30,12 @@ export interface PasoActivacion {
 }
 
 /** Orden = orden natural del negocio (de captar a cobrar). */
+/**
+ * Roles que cuentan como «técnico» para el paso de los avisos: instaladores y
+ * director técnico (Mario 2026-12-04).
+ */
+export const ROLES_TECNICO_ACTIVACION: readonly string[] = ["installer", "technical_director"];
+
 export const PASOS_ACTIVACION: readonly PasoActivacion[] = [
   {
     clave: "primer_lead",
@@ -83,7 +89,7 @@ export const PASOS_ACTIVACION: readonly PasoActivacion[] = [
   {
     clave: "tecnico_con_avisos",
     etiqueta: "Un técnico con la app y los avisos",
-    descripcion: "Al menos un instalador con los avisos activados (app o navegador).",
+    descripcion: "Al menos un instalador o director técnico con los avisos activados (app o navegador).",
     href: "/configuracion/notificaciones",
     accion: "Ver avisos del equipo",
   },

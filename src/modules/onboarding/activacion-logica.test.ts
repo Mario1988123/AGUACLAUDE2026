@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   PASOS_ACTIVACION,
+  ROLES_TECNICO_ACTIVACION,
   combinarFuentes,
   fechaCorta,
   fechaMasAntigua,
@@ -77,5 +78,13 @@ describe("fechaCorta", () => {
     // 23:30 UTC del 31-12 ya es 1 de enero en Madrid.
     expect(fechaCorta("2025-12-31T23:30:00Z")).toMatch(/^1 ene/);
     expect(fechaCorta("nada")).toBe("");
+  });
+});
+
+describe("ROLES_TECNICO_ACTIVACION", () => {
+  it("cuenta instaladores y director técnico, no comerciales", () => {
+    expect(ROLES_TECNICO_ACTIVACION).toContain("installer");
+    expect(ROLES_TECNICO_ACTIVACION).toContain("technical_director");
+    expect(ROLES_TECNICO_ACTIVACION).not.toContain("sales_rep");
   });
 });

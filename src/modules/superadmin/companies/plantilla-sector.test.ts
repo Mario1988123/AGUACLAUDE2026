@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  agruparModulos,
   categoriasAClonar,
+  modulosElegidosAlta,
+  tipoEquipoCategoriaGlobal,
   enlacesPadre,
   leerPlantilla,
   modulosAActivar,
@@ -87,5 +90,60 @@ describe("enlacesPadre", () => {
   });
   it("sin el padre clonado no enlaza nada", () => {
     expect(enlacesPadre(GLOBALES, [{ id: "l2", cloned_from_global_id: "g2", parent_id: null }])).toEqual([]);
+  });
+});
+
+describe("modulosElegidosAlta", () => {
+  it("guarda exactamente lo marcado + los core, aunque un core venga desmarcado", () => {
+    expect(modulosElegidosAlta(CATALOGO, ["time_tracking", "leads"])).toEqual(["settings", "leads", "time_tracking"]);
+  });
+  it("ignora claves que no existen en el catálogo y no repite", () => {
+    expect(modulosElegidosAlta(CATALOGO, ["inventado", "leads", "leads"])).toEqual(["settings", "leads"]);
+  });
+  it("nada marcado = solo los core", () => {
+    expect(modulosElegidosAlta(CATALOGO, [])).toEqual(["settings"]);
+  });
+});
+
+describe("agruparModulos", () => {
+  it("core en Base, conocidos en su grupo, desconocidos en Otros, sin grupos vacíos", () => {
+    const grupos = agruparModulos([...CATALOGO, { key: "nuevo_x", default_active: false, is_core: false }]);
+    const por = Object.fromEntries(grupos.map((g) => [g.grupo, g.modulos.map((m) => m.key)]));
+    expect(por.base).toEqual(["settings"]);
+    expect(por.comercial).toEqual(["leads"]);
+    expect(por.tecnico_stock).toEqual(["maintenance"]);
+    expect(por.venta_cobro).toEqual(["invoicing"]);
+    expect(por.equipo).toEqual(["time_tracking"]);
+    expect(por.otros).toEqual(["social_media", "nuevo_x"]);
+    expect(grupos.every((g) => g.modulos.length > 0)).toBe(true);
+  });
+});
+
+describe("tipoEquipoCategoriaGlobal", () => {
+  const G = [
+    { key: "osmosis", parent_key: null },
+    { key: "osmosis_compact", parent_key: "osmosis" },
+    { key: "uf_x", parent_key: "osmosis" },
+    { key: "dispensers", parent_key: null },
+    { key: "horeca", parent_key: null },
+    { key: "filters", parent_key: null },
+    { key: "uv", parent_key: "filters" },
+    { key: "softeners", parent_key: null },
+  ];
+  const t = (key: string) => tipoEquipoCategoriaGlobal(G.find((x) => x.key === key)!, G);
+  it("ósmosis y sus hijas → osmosis", () => {
+    expect(t("osmosis")).toBe("osmosis");
+    expect(t("osmosis_compact")).toBe("osmosis");
+    expect(t("uf_x")).toBe("osmosis");
+  });
+  it("dispensadores → fuente; horeca → horeca", () => {
+    expect(t("dispensers")).toBe("fuente");
+    expect(t("horeca")).toBe("horeca");
+  });
+  it("el resto sin tipo", () => {
+    expect(t("filters")).toBeNull();
+    expect(t("uv")).toBeNull();
+    expect(t("softeners")).toBeNull();
+    expect(tipoEquipoCategoriaGlobal({ key: "Grifos", parent_key: null })).toBeNull();
   });
 });

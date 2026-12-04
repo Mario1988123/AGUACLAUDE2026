@@ -5,6 +5,7 @@ import { aceptarYGenerarContratoAsistenteAction, firmarContratoAsistenteAction }
 import { guardarDisponibilidadContratoSafeAction } from "@/modules/contracts/disponibilidad-actions";
 import { validarDisponibilidad, type Disponibilidad } from "@/modules/free-trials/disponibilidad";
 import { guardarFechaInicioContratoSafeAction } from "@/modules/contracts/fecha-inicio-actions";
+import { primeraCuotaMesSiguienteAGuardar } from "@/modules/invoices/primera-cuota";
 import { fechaInicioAGuardar, leerFechaInicio } from "@/modules/contracts/fecha-inicio";
 import type { DatosPaso4 } from "./paso-firma-servidor";
 import { guardarRepartoInstalacionSafeAction } from "./reparto-actions";
@@ -110,6 +111,12 @@ export function usePasoFirma({
   const [fechaInicio, setFechaInicioBase] = useState<string>(() => fechaInicioDe(firma));
   const [fechaGuardada, setFechaGuardada] = useState<string | null>(firma?.contrato?.fechaInicio ?? null);
   const [avisoFechaInicio, setAvisoFechaInicio] = useState<string | null>(null);
+  // 1ª cuota «este mes / el siguiente» (Mario 2026-12-04): solo si empieza
+  // después del 15; por defecto «este mes». Se guarda al firmar con la fecha.
+  const [primeraCuotaMesSiguiente, setPrimeraCuotaMesSiguienteBase] = useState<boolean>(
+    firma?.contrato?.primeraCuotaMesSiguiente === true,
+  );
+  const [mesSigGuardado, setMesSigGuardado] = useState<boolean>(firma?.contrato?.primeraCuotaMesSiguiente === true);
   // Fase 14 (17.2): una instalación por dirección o una sola. Solo se guarda
   // con el interruptor y equipos en dos o más direcciones.
   const [reparto, setRepartoBase] = useState<RepartoInstalacion>(() => repartoDesdeContrato(firma?.contrato?.reparto));
@@ -131,6 +138,8 @@ export function usePasoFirma({
       setFechaInicioBase(fechaInicioDe(firma));
       setFechaGuardada(firma.contrato?.fechaInicio ?? null);
       setAvisoFechaInicio(null);
+      setPrimeraCuotaMesSiguienteBase(firma.contrato?.primeraCuotaMesSiguiente === true);
+      setMesSigGuardado(firma.contrato?.primeraCuotaMesSiguiente === true);
       setRepartoBase(repartoDesdeContrato(firma.contrato?.reparto));
       setIntentado(false);
       setConfirmando(false);
@@ -146,6 +155,10 @@ export function usePasoFirma({
   const setFechaInicio = (f: string) => {
     setConfirmando(false);
     setFechaInicioBase(f);
+  };
+  const setPrimeraCuotaMesSiguiente = (v: boolean) => {
+    setConfirmando(false);
+    setPrimeraCuotaMesSiguienteBase(v);
   };
   const setReparto = (r: RepartoInstalacion) => {
     setConfirmando(false);
@@ -253,18 +266,43 @@ export function usePasoFirma({
 
       // Fecha de inicio: solo se escribe si es válida y cambió. Si falla
       // (p. ej. la columna aún no existe), se avisa y se sigue firmando.
-      const fecha = fechaInicioAGuardar(fechaInicio, fechaGuardada);
+      // Con la elección de la 1ª cuota: se guarda también si solo cambió ella.
+      // Si se eligió «el mes siguiente» y NO queda guardado, no se firma: se
+      // cobraría como «este mes» y el cliente pagaría dos veces el siguiente.
+      const ofreceCuota = datos.ofrecePrimeraCuota === true;
+      const mesSigAGuardar = ofreceCuota && primeraCuotaMesSiguienteAGuardar(fechaInicio, primeraCuotaMesSiguiente);
+      const cambiaCuota = ofreceCuota && mesSigAGuardar !== mesSigGuardado;
+      const fecha = fechaInicioAGuardar(fechaInicio, fechaGuardada) ?? (cambiaCuota ? leerFechaInicio(fechaInicio) : null);
       if (fecha) {
+        let cuotaGuardada = !cambiaCuota;
         try {
-          const rf = await guardarFechaInicioContratoSafeAction(id, fecha);
+          const rf = await guardarFechaInicioContratoSafeAction(
+            id,
+            fecha,
+            cambiaCuota ? { primeraCuotaMesSiguiente: mesSigAGuardar } : undefined,
+          );
           if (rf.ok) {
             setFechaGuardada(fecha);
-            setAvisoFechaInicio(null);
+            setAvisoFechaInicio(rf.aviso ?? null);
+            if (rf.primeraCuotaMesSiguiente !== undefined) {
+              setMesSigGuardado(rf.primeraCuotaMesSiguiente);
+              cuotaGuardada = rf.primeraCuotaMesSiguiente === mesSigAGuardar;
+            }
           } else {
             setAvisoFechaInicio(rf.error);
           }
         } catch {
           setAvisoFechaInicio("No se pudo guardar la fecha de inicio. Se puede indicar después en la ficha del contrato.");
+        }
+        if (cambiaCuota && !cuotaGuardada) {
+          setError({
+            titulo: "No se pudo guardar la primera cuota",
+            texto: mesSigAGuardar
+              ? "No se ha podido guardar que la primera cuota es del mes siguiente, así que no se firma todavía. Inténtalo de nuevo o elige «Este mes»."
+              : "No se ha podido guardar que la primera cuota es de este mes, así que no se firma todavía. Inténtalo de nuevo.",
+          });
+          setConfirmando(false);
+          return false;
         }
       }
 
@@ -358,6 +396,9 @@ export function usePasoFirma({
     setFechaInicio,
     errorFechaInicio: intentado ? errorFecha : null,
     avisoFechaInicio,
+    ofrecePrimeraCuota: datos?.ofrecePrimeraCuota === true,
+    primeraCuotaMesSiguiente,
+    setPrimeraCuotaMesSiguiente,
     reparto,
     setReparto,
     guardando,

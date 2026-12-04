@@ -12,6 +12,12 @@ import { notify } from "@/shared/hooks/use-toast";
 import { cn } from "@/shared/lib/utils";
 import { fechaInicioLarga, leerFechaInicio, sugerenciaFechaInicio } from "./fecha-inicio";
 import { guardarFechaInicioContratoSafeAction } from "./fecha-inicio-actions";
+import {
+  mesDeFecha,
+  mesSiguienteDe,
+  primeraCuotaMesSiguienteAGuardar,
+  puedeElegirMesPrimeraCuota,
+} from "@/modules/invoices/primera-cuota";
 
 const CLASE_INPUT_FECHA =
   "h-12 w-full rounded-xl border border-border bg-card px-3 text-base font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:max-w-xs";
@@ -27,13 +33,105 @@ export function SugerenciaFechaInicio({ fecha, className }: { fecha: string | nu
   );
 }
 
-/** Input de fecha + sugerencia debajo. Controlado. */
+const MESES_UI = [
+  "enero",
+  "febrero",
+  "marzo",
+  "abril",
+  "mayo",
+  "junio",
+  "julio",
+  "agosto",
+  "septiembre",
+  "octubre",
+  "noviembre",
+  "diciembre",
+];
+
+/** «diciembre» o «enero de 2027» si cambia de año respecto a la fecha de inicio. */
+function nombreMesCuota(mes: string, anyoReferencia: string): string {
+  const nombre = MESES_UI[Number(mes.slice(5, 7)) - 1] ?? mes;
+  return mes.slice(0, 4) === anyoReferencia ? nombre : `${nombre} de ${mes.slice(0, 4)}`;
+}
+
+/**
+ * Elección de la 1ª cuota (Mario 2026-12-04): solo se pinta si el contrato
+ * empieza después del día 15. Por defecto «este mes» (lo de siempre).
+ */
+export function EleccionPrimeraCuota({
+  id,
+  fecha,
+  mesSiguiente,
+  onChange,
+  disabled,
+}: {
+  id: string;
+  fecha: string | null;
+  mesSiguiente: boolean;
+  onChange: (v: boolean) => void;
+  disabled?: boolean;
+}) {
+  if (!puedeElegirMesPrimeraCuota(fecha)) return null;
+  const mesInicio = mesDeFecha(fecha)!;
+  const anyo = mesInicio.slice(0, 4);
+  const opciones = [
+    {
+      valor: false,
+      titulo: `Este mes (${nombreMesCuota(mesInicio, anyo)})`,
+      detalle: `La primera cuota paga ${nombreMesCuota(mesInicio, anyo)}; la siguiente, ${nombreMesCuota(mesSiguienteDe(mesInicio), anyo)}.`,
+    },
+    {
+      valor: true,
+      titulo: `El mes siguiente (${nombreMesCuota(mesSiguienteDe(mesInicio), anyo)})`,
+      detalle: `${nombreMesCuota(mesInicio, anyo).replace(/^./, (c) => c.toUpperCase())} no se cobra; la primera cuota paga ${nombreMesCuota(mesSiguienteDe(mesInicio), anyo)}.`,
+    },
+  ];
+  return (
+    <fieldset className="space-y-2" aria-describedby={`${id}-ayuda`}>
+      <legend className="text-sm font-semibold">¿De qué mes es la primera cuota?</legend>
+      <p id={`${id}-ayuda`} className="text-xs text-muted-foreground">
+        Empieza después del día 15: elige con el cliente si la primera cuota es de este mes o del siguiente.
+      </p>
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        {opciones.map((o) => {
+          const activa = mesSiguiente === o.valor;
+          return (
+            <label
+              key={String(o.valor)}
+              className={cn(
+                "flex min-h-11 cursor-pointer gap-3 rounded-xl border p-3 transition-colors",
+                activa ? "border-primary bg-primary/5" : "border-border hover:bg-muted/40",
+                disabled && "cursor-not-allowed opacity-60",
+              )}
+            >
+              <input
+                type="radio"
+                name={`${id}-primera-cuota`}
+                checked={activa}
+                disabled={disabled}
+                onChange={() => onChange(o.valor)}
+                className="mt-0.5 h-5 w-5 shrink-0 accent-primary"
+              />
+              <span className="min-w-0">
+                <span className="block text-sm font-semibold">{o.titulo}</span>
+                <span className="block text-xs text-muted-foreground">{o.detalle}</span>
+              </span>
+            </label>
+          );
+        })}
+      </div>
+    </fieldset>
+  );
+}
+
+/** Input de fecha + sugerencia debajo (+ elección de la 1ª cuota si se pasa). Controlado. */
 export function CampoFechaInicio({
   id,
   valor,
   onChange,
   claseInput,
   disabled,
+  primeraCuota,
 }: {
   id: string;
   valor: string;
@@ -41,6 +139,8 @@ export function CampoFechaInicio({
   /** Para igualar el alto de los campos de cada pantalla (en el asistente, 56 px). */
   claseInput?: string;
   disabled?: boolean;
+  /** Elección «1ª cuota este mes / el siguiente» (solo se ve si empieza después del 15). */
+  primeraCuota?: { mesSiguiente: boolean; onChange: (v: boolean) => void };
 }) {
   return (
     <div className="space-y-1.5">
@@ -56,6 +156,15 @@ export function CampoFechaInicio({
       <div id={`${id}-sugerencia`}>
         <SugerenciaFechaInicio fecha={valor} />
       </div>
+      {primeraCuota && (
+        <EleccionPrimeraCuota
+          id={id}
+          fecha={valor}
+          mesSiguiente={primeraCuota.mesSiguiente}
+          onChange={primeraCuota.onChange}
+          disabled={disabled}
+        />
+      )}
     </div>
   );
 }
@@ -69,6 +178,7 @@ export function FechaInicioContratoFicha({
   inicial,
   porDefecto,
   editable,
+  primeraCuotaMesSiguiente,
 }: {
   contractId: string;
   /** Null = contrato sin fecha guardada (p. ej. hecho por el clásico). */
@@ -76,6 +186,8 @@ export function FechaInicioContratoFicha({
   /** Valor con el que se abre la edición si no hay fecha (la de firma u hoy). */
   porDefecto: string;
   editable: boolean;
+  /** Elección de la 1ª cuota hecha al firmar (solo lectura); undefined = no aplica. */
+  primeraCuotaMesSiguiente?: boolean;
 }) {
   const router = useRouter();
   const [editando, setEditando] = useState(false);
@@ -167,6 +279,15 @@ export function FechaInicioContratoFicha({
         )}
       </div>
       <SugerenciaFechaInicio fecha={inicial} className="mt-1" />
+      {primeraCuotaMesSiguiente !== undefined && puedeElegirMesPrimeraCuota(inicial) && (
+        <p className="mt-1 text-sm">
+          <strong>Primera cuota:</strong>{" "}
+          {primeraCuotaMesSiguiente
+            ? `del mes siguiente (${nombreMesCuota(mesSiguienteDe(mesDeFecha(inicial)!), inicial.slice(0, 4))}); el mes de inicio no se cobra.`
+            : `de este mes (${nombreMesCuota(mesDeFecha(inicial)!, inicial.slice(0, 4))}).`}{" "}
+          <span className="text-xs text-muted-foreground">Elegido al firmar.</span>
+        </p>
+      )}
       <p className="mt-1 text-xs text-muted-foreground">
         La pactó el comercial con el cliente. Es informativa: el CRM no factura con ella.
       </p>
@@ -183,6 +304,7 @@ export function FechaInicioClasico({
   inicial,
   porDefecto,
   editable,
+  primeraCuotaMesSiguiente,
 }: {
   contractId: string;
   /** La guardada en el contrato (null si no tiene). */
@@ -190,12 +312,21 @@ export function FechaInicioClasico({
   /** Lo que se propone si no hay guardada: hoy (día de la firma). */
   porDefecto: string;
   editable: boolean;
+  /** Elección guardada de la 1ª cuota; undefined = no se ofrece. */
+  primeraCuotaMesSiguiente?: boolean;
 }) {
   const router = useRouter();
   const [guardada, setGuardada] = useState<string | null>(inicial);
   const [valor, setValor] = useState(inicial ?? porDefecto);
+  const ofrecePrimeraCuota = primeraCuotaMesSiguiente !== undefined;
+  const [mesSigGuardado, setMesSigGuardado] = useState(primeraCuotaMesSiguiente === true);
+  const [mesSiguiente, setMesSiguiente] = useState(primeraCuotaMesSiguiente === true);
   const [pending, startTransition] = useTransition();
-  const cambiada = valor !== (guardada ?? "");
+  // Lo que se guardaría: la elección solo cuenta si empieza después del 15.
+  const mesSigEfectivo = primeraCuotaMesSiguienteAGuardar(valor, mesSiguiente);
+  const cambiada =
+    valor !== (guardada ?? "") ||
+    (ofrecePrimeraCuota && mesSigEfectivo !== primeraCuotaMesSiguienteAGuardar(guardada, mesSigGuardado));
 
   function guardar() {
     if (!leerFechaInicio(valor)) {
@@ -203,13 +334,22 @@ export function FechaInicioClasico({
       return;
     }
     startTransition(async () => {
-      const r = await guardarFechaInicioContratoSafeAction(contractId, valor);
+      const r = await guardarFechaInicioContratoSafeAction(
+        contractId,
+        valor,
+        ofrecePrimeraCuota ? { primeraCuotaMesSiguiente: mesSiguiente } : undefined,
+      );
       if (!r.ok) {
         notify.error("No se pudo guardar la fecha de inicio", r.error);
         return;
       }
       setGuardada(valor);
-      notify.success("Fecha de inicio guardada");
+      if (r.primeraCuotaMesSiguiente !== undefined) {
+        setMesSigGuardado(r.primeraCuotaMesSiguiente);
+        setMesSiguiente(r.primeraCuotaMesSiguiente);
+      }
+      if (r.aviso) notify.warning(r.aviso);
+      else notify.success("Fecha de inicio guardada");
       router.refresh();
     });
   }
@@ -222,10 +362,19 @@ export function FechaInicioClasico({
       <p className="text-xs text-muted-foreground">
         La que se pacta con el cliente. Si no la guardas, vale el día de la firma.
       </p>
-      <CampoFechaInicio id="clasico-fecha-inicio" valor={valor} onChange={setValor} disabled={!editable} />
+      <CampoFechaInicio
+        id="clasico-fecha-inicio"
+        valor={valor}
+        onChange={setValor}
+        disabled={!editable}
+        primeraCuota={ofrecePrimeraCuota ? { mesSiguiente, onChange: setMesSiguiente } : undefined}
+      />
       {editable && (
-        <div className="flex items-center justify-end gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2">
           {guardada && !cambiada && <span className="text-xs text-muted-foreground">Guardada</span>}
+          {cambiada && (guardada || mesSigEfectivo) && (
+            <span className="text-xs font-medium text-amber-700 dark:text-amber-400">Sin guardar</span>
+          )}
           <Button type="button" size="sm" onClick={guardar} disabled={pending || !cambiada}>
             <Save className="h-4 w-4" /> {pending ? "Guardando…" : "Guardar fecha de inicio"}
           </Button>

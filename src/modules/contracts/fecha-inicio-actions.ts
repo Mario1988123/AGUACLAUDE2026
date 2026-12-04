@@ -13,13 +13,21 @@ import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { toActionError } from "@/shared/lib/actions/safe-error";
 import {
   AVISO_FECHA_INICIO_SIN_COLUMNA,
+  AVISO_PRIMERA_CUOTA_SIN_COLUMNA,
   esColumnaFechaInicioQueFalta,
   leerFechaInicio,
   puedeEditarFechaInicioContrato,
 } from "./fecha-inicio";
+import { primeraCuotaMesSiguienteAGuardar } from "@/modules/invoices/primera-cuota";
 
 export type ResultadoFechaInicioContrato =
-  | { ok: true }
+  | {
+      ok: true;
+      /** Lo que quedó guardado en contracts.primera_cuota_mes_siguiente (solo si se pidió guardarlo y se pudo). */
+      primeraCuotaMesSiguiente?: boolean;
+      /** Aviso sin bloquear (p. ej. la elección de la 1ª cuota no se pudo guardar). */
+      aviso?: string;
+    }
   | { ok: false; error: string; columnaQueFalta?: boolean };
 
 /**
@@ -33,6 +41,14 @@ export type ResultadoFechaInicioContrato =
 export async function guardarFechaInicioContratoSafeAction(
   contractId: string,
   fecha: string | null,
+  opciones?: {
+    /**
+     * Elección al firmar (Mario 2026-12-04): si empieza después del 15, la 1ª
+     * cuota es del mes siguiente. Se guarda solo si se pasa; con inicio del 1
+     * al 15 (o sin fecha) se guarda false.
+     */
+    primeraCuotaMesSiguiente?: boolean;
+  },
 ): Promise<ResultadoFechaInicioContrato> {
   try {
     const session = await requireSession();
@@ -79,12 +95,23 @@ export async function guardarFechaInicioContratoSafeAction(
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const admin = createAdminClient() as any;
-    const r = await admin
-      .from("contracts")
-      .update({ fecha_inicio_acordada: valor })
-      .eq("id", id)
-      .eq("company_id", session.company_id)
-      .select("id");
+    const conPrimeraCuota = typeof opciones?.primeraCuotaMesSiguiente === "boolean";
+    const mesSiguiente = conPrimeraCuota
+      ? primeraCuotaMesSiguienteAGuardar(valor, opciones!.primeraCuotaMesSiguiente === true)
+      : undefined;
+    const actualizar = (cambios: Record<string, unknown>) =>
+      admin.from("contracts").update(cambios).eq("id", id).eq("company_id", session.company_id).select("id");
+    let r = await actualizar(
+      conPrimeraCuota ? { fecha_inicio_acordada: valor, primera_cuota_mes_siguiente: mesSiguiente } : { fecha_inicio_acordada: valor },
+    );
+    let aviso: string | undefined;
+    let guardadaPrimeraCuota = conPrimeraCuota;
+    // Sin la migración 20261204170000: se guarda la fecha y se avisa.
+    if (conPrimeraCuota && /primera_cuota_mes_siguiente/i.test((r.error as { message?: string } | null)?.message ?? "")) {
+      r = await actualizar({ fecha_inicio_acordada: valor });
+      aviso = AVISO_PRIMERA_CUOTA_SIN_COLUMNA;
+      guardadaPrimeraCuota = false;
+    }
     const mensaje = (r.error as { message?: string } | null)?.message ?? null;
     if (mensaje) {
       if (esColumnaFechaInicioQueFalta(mensaje)) {
@@ -95,7 +122,11 @@ export async function guardarFechaInicioContratoSafeAction(
     if (!r.data?.length) return { ok: false, error: "No se pudo guardar la fecha de inicio." };
 
     revalidatePath(`/contratos/${id}`);
-    return { ok: true };
+    return {
+      ok: true,
+      ...(guardadaPrimeraCuota ? { primeraCuotaMesSiguiente: mesSiguiente === true } : {}),
+      ...(aviso ? { aviso } : {}),
+    };
   } catch (e) {
     return { ok: false, error: toActionError(e, "guardarFechaInicioContrato") };
   }

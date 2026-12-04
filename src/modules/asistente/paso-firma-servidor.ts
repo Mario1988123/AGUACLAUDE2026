@@ -29,6 +29,8 @@ export type ContratoPaso4 = {
   disponibilidad: Disponibilidad | null;
   /** Fecha de inicio acordada (contracts.fecha_inicio_acordada); null sin indicar o sin la columna. */
   fechaInicio: string | null;
+  /** contracts.primera_cuota_mes_siguiente (false sin la columna). */
+  primeraCuotaMesSiguiente?: boolean;
   /** Fase 14 (17.2): contracts.reparto_instalacion; null sin indicar, sin la columna o sin el interruptor. */
   reparto?: "una" | "por_direccion" | null;
   pagos: Array<{ id: string; concept: string; amount_cents: number; moment: string; status: string }>;
@@ -56,6 +58,11 @@ export type DatosPaso4 = {
   multi: DatosMultiDireccion;
   /** Hoy en Madrid (AAAA-MM-DD): fecha de inicio por defecto (el día de la firma). */
   hoy: string;
+  /**
+   * Se ofrece elegir «1ª cuota este mes / el siguiente» (si empieza después
+   * del 15): solo alquiler o renting (los que tienen cuota mensual).
+   */
+  ofrecePrimeraCuota?: boolean;
 };
 
 /**
@@ -82,18 +89,26 @@ async function leerDisponibilidadContrato(db: Db, companyId: string, contratoId:
  * contracts.fecha_inicio_acordada en una lectura aparte, tolerante a que la
  * migración aún no esté aplicada (igual que la disponibilidad).
  */
-async function leerFechaInicioContrato(db: Db, companyId: string, contratoId: string): Promise<string | null> {
+async function leerFechaInicioContrato(
+  db: Db,
+  companyId: string,
+  contratoId: string,
+): Promise<{ fecha: string | null; mesSiguiente: boolean }> {
+  const leer = (cols: string) =>
+    db.from("contracts").select(cols).eq("id", contratoId).eq("company_id", companyId).maybeSingle();
   try {
-    const { data, error } = await db
-      .from("contracts")
-      .select("fecha_inicio_acordada")
-      .eq("id", contratoId)
-      .eq("company_id", companyId)
-      .maybeSingle();
-    if (error) return null;
-    return leerFechaInicio((data as { fecha_inicio_acordada?: unknown } | null)?.fecha_inicio_acordada);
+    // La elección de la 1ª cuota (migración 20261204170000) va en la misma
+    // lectura; sin la columna, se vuelve a leer solo la fecha.
+    let { data, error } = await leer("fecha_inicio_acordada, primera_cuota_mes_siguiente");
+    if (error) ({ data, error } = await leer("fecha_inicio_acordada"));
+    if (error) return { fecha: null, mesSiguiente: false };
+    const fila = data as { fecha_inicio_acordada?: unknown; primera_cuota_mes_siguiente?: unknown } | null;
+    return {
+      fecha: leerFechaInicio(fila?.fecha_inicio_acordada),
+      mesSiguiente: fila?.primera_cuota_mes_siguiente === true,
+    };
   } catch {
-    return null;
+    return { fecha: null, mesSiguiente: false };
   }
 }
 
@@ -186,7 +201,7 @@ export async function leerDatosPaso4(
     leerMultiDireccion(db, companyId, cliente.id),
   ]);
 
-  const [propuesta, filaContrato, firmas, fotos, disponibilidad, fechaInicio, reparto] = await Promise.all([
+  const [propuesta, filaContrato, firmas, fotos, disponibilidad, inicioContrato, reparto] = await Promise.all([
     propuestaId ? leerPropuestaPaso2(db, companyId, propuestaId, multi.multiDireccion) : Promise.resolve(null),
     contratoId
       ? db
@@ -210,7 +225,9 @@ export async function leerDatosPaso4(
           .is("deleted_at", null)
       : Promise.resolve({ count: 0, error: null }),
     contratoId ? leerDisponibilidadContrato(db, companyId, contratoId) : Promise.resolve(null),
-    contratoId ? leerFechaInicioContrato(db, companyId, contratoId) : Promise.resolve(null),
+    contratoId
+      ? leerFechaInicioContrato(db, companyId, contratoId)
+      : Promise.resolve({ fecha: null, mesSiguiente: false }),
     contratoId && multi.multiDireccion ? leerRepartoContrato(db, companyId, contratoId) : Promise.resolve(null),
   ]);
   if (filaContrato.error) throw new Error(filaContrato.error.message);
@@ -257,7 +274,8 @@ export async function leerDatosPaso4(
           }
         : null,
       disponibilidad,
-      fechaInicio,
+      fechaInicio: inicioContrato.fecha,
+      primeraCuotaMesSiguiente: inicioContrato.mesSiguiente,
       reparto,
       pagos: (pagos ?? []) as ContratoPaso4["pagos"],
     };
@@ -308,5 +326,8 @@ export async function leerDatosPaso4(
       session.is_superadmin || roles.includes("company_admin") || roles.includes("commercial_director"),
     multi,
     hoy: madridDateKey(new Date()),
+    ofrecePrimeraCuota: ["rental", "renting"].includes(
+      String(contrato?.plan_type ?? propuesta?.chosen_plan_type ?? "cash"),
+    ),
   };
 }

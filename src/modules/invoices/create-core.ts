@@ -520,19 +520,23 @@ async function cuotaTrasPrimeraCuota(
   const primeraCuotaCents = ((primeras ?? []) as Array<{ amount_cents: number | null; status: string | null }>)
     .filter((p) => p.status !== "cancelled")
     .reduce((s, p) => s + Math.max(0, p.amount_cents ?? 0), 0);
-  if (primeraCuotaCents <= 0) return contract.monthly_cents;
-  const { data: c, error: cErr } = await admin
-    .from("contracts")
-    .select("service_start_date")
-    .eq("id", contract.id)
-    .eq("company_id", companyId)
-    .maybeSingle();
+  // Se lee siempre (también sin 1ª cuota): con «1ª cuota el mes siguiente»
+  // elegida al firmar, el mes de inicio no se cobra.
+  const leerContrato = (cols: string) =>
+    admin.from("contracts").select(cols).eq("id", contract.id).eq("company_id", companyId).maybeSingle();
+  let { data: c, error: cErr } = await leerContrato("service_start_date, primera_cuota_mes_siguiente");
+  // Tolerante: sin la migración 20261204170000 la columna no existe → como antes.
+  if (cErr && /primera_cuota_mes_siguiente/i.test(cErr.message ?? "")) {
+    ({ data: c, error: cErr } = await leerContrato("service_start_date"));
+  }
   if (cErr) throw new Error(cErr.message);
+  const fila = (c ?? null) as { service_start_date?: string | null; primera_cuota_mes_siguiente?: boolean | null } | null;
   return cuotaPendienteTrasPrimeraCuota({
     monthLabel,
-    serviceStartDate: (c as { service_start_date: string | null } | null)?.service_start_date ?? null,
+    serviceStartDate: fila?.service_start_date ?? null,
     monthlyCents: contract.monthly_cents,
     primeraCuotaCents,
+    primeraCuotaMesSiguiente: fila?.primera_cuota_mes_siguiente === true,
   });
 }
 
@@ -597,8 +601,9 @@ export async function registrarCuotaMensualContrato(args: {
     return { estado: "ya_existia" };
   }
 
-  // «1ª cuota» cobrada al firmar: paga el mes de inicio del servicio; ese mes
-  // no se vuelve a cobrar entero (auditoría 2026-12-03, primera-cuota.ts).
+  // «1ª cuota» cobrada al firmar: paga el mes de inicio del servicio (o el
+  // siguiente, si se eligió al firmar); ese mes no se vuelve a cobrar entero
+  // (auditoría 2026-12-03, primera-cuota.ts).
   const pendiente = await cuotaTrasPrimeraCuota(admin, companyId, contract, monthLabel);
   if (pendiente <= 0) return { estado: "omitida", motivo: "mes cubierto por la 1ª cuota cobrada al firmar" };
   const argsCuota =
