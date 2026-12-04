@@ -30,6 +30,10 @@ export const maxDuration = 300;
  *
  * Idempotencia: un recordatorio por factura y nivel (invoice_reminders_sent).
  * Si una ejecución se corta por tiempo, la siguiente sigue por donde iba.
+ *
+ * Desde 2026-12-04 también lanza los avisos de contrato: cobros EN MANO
+ * vencidos a administración (como mucho uno por contrato y semana) y fin de
+ * permanencia al comercial dueño (una vez por contrato, 30 días antes).
  */
 
 const PRESUPUESTO_MS = 240_000;
@@ -396,10 +400,36 @@ export async function GET(req: NextRequest) {
     tracker.error("invoice-reminders-outer", e);
   }
 
-  await tracker.finish({ summary: { invoice_reminders: remindersStats } });
+  // ===== Avisos de contrato (investigación 2026-12-03, B6 y B8) =====
+  // Las facturas apenas se usan (Infinity no factura desde el CRM): lo que
+  // de verdad se queda sin cobrar son los pagos de contrato EN MANO
+  // (efectivo, tarjeta, bizum, transferencia, pago en oficina). Nada de
+  // domiciliados: Tadossi y GoCardless no se controlan desde aquí.
+  let impagosEnMano: Record<string, number> | null = null;
+  let finPermanencia: Record<string, number> | null = null;
+  try {
+    const { avisarImpagosEnMano } = await import("@/modules/contracts/avisos-contrato-servidor");
+    impagosEnMano = await avisarImpagosEnMano(admin, EN);
+  } catch (e) {
+    tracker.error("impagos-en-mano", e);
+  }
+  try {
+    const { avisarFinPermanencia } = await import("@/modules/contracts/avisos-contrato-servidor");
+    finPermanencia = await avisarFinPermanencia(admin, EN);
+  } catch (e) {
+    tracker.error("fin-permanencia", e);
+  }
+
+  await tracker.finish({
+    summary: {
+      invoice_reminders: remindersStats,
+      impagos_en_mano: impagosEnMano,
+      fin_permanencia: finPermanencia,
+    },
+  });
   return NextResponse.json({
     ok: tracker.errors.length === 0,
-    stats: remindersStats,
+    stats: { ...remindersStats, impagos_en_mano: impagosEnMano, fin_permanencia: finPermanencia },
     ranAt: new Date().toISOString(),
   });
 }

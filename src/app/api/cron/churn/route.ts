@@ -2,61 +2,56 @@ import { type NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { verifyCronAuth } from "@/shared/lib/auth/cron";
 import { startCronRun } from "@/shared/lib/cron/telemetry";
-import { agruparCambios, enTramos, type AgregadosChurn } from "./calculo";
+import { fetchAllRows } from "@/shared/lib/supabase/fetch-all";
 import {
   MOTIVO_SIN_EMPRESAS,
   empresasEnServicio,
   idsParaFiltro,
 } from "@/shared/lib/empresas/en-servicio";
+import {
+  KIND_CLIENTE_EN_RIESGO,
+  agruparCambios,
+  enTramos,
+  entraEnRiesgo,
+  evaluarRiesgo,
+  nombreDeCliente,
+  type SenalesRiesgo,
+} from "@/modules/customers/riesgo";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 export const maxDuration = 300;
 
 /**
- * Cron del churn_score (auditoría 2026-10-01, C2).
+ * Cron de CLIENTES EN RIESGO (customers.churn_score).
  *
- * Antes vivía dentro de /api/cron/daily con ~5 consultas secuenciales por
- * cliente (1.857 clientes): el cron diario moría a los 300 s en ese bucle y
- * nunca llegaba a los recordatorios de impago ni a registrar su fin.
+ * Desde 2026-12-04 (investigación D3, Mario 03-12) la puntuación sale de
+ * señales reales (src/modules/customers/riesgo.ts): retirada pedida, cobro en
+ * mano vencido, quejas e incidencias abiertas, mantenimiento vencido sin hacer
+ * y fin de permanencia en ≤ 60 días. La fórmula antigua (inactividad, cobro
+ * rechazado, contrato cancelado) se ha retirado.
  *
- * Ahora:
  *  - Lee cada tabla UNA vez (paginando) y calcula en memoria.
- *  - Solo actualiza los clientes cuya puntuación cambia, agrupados por valor
- *    (unas pocas consultas en vez de una por cliente). [decide] Antes se
- *    reescribían todos los clientes cada noche y `customers.updated_at`
- *    dejaba de significar "última modificación real".
- *  - Tiene presupuesto de tiempo: si se acerca al límite, para y lo deja
- *    para la siguiente ejecución, registrando siempre su fin en cron_runs.
+ *  - Solo actualiza los clientes cuya puntuación cambia, agrupados por valor.
+ *  - Cliente que ENTRA en riesgo → aviso al comercial dueño (customers.
+ *    assigned_user_id), como `event` (sin push: el cron va de madrugada). El
+ *    resumen diario de las 8:00 se lo cuenta con push. Como mucho un aviso por
+ *    cliente cada 30 días aunque entre y salga del riesgo.
  *
- * Programado en vercel.json a las 03:00 UTC (fuera del cron diario).
+ * Programado en vercel.json a las 03:00 UTC.
  */
 
 const PRESUPUESTO_MS = 240_000;
-const PAGINA = 1000;
+const DIAS_SIN_REPETIR_AVISO = 30;
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = any;
 
-/** Lee todas las filas paginando; a diferencia de fetchAllRows, LANZA si falla
- *  un tramo (un dato a medias daría puntuaciones falsas). */
-async function leerTodo<T>(
-  construir: (desde: number, hasta: number) => PromiseLike<{
-    data: T[] | null;
-    error: { message?: string } | null;
-  }>,
-  etiqueta: string,
-): Promise<T[]> {
-  const out: T[] = [];
-  for (let desde = 0; ; desde += PAGINA) {
-    const { data, error } = await construir(desde, desde + PAGINA - 1);
-    if (error) throw new Error(`${etiqueta}: ${error.message ?? "error"}`);
-    const filas = data ?? [];
-    out.push(...filas);
-    if (filas.length < PAGINA) break;
-    if (out.length > 200_000) throw new Error(`${etiqueta}: demasiadas filas`);
-  }
-  return out;
+interface FilaCliente {
+  id: string;
+  company_id: string;
+  churn_score: number | null;
+  assigned_user_id: string | null;
 }
 
 export async function GET(req: NextRequest) {
@@ -67,14 +62,15 @@ export async function GET(req: NextRequest) {
   const admin: Admin = createAdminClient();
   const stats = {
     customers: 0,
+    en_riesgo: 0,
     changed: 0,
     updated: 0,
     update_errors: 0,
+    entran_en_riesgo: 0,
+    avisos_comercial: 0,
     cut_by_time: false,
   };
 
-  // Empresas EN SERVICIO (trial o active): las pausadas y las de baja no
-  // generan nada automático (Mario 2026-11-28). Falla cerrado.
   const enServicio = await empresasEnServicio(admin).catch((e) => {
     tracker.error("empresas-en-servicio", e);
     return null;
@@ -86,86 +82,37 @@ export async function GET(req: NextRequest) {
   const EN = idsParaFiltro(enServicio);
 
   try {
-    const ahoraMs = Date.now();
-    const seisMeses = new Date(ahoraMs - 180 * 86400000).toISOString();
+    const ahora = new Date();
+    let fallo: string | null = null;
+    const clientes = await fetchAllRows<FilaCliente>(
+      async (a, b) => {
+        const r = await admin
+          .from("customers")
+          .select("id, company_id, churn_score, assigned_user_id")
+          .is("deleted_at", null)
+          .in("company_id", EN)
+          .order("id")
+          .range(a, b);
+        if (r.error) fallo = r.error.message ?? "error";
+        return r;
+      },
+      { label: "churn:customers", maxRows: 200_000 },
+    );
+    if (fallo) throw new Error(`customers: ${fallo}`);
 
-    const [clientes, mantenimientos, rechazados, incidencias, cancelados] =
-      await Promise.all([
-        leerTodo<{ id: string; churn_score: number | null }>(
-          (a, b) =>
-            admin
-              .from("customers")
-              .select("id, churn_score")
-              .is("deleted_at", null)
-              .in("company_id", EN)
-              .order("id")
-              .range(a, b),
-          "customers",
-        ),
-        leerTodo<{ customer_id: string | null; completed_at: string | null }>(
-          (a, b) =>
-            admin
-              .from("maintenance_jobs")
-              .select("customer_id, completed_at")
-              .eq("status", "completed")
-              .not("completed_at", "is", null)
-              .order("id")
-              .range(a, b),
-          "maintenance_jobs",
-        ),
-        leerTodo<{ customer_id: string | null }>(
-          (a, b) =>
-            admin
-              .from("wallet_entries")
-              .select("customer_id")
-              .eq("status", "rejected")
-              .gte("created_at", seisMeses)
-              .order("id")
-              .range(a, b),
-          "wallet_entries",
-        ),
-        leerTodo<{ customer_id: string | null }>(
-          (a, b) =>
-            admin
-              .from("incidents")
-              .select("customer_id")
-              .in("status", ["open", "assigned", "in_progress"])
-              .order("id")
-              .range(a, b),
-          "incidents",
-        ),
-        leerTodo<{ customer_id: string | null }>(
-          (a, b) =>
-            admin
-              .from("contracts")
-              .select("customer_id")
-              .eq("status", "cancelled")
-              .order("id")
-              .range(a, b),
-          "contracts",
-        ),
-      ]);
-
-    const ag: AgregadosChurn = {
-      ultimoMantenimiento: new Map(),
-      conCobroRechazado: new Set(),
-      conIncidenciaAbierta: new Set(),
-      conContratoCancelado: new Set(),
-    };
-    for (const m of mantenimientos) {
-      if (!m.customer_id || !m.completed_at) continue;
-      const t = new Date(m.completed_at).getTime();
-      const prev = ag.ultimoMantenimiento.get(m.customer_id);
-      if (prev === undefined || t > prev) ag.ultimoMantenimiento.set(m.customer_id, t);
-    }
-    for (const r of rechazados) if (r.customer_id) ag.conCobroRechazado.add(r.customer_id);
-    for (const r of incidencias) if (r.customer_id) ag.conIncidenciaAbierta.add(r.customer_id);
-    for (const r of cancelados) if (r.customer_id) ag.conContratoCancelado.add(r.customer_id);
+    const { cargarSenalesRiesgo } = await import("@/modules/customers/riesgo-servidor");
+    const senales = await cargarSenalesRiesgo(admin, EN, ahora);
+    const puntos = new Map<string, number>();
+    for (const [id, s] of senales) puntos.set(id, evaluarRiesgo(s.senales).puntos);
+    const puntuacion = (id: string) => puntos.get(id) ?? 0;
 
     stats.customers = clientes.length;
-    const grupos = agruparCambios(clientes, ag, ahoraMs);
-    const calculadoEn = new Date(ahoraMs).toISOString();
+    stats.en_riesgo = clientes.filter((c) => entraEnRiesgo(null, puntuacion(c.id))).length;
+    const nuevos = clientes.filter((c) => entraEnRiesgo(c.churn_score, puntuacion(c.id)));
+    stats.entran_en_riesgo = nuevos.length;
 
+    const grupos = agruparCambios(clientes, puntuacion);
+    const calculadoEn = ahora.toISOString();
     fuera: for (const [score, ids] of grupos) {
       stats.changed += ids.length;
       // 100 uuids por tramo ≈ 3,7 KB de URL: holgado para PostgREST.
@@ -177,6 +124,7 @@ export async function GET(req: NextRequest) {
         const { error } = await admin
           .from("customers")
           .update({ churn_score: score, churn_score_at: calculadoEn })
+          .in("company_id", EN)
           .in("id", tramo);
         if (error) {
           stats.update_errors += tramo.length;
@@ -186,10 +134,80 @@ export async function GET(req: NextRequest) {
         }
       }
     }
+
+    // Avisos al comercial de los que ENTRAN en riesgo (si el guardado no se
+    // cortó: si no, mañana volverían a «entrar» y se avisaría dos veces).
+    if (!stats.cut_by_time && stats.update_errors === 0) {
+      try {
+        stats.avisos_comercial = await avisarEntradasEnRiesgo(
+          admin,
+          EN,
+          nuevos.filter((c) => !!c.assigned_user_id),
+          senales,
+          ahora,
+        );
+      } catch (e) {
+        tracker.error("churn-avisos", e);
+      }
+    }
   } catch (e) {
     tracker.error("churn", e);
   }
 
   await tracker.finish({ summary: stats });
   return NextResponse.json({ ok: tracker.errors.length === 0, stats });
+}
+
+async function avisarEntradasEnRiesgo(
+  admin: Admin,
+  empresas: string[],
+  nuevos: FilaCliente[],
+  senales: Map<string, { company_id: string; senales: SenalesRiesgo }>,
+  ahora: Date,
+): Promise<number> {
+  if (nuevos.length === 0) return 0;
+  const desde = new Date(ahora.getTime() - DIAS_SIN_REPETIR_AVISO * 86_400_000).toISOString();
+  const ya = new Set<string>();
+  const nombres = new Map<string, string>();
+  for (const tramo of enTramos(nuevos.map((c) => c.id), 150)) {
+    const [{ data: prev, error }, { data: cli }] = await Promise.all([
+      admin
+        .from("notifications")
+        .select("subject_id")
+        .eq("kind", KIND_CLIENTE_EN_RIESGO)
+        .in("company_id", empresas)
+        .in("subject_id", tramo)
+        .gte("created_at", desde),
+      admin
+        .from("customers")
+        .select("id, party_kind, legal_name, trade_name, first_name, last_name")
+        .in("company_id", empresas)
+        .in("id", tramo),
+    ]);
+    // Si no se puede saber si ya se avisó, no se avisa.
+    if (error) throw new Error(error.message);
+    for (const r of (prev ?? []) as Array<{ subject_id: string }>) ya.add(r.subject_id);
+    for (const c of (cli ?? []) as Array<{ id: string; party_kind?: string | null; legal_name?: string | null; trade_name?: string | null; first_name?: string | null; last_name?: string | null }>) nombres.set(c.id, nombreDeCliente(c));
+  }
+  const { notify } = await import("@/modules/notifications/notifier");
+  let n = 0;
+  for (const c of nuevos) {
+    if (ya.has(c.id) || !c.assigned_user_id) continue;
+    const ev = evaluarRiesgo(senales.get(c.id)!.senales);
+    await notify({
+      company_id: c.company_id,
+      recipient_user_id: c.assigned_user_id,
+      kind: KIND_CLIENTE_EN_RIESGO,
+      // De madrugada no se manda push: el resumen de las 8:00 lo cuenta.
+      category: "event",
+      severity: ev.nivel === "alto" ? "error" : "warning",
+      title: `Cliente en riesgo · ${nombres.get(c.id) ?? "Cliente"}`,
+      body: `${ev.motivos.join(" · ")}. Llámale o crea una tarea desde Clientes en riesgo.`,
+      subject_type: "customer",
+      subject_id: c.id,
+      action_url: `/clientes/${c.id}`,
+    });
+    n++;
+  }
+  return n;
 }

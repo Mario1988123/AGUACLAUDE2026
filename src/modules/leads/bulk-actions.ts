@@ -185,23 +185,16 @@ export async function bulkReassignLeadsAction(
       }
     }
 
-    if (parsed.user_id && previos.length > 0) {
-      await supabase.from("notifications").insert(
-        previos.map((p) => ({
-          company_id: companyId,
-          recipient_user_id: parsed.user_id,
-          kind: "lead_assigned",
-          severity: "info",
-          title:
-            previos.length === 1
-              ? "Te han asignado un lead"
-              : "Te han asignado leads",
-          body: "Revisa /leads para empezar a gestionarlo.",
-          subject_type: "lead",
-          subject_id: p.id,
-          action_url: `/leads/${p.id}`,
-        })),
-      );
+    // Aviso al comercial (2026-12-04): en la campana uno por lead y UN solo
+    // push para todo el lote (antes no había push y el comercial no se
+    // enteraba hasta abrir la app).
+    if (parsed.user_id && previos.length > 0 && parsed.user_id !== session.user_id) {
+      try {
+        const { avisarLeadsAsignados } = await import("./aviso-asignacion");
+        await avisarLeadsAsignados(admin, companyId, parsed.user_id, previos.map((p) => p.id));
+      } catch (e) {
+        console.error("[bulkReassignLeads] aviso al comercial:", e);
+      }
     }
 
     revalidatePath("/leads");

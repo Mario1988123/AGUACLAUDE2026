@@ -174,6 +174,21 @@ export async function GET(req: NextRequest) {
     tracker.error("avisos-pruebas", e);
   }
 
+  // Resumen diario por rol (investigación 2026-12-03, D1): a las 8:00 de
+  // Madrid, una notificación con push por usuario activo con lo suyo de hoy.
+  // Idempotente: uno por usuario y día.
+  let resumenDiario: Record<string, number> | null = null;
+  try {
+    const { madridParts } = await import("@/shared/lib/format-date");
+    const { HORA_RESUMEN_DIARIO } = await import("@/modules/notifications/resumen-diario");
+    if (madridParts(new Date()).hour === HORA_RESUMEN_DIARIO) {
+      const { enviarResumenesDiarios } = await import("@/modules/notifications/resumen-diario-servidor");
+      resumenDiario = await enviarResumenesDiarios(admin, EN);
+    }
+  } catch (e) {
+    tracker.error("resumen-diario", e);
+  }
+
   // Vigilante de crons (superauditoría 2026-12-03, I6): compara cron_runs con
   // los horarios de vercel.json y avisa al superadmin de los que no se han
   // ejecutado, se quedaron sin terminar o terminaron con errores.
@@ -189,6 +204,7 @@ export async function GET(req: NextRequest) {
 
   const stats = {
     vigilante,
+    resumen_diario: resumenDiario,
     avisos_pruebas: avisosPruebas,
     punches_closed: punchesClosed,
     notified_users: notifiedUsers,

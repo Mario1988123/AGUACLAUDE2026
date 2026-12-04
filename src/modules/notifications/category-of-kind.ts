@@ -62,6 +62,15 @@ export function categoryOfKind(kind: string): "alert" | "event" {
     // Leads sin actividad (aviso al comercial) y resumen semanal al admin
     "lead.stale",
     "lead.stale_summary",
+    // Lead asignado al comercial (push, 2026-12-04)
+    "lead_assigned",
+    // Resumen diario por rol a las 8:00 (2026-12-04)
+    "daily.summary",
+    // Fin de permanencia y cobros en mano vencidos (2026-12-04)
+    "contract.permanence_ending",
+    "contract_payment.overdue_in_hand",
+    // Hitos de la prueba gratuita al comercial (2026-12-04)
+    "free_trial.midpoint",
     // Stock — bajo (hay que reponer) / faltó al cargar furgoneta
     "stock.low",
     "loading_request.partial_delivery",

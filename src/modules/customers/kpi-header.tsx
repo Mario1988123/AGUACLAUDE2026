@@ -1,4 +1,5 @@
 import { Card, CardContent } from "@/shared/ui/card";
+import { UMBRAL_RIESGO, UMBRAL_RIESGO_ALTO } from "./riesgo";
 
 export interface CustomerKPIs {
   total_revenue_ytd: number;
@@ -14,9 +15,10 @@ export interface CustomerKPIs {
   next_maintenance_at: string | null;
 }
 
+// Mismos umbrales que la lista de clientes en riesgo (riesgo.ts, 2026-12-04).
 function churnColor(score: number): { bg: string; text: string; label: string } {
-  if (score >= 60) return { bg: "bg-red-100", text: "text-red-900", label: "Alto riesgo" };
-  if (score >= 30) return { bg: "bg-amber-100", text: "text-amber-900", label: "Riesgo medio" };
+  if (score >= UMBRAL_RIESGO_ALTO) return { bg: "bg-red-100", text: "text-red-900", label: "Alto riesgo" };
+  if (score >= UMBRAL_RIESGO) return { bg: "bg-amber-100", text: "text-amber-900", label: "Riesgo medio" };
   return { bg: "bg-emerald-100", text: "text-emerald-900", label: "Bajo riesgo" };
 }
 
@@ -43,7 +45,7 @@ export function CustomerKPIHeader({ kpis }: { kpis: CustomerKPIs }) {
           <div
             className={`flex items-center justify-between rounded-xl px-3 py-2 text-sm font-bold ${churn.bg} ${churn.text}`}
           >
-            <span>Riesgo de churn · {churn.label}</span>
+            <span>Riesgo de baja · {churn.label}</span>
             <span className="text-2xl tabular-nums">{kpis.churn_score}/100</span>
           </div>
         )}

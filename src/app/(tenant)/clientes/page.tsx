@@ -81,6 +81,13 @@ export default async function CustomersPage({
               Equipos sin identificar
             </Link>
           )}
+          <Link
+            href={"/clientes/riesgo" as never}
+            prefetch={false}
+            className="inline-flex h-10 items-center gap-2 rounded-xl border border-border bg-card px-3 text-sm font-semibold hover:bg-muted"
+          >
+            Clientes en riesgo
+          </Link>
           {isUpperLevel && (
             <Link
               href={"/clientes/duplicados" as never}
