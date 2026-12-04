@@ -2,6 +2,7 @@
 
 import { siguienteReferencia } from "@/modules/scheduling/referencias";
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
 import { redirect } from "next/navigation";
 import { createClient } from "@/shared/lib/supabase/server";
 import { createAdminClient } from "@/shared/lib/supabase/admin";
@@ -2292,6 +2293,28 @@ export async function completeInstallation(input: unknown) {
     await awardSalesBundleOnInstall(parsed.id);
   } catch (e) {
     console.error("[completeInstallation] sales bundle:", e);
+  }
+
+  // Valoración del servicio (B3/B4): una petición por trabajo, por correo,
+  // DESPUÉS de responder al técnico. Solo instalaciones normales (ni
+  // retiradas ni traslados). Sirve igual para el parte clásico y el nuevo
+  // (los dos cierran por aquí). Nunca rompe el cierre.
+  {
+    const { trabajoValorable } = await import("@/modules/valoraciones/logica");
+    const kindCierre = (inst as { kind: string | null }).kind;
+    const clienteCierre = (inst as { customer_id: string | null }).customer_id;
+    if (trabajoValorable("installation", kindCierre) && clienteCierre) {
+      const companyCierre = session.company_id;
+      after(async () => {
+        const { pedirValoracionTrasCierre } = await import("@/modules/valoraciones/servidor");
+        await pedirValoracionTrasCierre(admin, {
+          companyId: companyCierre,
+          tipo: "installation",
+          trabajoId: parsed.id,
+          customerId: clienteCierre,
+        });
+      });
+    }
   }
 
   revalidatePath(`/instalaciones/${parsed.id}`);

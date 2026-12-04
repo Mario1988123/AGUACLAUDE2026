@@ -46,6 +46,7 @@ const TRIGGER_LABEL: Record<string, string> = {
   campaign_send: "Campaña",
   incident_notification: "Incidencia",
   gmaps_budget_alert: "Alerta Google Maps",
+  service_rating: "Valoración del servicio",
 };
 
 const STATUS_VARIANT: Record<string, "default" | "secondary" | "outline" | "destructive"> = {

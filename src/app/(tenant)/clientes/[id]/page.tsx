@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ValoracionesClienteCard } from "@/modules/valoraciones/tarjetas";
 import { notFound } from "next/navigation";
 import { getCustomer } from "@/modules/customers/actions";
 import { listAddresses } from "@/modules/addresses/actions";
@@ -862,6 +863,9 @@ export default async function CustomerDetailPage({
           </CardContent>
         </Card>
       </div>
+
+      {/* Valoraciones del servicio (B3): solo si se le pidió alguna. */}
+      <ValoracionesClienteCard customerId={id} />
 
       {/* Referidos: amigos que este cliente nos ha recomendado. Solo si el
           módulo está activo en la empresa. */}

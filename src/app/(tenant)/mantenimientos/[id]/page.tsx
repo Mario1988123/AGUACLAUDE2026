@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ValoracionTrabajoCard } from "@/modules/valoraciones/tarjetas";
 import { notFound } from "next/navigation";
 import { getMaintenance } from "@/modules/maintenance/actions";
 import { computeMaintenanceJobAlerts } from "@/modules/maintenance/alerts";
@@ -573,6 +574,8 @@ export default async function MaintenanceDetailPage({
           </CardContent>
         </Card>
       </div>
+
+      {job.status === "completed" && <ValoracionTrabajoCard tipo="maintenance" trabajoId={id} />}
 
       <Card>
         <CardHeader>

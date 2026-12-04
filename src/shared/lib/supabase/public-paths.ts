@@ -55,6 +55,10 @@ export const PUBLIC_PATHS: readonly string[] = [
   // La página de «gracias» no lee ningún dato.
   "/api/gocardless/callback",
   "/domiciliacion-firmada",
+  // Valoración del servicio (B3/B4): /valorar/[token]. La credencial es el
+  // token (24 bytes aleatorios, 192 bits) de la tabla `valoraciones`; con
+  // plazo de 30 días y una sola respuesta. Sin token válido no enseña nada.
+  "/valorar/",
 ];
 
 /** ¿Se puede abrir esta ruta sin sesión? Comparación por prefijo. */

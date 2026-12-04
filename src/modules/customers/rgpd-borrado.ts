@@ -480,6 +480,13 @@ export async function ejecutarBorradoRgpd(
     const r = await admin.from("leads").update(ANON.lead).eq("company_id", companyId).in("id", leadIds).select("id");
     resumen.leads_anonimizados = datos<unknown[]>(r, "leads").length;
   });
+  await paso("valoraciones", async () => {
+    // Nota y comentario del cliente (B3). Tolerante a la migración sin aplicar.
+    const r = await admin.from("valoraciones").delete().eq("company_id", companyId).eq("customer_id", customerId);
+    if (r.error && !/valoraciones|does not exist|schema cache/i.test(r.error.message ?? "")) {
+      throw new Error(r.error.message);
+    }
+  });
   await paso("contactos", async () => {
     const r = await admin.from("customer_contacts").delete().eq("company_id", companyId).eq("customer_id", customerId).select("id");
     resumen.contactos_borrados = datos<unknown[]>(r, "contactos").length;

@@ -617,6 +617,26 @@ const TEMPLATES: SystemTemplate[] = [
     `,
     variables: ["customer_first_name", "company_name", "portal_user", "portal_password", "portal_url"],
   },
+  {
+    key: "service_rating_request",
+    name: "Valoración del servicio",
+    description:
+      "Tras cerrar una instalación o un mantenimiento: enlace para valorar de 1 a 5 (una sola respuesta, caduca a los 30 días).",
+    kind: "transactional",
+    subject: "¿Qué tal {{trabajo}}, {{customer_first_name}}?",
+    body_html: `
+      <h2 style="margin: 0 0 16px 0; color: #222;">Hola {{customer_first_name}}:</h2>
+      <p>Gracias por confiar en <strong>{{company_name}}</strong>. Nos ayudaría mucho saber qué tal fue {{trabajo}}.</p>
+      <p>Es un minuto: una nota del 1 al 5 y, si quieres, un comentario.</p>
+      <p style="text-align: center; margin: 24px 0;">
+        <a href="{{valorar_url}}" style="display: inline-block; background: #0B4F8A; color: white; padding: 14px 32px; border-radius: 8px; text-decoration: none; font-weight: bold; font-size: 16px;">
+          Valorar el servicio
+        </a>
+      </p>
+      <p style="font-size: 13px; color: #666;">El enlace es personal y caduca en 30 días. Si algo no fue bien, cuéntanoslo ahí y te llamamos.</p>
+    `,
+    variables: ["customer_first_name", "company_name", "trabajo", "valorar_url"],
+  },
 ];
 
 export function getSystemTemplates(): SystemTemplate[] {

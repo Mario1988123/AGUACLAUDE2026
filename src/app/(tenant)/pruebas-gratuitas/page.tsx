@@ -10,6 +10,8 @@ import {
   FreeTrialSmartAlerts,
   getFreeTrialAlerts,
 } from "@/modules/free-trials/smart-alerts";
+import { puedeLimpiarPruebas } from "@/modules/free-trials/atascadas-logica";
+import { contarPruebasAtascadas } from "@/modules/free-trials/atascadas-servidor";
 
 export const dynamic = "force-dynamic";
 
@@ -76,7 +78,8 @@ export default async function PruebasGratuitasPage() {
   // el aislamiento entre empresas y solo se consultan ids ya visibles en la tabla.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const admin = createAdminClient() as any;
-  const [{ data }, alerts] = await Promise.all([
+  const oficina = !!companyId && puedeLimpiarPruebas(session);
+  const [{ data }, alerts, atascadas] = await Promise.all([
     supabase
       .from("free_trials")
       .select(
@@ -86,6 +89,7 @@ export default async function PruebasGratuitasPage() {
       .order("created_at", { ascending: false })
       .limit(200),
     getFreeTrialAlerts().catch(() => null),
+    oficina ? contarPruebasAtascadas(admin, companyId!) : Promise.resolve(0),
   ]);
   const rows = (data ?? []) as Row[];
 
@@ -149,7 +153,18 @@ export default async function PruebasGratuitasPage() {
           <h1 className="text-2xl font-bold">Pruebas gratuitas</h1>
           <p className="text-sm text-muted-foreground">{rows.length} pruebas</p>
         </div>
-        <NewFreeTrialButton />
+        <div className="flex flex-wrap items-center gap-2">
+          {oficina && atascadas > 0 && (
+            <Link
+              href={"/pruebas-gratuitas/atascadas" as never}
+              prefetch={false}
+              className="inline-flex min-h-10 items-center rounded-xl border-2 border-amber-300 bg-amber-50 px-3 text-sm font-semibold text-amber-900 hover:bg-amber-100"
+            >
+              {atascadas} atascada{atascadas === 1 ? "" : "s"} →
+            </Link>
+          )}
+          <NewFreeTrialButton />
+        </div>
       </div>
 
       {alerts && <FreeTrialSmartAlerts alerts={alerts} />}

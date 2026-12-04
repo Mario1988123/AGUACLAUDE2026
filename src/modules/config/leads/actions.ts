@@ -22,6 +22,9 @@ async function ensureAdmin() {
 export interface LeadsConfig {
   stale_days: number;
   editable: boolean;
+  /** «Me lo quedo» en la bolsa (A4). Columna de la migración 20261204030000. */
+  bolsa_autoservicio: boolean;
+  bolsa_editable: boolean;
 }
 
 export async function getLeadsConfig(): Promise<LeadsConfig> {
@@ -41,16 +44,29 @@ export async function getLeadsConfig(): Promise<LeadsConfig> {
     const r = await supabase.from("company_settings").select("lead_stale_days").limit(1);
     editable = !r.error;
   }
-  return { stale_days: diasInactividad(fila), editable };
+  let bolsaEditable = !!fila && "leads_bolsa_autoservicio" in fila;
+  if (!fila) {
+    const r = await supabase.from("company_settings").select("leads_bolsa_autoservicio").limit(1);
+    bolsaEditable = !r.error;
+  }
+  return {
+    stale_days: diasInactividad(fila),
+    editable,
+    bolsa_autoservicio: fila?.leads_bolsa_autoservicio === true,
+    bolsa_editable: bolsaEditable,
+  };
 }
 
-export async function updateLeadsConfigAction(input: { stale_days?: number }) {
+export async function updateLeadsConfigAction(input: { stale_days?: number; bolsa_autoservicio?: boolean }) {
   const session = await ensureAdmin();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const supabase = (await createClient()) as any;
 
   const dias = Math.max(1, Math.min(365, Math.round(Number(input.stale_days) || 40)));
-  const payload = { lead_stale_days: dias };
+  const payload: Record<string, unknown> = { lead_stale_days: dias };
+  if (typeof input.bolsa_autoservicio === "boolean") {
+    payload.leads_bolsa_autoservicio = input.bolsa_autoservicio;
+  }
 
   const { data: existing } = await supabase
     .from("company_settings")
@@ -66,6 +82,11 @@ export async function updateLeadsConfigAction(input: { stale_days?: number }) {
         .from("company_settings")
         .insert({ company_id: session.company_id!, ...payload });
   if (r?.error) {
+    if (/leads_bolsa_autoservicio/i.test(r.error.message ?? "")) {
+      throw new Error(
+        "«Me lo quedo» aún no se puede activar (falta aplicar una actualización de la base de datos).",
+      );
+    }
     if (/lead_stale_days|schema cache|Could not find/i.test(r.error.message ?? "")) {
       throw new Error(
         "Este ajuste aún no está activo (falta aplicar una actualización de la base de datos). De momento se avisa a los 40 días.",

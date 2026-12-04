@@ -2,6 +2,7 @@
 
 import { anadirNotas, autorDeSesion } from "@/shared/lib/notas-historial";
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
 import { createClient } from "@/shared/lib/supabase/server";
 import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { requireSession } from "@/shared/lib/auth/session";
@@ -941,6 +942,24 @@ export async function completeMaintenanceAction(input: unknown) {
       }
     } catch {
       /* no-op */
+    }
+  }
+
+  // Valoración del servicio (B3/B4): una petición por visita, por correo,
+  // después de responder al técnico. Clásico y parte nuevo cierran por aquí.
+  {
+    const clienteCierre = (prev as { customer_id: string | null }).customer_id;
+    if (clienteCierre) {
+      const companyCierre = session.company_id;
+      after(async () => {
+        const { pedirValoracionTrasCierre } = await import("@/modules/valoraciones/servidor");
+        await pedirValoracionTrasCierre(admin, {
+          companyId: companyCierre,
+          tipo: "maintenance",
+          trabajoId: parsed.id,
+          customerId: clienteCierre,
+        });
+      });
     }
   }
 

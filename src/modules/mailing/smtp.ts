@@ -39,7 +39,8 @@ export type TriggerEvent =
   | "incident_notification"
   | "gmaps_budget_alert"
   | "product_datasheet"
-  | "catalog_share";
+  | "catalog_share"
+  | "service_rating";
 
 export type AccountType =
   | "user"

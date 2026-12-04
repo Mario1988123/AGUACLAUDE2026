@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ValoracionTrabajoCard } from "@/modules/valoraciones/tarjetas";
 import { notFound } from "next/navigation";
 import { AlertTriangle } from "lucide-react";
 import {
@@ -928,6 +929,8 @@ export default async function InstallationDetailPage({
           )}
         </div>
       </div>
+
+      {i.status === "completed" && <ValoracionTrabajoCard tipo="installation" trabajoId={id} />}
 
       <Card>
         <CardHeader>

@@ -435,9 +435,11 @@ async function renderDashboard({
         />
       )}
 
-      {/* Leads sin comercial (la bolsa). Los reparte el admin (decisión de
-          Mario 12-11). Solo admin; solo si hay alguno. */}
-      {(session.is_superadmin || session.roles.includes("company_admin")) && (
+      {/* Leads sin comercial (la bolsa). La reparten el admin y el director
+          comercial (A4, 2026-12-04); solo si hay alguno. */}
+      {(session.is_superadmin ||
+        session.roles.includes("company_admin") ||
+        session.roles.includes("commercial_director")) && (
         <BolsaLeadsCard total={await contarLeadsEnBolsa().catch(() => 0)} />
       )}
 

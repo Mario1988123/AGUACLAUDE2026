@@ -21,6 +21,9 @@ import { ImportLeadsButton } from "@/modules/leads/import-form";
 // del dashboard.
 import { LeadsTemperaturePanel } from "@/modules/leads/temperature-panel";
 import { contarLeadsEnBolsa } from "@/modules/leads/bolsa";
+import { puedeQuedarseLeads, puedeRepartirBolsa } from "@/modules/leads/bolsa-logica";
+import { autoservicioBolsaActivo } from "@/modules/leads/bolsa-servidor";
+import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { EntradaDoble } from "@/modules/asistente/entradas-ui";
 import { RUTA_ASISTENTE_LEAD } from "@/modules/asistente/entradas";
 import { entradasAsistenteActivas } from "@/modules/asistente/entradas-servidor";
@@ -65,7 +68,15 @@ export default async function LeadsPage({
     session.roles.includes("technical_director");
   const scope = isUpperLevel ? (sp.scope === "mine" ? "mine" : "all") : "mine";
   const assignedFilter = isUpperLevel && sp.assigned ? sp.assigned : undefined;
-  const isAdmin = session.is_superadmin || session.roles.includes("company_admin");
+  // Bolsa (A4): la reparten admin y director comercial; el comercial entra
+  // a «Me lo quedo» si la empresa lo permite.
+  const repartidor = puedeRepartirBolsa(session);
+  const autoservicio =
+    !repartidor && session.company_id
+      ? // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        await autoservicioBolsaActivo(createAdminClient() as any, session.company_id)
+      : false;
+  const verPestanaBolsa = repartidor || puedeQuedarseLeads(session, autoservicio);
   const [leadsAll, team, enBolsa] = await Promise.all([
     listLeads({
       status,
@@ -74,8 +85,8 @@ export default async function LeadsPage({
       assigned_user_id: assignedFilter as string | "unassigned" | undefined,
     }),
     isUpperLevel ? listTeamMembers().catch(() => []) : Promise.resolve([]),
-    // Bolsa = leads abiertos sin comercial. La reparte el admin (Mario 12-11).
-    isAdmin ? contarLeadsEnBolsa().catch(() => 0) : Promise.resolve(0),
+    // Bolsa = leads abiertos sin comercial.
+    verPestanaBolsa ? contarLeadsEnBolsa().catch(() => 0) : Promise.resolve(0),
   ]);
   const origenesPropios = await listarOrigenesPropios({ incluirInactivos: true });
   const nombresOrigenes = Object.fromEntries(origenesPropios.map((o) => [o.id, o.nombre]));
@@ -177,8 +188,10 @@ export default async function LeadsPage({
         </div>
       </div>
 
-      {isUpperLevel && (
+      {(isUpperLevel || verPestanaBolsa) && (
         <div className="flex flex-wrap gap-2">
+          {isUpperLevel && (
+            <>
           <Link
             href={"/leads" as never}
             prefetch={false}
@@ -201,17 +214,17 @@ export default async function LeadsPage({
           >
             Mi cartera
           </Link>
-          {isAdmin && (
+            </>
+          )}
+          {verPestanaBolsa && (
             <Link
-              href={"/leads?assigned=unassigned" as never}
+              href={"/leads/bolsa" as never}
               prefetch={false}
               aria-label={`Bolsa: ${enBolsa} leads sin comercial`}
               className={`inline-flex h-10 items-center gap-1.5 rounded-xl border-2 px-4 text-sm font-semibold ${
-                verBolsa
-                  ? "border-primary bg-primary text-primary-foreground"
-                  : enBolsa > 0
-                    ? "border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"
-                    : "border-border bg-card hover:bg-muted"
+                enBolsa > 0
+                  ? "border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"
+                  : "border-border bg-card hover:bg-muted"
               }`}
             >
               Bolsa ({enBolsa})

@@ -9,12 +9,16 @@ import { updateLeadsConfigSafeAction, type LeadsConfig } from "./actions";
 
 export function LeadsConfigForm({ initial }: { initial: LeadsConfig }) {
   const [staleDays, setStaleDays] = useState(initial.stale_days);
+  const [autoservicio, setAutoservicio] = useState(initial.bolsa_autoservicio);
   const [pending, startTransition] = useTransition();
 
   function save(e: React.FormEvent) {
     e.preventDefault();
     startTransition(async () => {
-      const r = await updateLeadsConfigSafeAction({ stale_days: staleDays });
+      const r = await updateLeadsConfigSafeAction({
+        stale_days: staleDays,
+        ...(initial.bolsa_editable ? { bolsa_autoservicio: autoservicio } : {}),
+      });
       if (!r.ok) {
         notify.error("No se pudo guardar", r.error);
         return;
@@ -54,8 +58,30 @@ export function LeadsConfigForm({ initial }: { initial: LeadsConfig }) {
         El lead <strong>no se le quita a nadie</strong>: pasado ese plazo se avisa
         al comercial (como mucho una vez por semana y lead) y el admin recibe
         un resumen semanal con los leads parados y los que están en la bolsa
-        sin repartir. Repartir la bolsa es cosa del admin.
+        sin repartir. La bolsa la reparten el admin y el director comercial
+        desde Leads → Bolsa.
       </div>
+      <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-xl border p-3">
+        <input
+          type="checkbox"
+          checked={autoservicio}
+          disabled={!initial.bolsa_editable || pending}
+          onChange={(e) => setAutoservicio(e.target.checked)}
+          className="mt-0.5 h-5 w-5 shrink-0 accent-primary"
+        />
+        <span className="text-sm">
+          <span className="block font-semibold">Los comerciales pueden quedarse leads de la bolsa</span>
+          <span className="block text-xs text-muted-foreground">
+            Verán la bolsa (nombre, zona, origen y antigüedad, sin teléfono) con
+            un botón «Me lo quedo». El primero que lo pulsa se lo lleva.
+          </span>
+          {!initial.bolsa_editable && (
+            <span className="mt-1 block text-xs font-medium text-amber-800">
+              Se podrá activar en cuanto se aplique una actualización pendiente de la base de datos.
+            </span>
+          )}
+        </span>
+      </label>
       <div className="flex justify-end">
         <Button type="submit" disabled={pending || !initial.editable} className="min-h-11">
           {pending ? "Guardando..." : "Guardar cambios"}

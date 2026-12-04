@@ -19,6 +19,7 @@ describe("isPublicPath (auditoría 2026-10-01 I19)", () => {
       "/p/k7m2q4abcdef/pdf",
       "/api/gocardless/callback",
       "/domiciliacion-firmada",
+      "/valorar/AbCdEfGhIjKlMnOpQrStUvWxYz012345",
     ]) {
       expect(isPublicPath(p), p).toBe(true);
     }
@@ -45,6 +46,8 @@ describe("isPublicPath (auditoría 2026-10-01 I19)", () => {
       "/proposals",
       "/propuestas/1",
       "/pruebas",
+      "/valorar", // sin token no hay nada que ver
+      "/valoraciones",
     ]) {
       expect(isPublicPath(p), p).toBe(false);
     }
