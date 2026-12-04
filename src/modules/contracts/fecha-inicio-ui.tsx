@@ -16,6 +16,7 @@ import {
   mesDeFecha,
   mesSiguienteDe,
   primeraCuotaMesSiguienteAGuardar,
+  prorrateoMesInicio,
   puedeElegirMesPrimeraCuota,
 } from "@/modules/invoices/primera-cuota";
 
@@ -54,6 +55,12 @@ function nombreMesCuota(mes: string, anyoReferencia: string): string {
   return mes.slice(0, 4) === anyoReferencia ? nombre : `${nombre} de ${mes.slice(0, 4)}`;
 }
 
+/** «, en parte proporcional (del 20 al 31)» si el mes de inicio se prorratea; si no, "". */
+function textoParteProporcional(fecha: string | null): string {
+  const p = prorrateoMesInicio(fecha, false, 1);
+  return p ? `, en parte proporcional (del ${p.diaDesde} al ${p.diaHasta})` : "";
+}
+
 /**
  * Elección de la 1ª cuota (Mario 2026-12-04): solo se pinta si el contrato
  * empieza después del día 15. Por defecto «este mes» (lo de siempre).
@@ -74,11 +81,15 @@ export function EleccionPrimeraCuota({
   if (!puedeElegirMesPrimeraCuota(fecha)) return null;
   const mesInicio = mesDeFecha(fecha)!;
   const anyo = mesInicio.slice(0, 4);
+  // Desde diciembre de 2026 el mes de inicio se cobra en parte proporcional.
+  const prorrateo = prorrateoMesInicio(fecha, false, 1);
   const opciones = [
     {
       valor: false,
       titulo: `Este mes (${nombreMesCuota(mesInicio, anyo)})`,
-      detalle: `La primera cuota paga ${nombreMesCuota(mesInicio, anyo)}; la siguiente, ${nombreMesCuota(mesSiguienteDe(mesInicio), anyo)}.`,
+      detalle: prorrateo
+        ? `Se cobra la parte proporcional de ${nombreMesCuota(mesInicio, anyo)} (del ${prorrateo.diaDesde} al ${prorrateo.diaHasta}); desde ${nombreMesCuota(mesSiguienteDe(mesInicio), anyo)}, la cuota completa.`
+        : `La primera cuota paga ${nombreMesCuota(mesInicio, anyo)}; la siguiente, ${nombreMesCuota(mesSiguienteDe(mesInicio), anyo)}.`,
     },
     {
       valor: true,
@@ -284,7 +295,7 @@ export function FechaInicioContratoFicha({
           <strong>Primera cuota:</strong>{" "}
           {primeraCuotaMesSiguiente
             ? `del mes siguiente (${nombreMesCuota(mesSiguienteDe(mesDeFecha(inicial)!), inicial.slice(0, 4))}); el mes de inicio no se cobra.`
-            : `de este mes (${nombreMesCuota(mesDeFecha(inicial)!, inicial.slice(0, 4))}).`}{" "}
+            : `de este mes (${nombreMesCuota(mesDeFecha(inicial)!, inicial.slice(0, 4))})${textoParteProporcional(inicial)}.`}{" "}
           <span className="text-xs text-muted-foreground">Elegido al firmar.</span>
         </p>
       )}

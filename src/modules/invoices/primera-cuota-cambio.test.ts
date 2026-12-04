@@ -83,8 +83,9 @@ describe("cambiar antes de generar no cobra doble ni salta meses", () => {
       }),
     );
   it("lo que genera el cron depende solo de la elección vigente al generar", () => {
-    // Este mes: la 1ª cuota paga diciembre; enero y febrero completos.
-    expect(cobrado(false)).toEqual([0, 3000, 3000]);
+    // Este mes: diciembre va en parte proporcional (20–31: 3000 × 12/31 =
+    // 1161); la 1ª cuota lo cubre y lo que sobra (1839) se descuenta de enero.
+    expect(cobrado(false)).toEqual([0, 1161, 3000]);
     // Mes siguiente: diciembre gratis; la 1ª cuota paga enero; febrero completo.
     expect(cobrado(true)).toEqual([0, 0, 3000]);
   });

@@ -9,7 +9,7 @@ import { useRouter } from "next/navigation";
 import { Lock, Save } from "lucide-react";
 import { Button } from "@/shared/ui/button";
 import { notify } from "@/shared/hooks/use-toast";
-import { mesDeFecha, mesSiguienteDe, nombreMesConAnyo } from "@/modules/invoices/primera-cuota";
+import { mesDeFecha, mesSiguienteDe, nombreMesConAnyo, prorrateoMesInicio } from "@/modules/invoices/primera-cuota";
 import { EleccionPrimeraCuota } from "./fecha-inicio-ui";
 import { cambiarPrimeraCuotaContratoSafeAction } from "./primera-cuota-actions";
 
@@ -33,6 +33,7 @@ export function PrimeraCuotaContratoFicha({
   const mesInicio = mesDeFecha(fechaInicio);
   if (!mesInicio) return null;
   const mesSig = mesSiguienteDe(mesInicio);
+  const prorrateo = prorrateoMesInicio(fechaInicio, false, 1);
 
   function guardar() {
     startTransition(async () => {
@@ -88,7 +89,9 @@ export function PrimeraCuotaContratoFicha({
           <strong>Primera cuota:</strong>{" "}
           {mesSiguiente
             ? `del mes siguiente (${nombreMesConAnyo(mesSig)}); ${nombreMesConAnyo(mesInicio)} no se cobra.`
-            : `de este mes (${nombreMesConAnyo(mesInicio)}).`}
+            : `de este mes (${nombreMesConAnyo(mesInicio)})${
+                prorrateo ? `, en parte proporcional (del ${prorrateo.diaDesde} al ${prorrateo.diaHasta})` : ""
+              }.`}
         </span>
         {cambio.puede && (
           <button

@@ -12,7 +12,14 @@ import {
   validarLineasFactura,
 } from "./importes";
 
-import { PATRON_PRIMERA_CUOTA, cuotaPendienteTrasPrimeraCuota } from "./primera-cuota";
+import {
+  PATRON_PRIMERA_CUOTA,
+  cuotaPendienteTrasPrimeraCuota,
+  importeBrutoMes,
+  prorrateoMesInicio,
+  textosCuotaMes,
+  type ProrrateoMesInicio,
+} from "./primera-cuota";
 import { cuotaMesYaGestionada } from "./cuotas-logica";
 
 export { splitMonthlyFee } from "./importes";
@@ -452,6 +459,8 @@ export async function createContractMonthlyInvoice(args: {
   dueDate?: string | null;
   fiscal?: FiscalSettings;
   actorUserId?: string | null;
+  /** Texto de la línea si no es la cuota completa (prorrateo, 1ª cuota descontada). */
+  descripcionLinea?: string;
 }): Promise<{ id: string; full_reference: string; total_cents: number }> {
   const { admin, companyId, monthLabel } = args;
   const fiscal = args.fiscal ?? (await loadFiscalSettings(admin, companyId));
@@ -486,7 +495,7 @@ export async function createContractMonthlyInvoice(args: {
       notes: `Mensualidad ${monthLabel} contrato ${c.reference_code ?? c.id.slice(0, 8)}`,
       lines: [
         {
-          description: `Cuota mensual · ${monthLabel}`,
+          description: args.descripcionLinea ?? `Cuota mensual · ${monthLabel}`,
           quantity: 1,
           // Particular: se pasa la cuota con IVA dentro y la línea se
           // desglosa respetando el total (100,00 € = 82,64 + 17,36).
@@ -502,14 +511,17 @@ export async function createContractMonthlyInvoice(args: {
   return { id: created.id, full_reference: created.full_reference, total_cents: created.total_cents };
 }
 
-/** Cuota del mes tras descontar la «1ª cuota» (ver primera-cuota.ts). */
+/**
+ * Cuota del mes tras descontar la «1ª cuota» (ver primera-cuota.ts), con el
+ * prorrateo del mes de inicio si toca y el importe antes del descuento.
+ */
 async function cuotaTrasPrimeraCuota(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   admin: any,
   companyId: string,
   contract: { id: string; monthly_cents: number },
   monthLabel: string,
-): Promise<number> {
+): Promise<{ pendiente: number; bruto: number; prorrateo: ProrrateoMesInicio | null }> {
   const { data: primeras, error } = await admin
     .from("contract_payments")
     .select("amount_cents, status")
@@ -531,13 +543,19 @@ async function cuotaTrasPrimeraCuota(
   }
   if (cErr) throw new Error(cErr.message);
   const fila = (c ?? null) as { service_start_date?: string | null; primera_cuota_mes_siguiente?: boolean | null } | null;
-  return cuotaPendienteTrasPrimeraCuota({
+  const datos = {
     monthLabel,
     serviceStartDate: fila?.service_start_date ?? null,
     monthlyCents: contract.monthly_cents,
     primeraCuotaCents,
     primeraCuotaMesSiguiente: fila?.primera_cuota_mes_siguiente === true,
-  });
+  };
+  const prorrateo = prorrateoMesInicio(datos.serviceStartDate, datos.primeraCuotaMesSiguiente, contract.monthly_cents);
+  return {
+    pendiente: cuotaPendienteTrasPrimeraCuota(datos),
+    bruto: importeBrutoMes(datos),
+    prorrateo: prorrateo && prorrateo.mes === monthLabel ? prorrateo : null,
+  };
 }
 
 export type ResultadoCuotaMensual =
@@ -604,10 +622,21 @@ export async function registrarCuotaMensualContrato(args: {
   // «1ª cuota» cobrada al firmar: paga el mes de inicio del servicio (o el
   // siguiente, si se eligió al firmar); ese mes no se vuelve a cobrar entero
   // (auditoría 2026-12-03, primera-cuota.ts).
-  const pendiente = await cuotaTrasPrimeraCuota(admin, companyId, contract, monthLabel);
-  if (pendiente <= 0) return { estado: "omitida", motivo: "mes cubierto por la 1ª cuota cobrada al firmar" };
+  // Inicio después del 15 con «este mes»: el mes de inicio va en parte
+  // proporcional y el concepto lo dice (Mario 2026-12-04).
+  const { pendiente, bruto, prorrateo } = await cuotaTrasPrimeraCuota(admin, companyId, contract, monthLabel);
+  if (pendiente <= 0) {
+    return {
+      estado: "omitida",
+      motivo: bruto <= 0 ? "la cuota empieza el mes siguiente" : "mes cubierto por la 1ª cuota cobrada al firmar",
+    };
+  }
+  const { sufijo, linea } = textosCuotaMes({ monthLabel, prorrateo, pendiente, bruto });
+  const descripcionLinea = linea ?? undefined;
   const argsCuota =
-    pendiente === contract.monthly_cents ? args : { ...args, contract: { ...contract, monthly_cents: pendiente } };
+    pendiente === contract.monthly_cents && !descripcionLinea
+      ? args
+      : { ...args, contract: { ...contract, monthly_cents: pendiente }, descripcionLinea };
 
   let inv: { id: string; full_reference: string; total_cents: number };
   try {
@@ -622,7 +651,7 @@ export async function registrarCuotaMensualContrato(args: {
     .insert({
       company_id: companyId,
       contract_id: contract.id,
-      concept: `Cuota mensual · ${monthLabel}`,
+      concept: `Cuota mensual · ${monthLabel}${sufijo}`,
       amount_cents: inv.total_cents,
       method: "direct_debit",
       moment: "periodic",
@@ -645,7 +674,7 @@ export async function registrarCuotaMensualContrato(args: {
       contract_payment_id: cpId,
       customer_id: contract.customer_id,
       invoice_id: inv.id,
-      concept: `Cuota mensual ${monthLabel}`,
+      concept: `Cuota mensual ${monthLabel}${sufijo}`,
       amount_cents: inv.total_cents,
       method: "direct_debit",
       status: "pending",

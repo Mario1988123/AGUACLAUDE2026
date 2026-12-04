@@ -173,9 +173,11 @@ describe("1ª cuota este mes / el mes siguiente (inicio después del 15)", () =>
       primeraCuotaMesSiguiente: mesSiguiente,
     });
 
-  it("«este mes» (por defecto): como siempre, descuenta el mes de inicio", () => {
+  it("«este mes» (por defecto): diciembre en parte proporcional y lo que sobra de la 1ª cuota, de enero", () => {
+    // 3290 × 12/31 = 1273,5 → 1274; la 1ª cuota (3290) lo cubre y sobran 2016.
     expect(cuota("2026-12", "2026-12-20", false)).toBe(0);
-    expect(cuota("2027-01", "2026-12-20", false)).toBe(3290);
+    expect(cuota("2027-01", "2026-12-20", false)).toBe(1274);
+    expect(cuota("2027-02", "2026-12-20", false)).toBe(3290);
   });
 
   it("«mes siguiente»: el mes de inicio no se cobra y la 1ª cuota paga el siguiente", () => {
@@ -219,7 +221,9 @@ describe("1ª cuota este mes / el mes siguiente (inicio después del 15)", () =>
         total += cuota(mes, inicio, mesSiguiente);
         mes = mesSiguienteDe(mes);
       }
-      expect(total).toBe(12 * 3290);
+      // «Este mes»: 12 días de diciembre (1274) + 11 meses completos;
+      // «mes siguiente»: 12 meses completos desde enero.
+      expect(total).toBe(mesSiguiente ? 12 * 3290 : 1274 + 11 * 3290);
       // Y el mes de inicio, con «mes siguiente», no suma nada aparte.
       if (mesSiguiente) expect(cuota("2026-12", inicio, true)).toBe(0);
     }

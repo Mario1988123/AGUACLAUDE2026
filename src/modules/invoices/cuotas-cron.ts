@@ -46,6 +46,7 @@ type Contrato = {
   billing_starts_at?: string | null;
   service_start_date?: string | null;
   financier_id?: string | null;
+  primera_cuota_mes_siguiente?: boolean | null;
 };
 
 const TRAMO_IDS = 150;
@@ -84,6 +85,8 @@ export async function generarCuotasMensualesCron(args: {
   // Contratos: query defensiva por columnas de migraciones tardías.
   const COLS_COMPLETAS =
     "id, company_id, customer_id, monthly_cents, reference_code, plan_type, paused_at, billing_starts_at, service_start_date, financier_id";
+  // Con la elección «1ª cuota este mes / el siguiente» (migración 20261204170000).
+  const COLS_CON_PRIMERA = `${COLS_COMPLETAS}, primera_cuota_mes_siguiente`;
   const COLS_MINIMAS = "id, company_id, customer_id, monthly_cents, reference_code, plan_type";
   const leer = (cols: string) =>
     fetchAllRows<Contrato>(
@@ -102,8 +105,11 @@ export async function generarCuotasMensualesCron(args: {
     );
   let contratos: Contrato[];
   {
-    const prueba = await admin.from("contracts").select(COLS_COMPLETAS).limit(1);
-    contratos = await leer(prueba.error ? COLS_MINIMAS : COLS_COMPLETAS);
+    let cols = COLS_CON_PRIMERA;
+    if ((await admin.from("contracts").select(cols).limit(1)).error) {
+      cols = (await admin.from("contracts").select(COLS_COMPLETAS).limit(1)).error ? COLS_MINIMAS : COLS_COMPLETAS;
+    }
+    contratos = await leer(cols);
   }
   contratos = contratos.filter(
     (c) =>
@@ -195,8 +201,12 @@ export async function generarCuotasMensualesCron(args: {
         billing_starts_at: c.billing_starts_at ?? null,
         service_start_date: c.service_start_date ?? null,
         pausas: pausas.get(c.id) ?? [],
+        primera_cuota_mes_siguiente: c.primera_cuota_mes_siguiente === true,
       },
       mesesGestionados: gestionados,
+      // El prorrateo del mes de inicio (inicio después del 15, «este mes») se
+      // genera en cuanto llega el día de inicio.
+      hoy: hoyMadrid,
     });
     for (const mes of meses) {
       try {

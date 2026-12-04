@@ -20,10 +20,17 @@
  *  - el mes de inicio no se cobra (la cuota empieza el mes siguiente);
  *  - la «1ª cuota» cobrada al firmar paga el MES SIGUIENTE al de inicio, y es
  *    ese mes el que se descuenta.
- * Si la fecha de inicio acaba siendo del 1 al 15, la marca no se aplica.
+ * Con «este mes» (Mario 2026-12-04, «el dinero tiene que cuadrar»): el mes
+ * de inicio se cobra en PARTE PROPORCIONAL (del día de inicio a fin de mes),
+ * la «1ª cuota» se descuenta de ese prorrateo y lo que sobre, del mes
+ * siguiente (`cuotaPendienteTrasPrimeraCuota`).
+ * Si la fecha de inicio acaba siendo del 1 al 15, la marca no se aplica y
+ * nada de esto cambia (cuota completa del mes de inicio).
  *
  * Lógica pura, sin BD.
  */
+
+import { dividirRedondeando } from "./importes";
 
 /** Concepto de los cobros de 1ª cuota (contrato y prueba gratuita). */
 export const PATRON_PRIMERA_CUOTA = "1ª cuota%";
@@ -84,12 +91,125 @@ export function mesDeLaPrimeraCuota(
     : inicio;
 }
 
+// ---------------------------------------------------------------------------
+// Parte proporcional del mes de inicio (Mario 2026-12-04)
+// ---------------------------------------------------------------------------
+
+/** Días que tiene el mes "AAAA-MM". */
+export function diasDelMesCuota(mes: string): number {
+  return new Date(Date.UTC(Number(mes.slice(0, 4)), Number(mes.slice(5, 7)), 0)).getUTCDate();
+}
+
+/**
+ * [decide] Primer mes de inicio al que se aplica el prorrateo. Los contratos
+ * que empezaron antes se vendieron con la regla anterior (el cron no cobraba
+ * su mes de inicio) y, como la recuperación de cuotas mira 2 meses atrás, sin
+ * este corte el cron les cobraría ahora, de golpe, octubre o noviembre.
+ */
+export const PRORRATEO_MES_INICIO_DESDE = "2026-12";
+
+export interface ProrrateoMesInicio {
+  /** "AAAA-MM" del mes de inicio. */
+  mes: string;
+  /** Día de inicio (16–31) y último día del mes, ambos incluidos. */
+  diaDesde: number;
+  diaHasta: number;
+  /** Días cobrados (diaHasta − diaDesde + 1) y días del mes. */
+  dias: number;
+  diasMes: number;
+  /** cuota × dias / diasMes, redondeado a céntimos (mitad lejos del cero). */
+  importeCents: number;
+}
+
+/**
+ * Inicio después del día 15 con «1ª cuota este mes» (lo que queda si no se
+ * eligió «el mes siguiente»): el mes de inicio se cobra en PARTE
+ * PROPORCIONAL, del día de inicio al último del mes, ambos incluidos.
+ * Null en cualquier otro caso (inicio del 1 al 15, «mes siguiente», sin
+ * fecha válida, sin cuota o mes de inicio anterior a
+ * PRORRATEO_MES_INICIO_DESDE): esos casos no cambian.
+ */
+export function prorrateoMesInicio(
+  serviceStartDate: string | null | undefined,
+  primeraCuotaMesSiguiente: boolean | null | undefined,
+  monthlyCents: number,
+): ProrrateoMesInicio | null {
+  if (!puedeElegirMesPrimeraCuota(serviceStartDate)) return null;
+  if (primeraCuotaMesSiguiente === true) return null;
+  if (!Number.isInteger(monthlyCents) || monthlyCents <= 0) return null;
+  const mes = mesDeFecha(serviceStartDate)!;
+  if (mes < PRORRATEO_MES_INICIO_DESDE) return null;
+  const diaDesde = diaDeFecha(serviceStartDate)!;
+  const diasMes = diasDelMesCuota(mes);
+  const dias = diasMes - diaDesde + 1;
+  return {
+    mes,
+    diaDesde,
+    diaHasta: diasMes,
+    dias,
+    diasMes,
+    importeCents: dividirRedondeando(monthlyCents * dias, diasMes),
+  };
+}
+
+/** «diciembre, proporcional del 20 al 31» (para conceptos de factura y cobro). */
+export function textoProrrateo(p: ProrrateoMesInicio): string {
+  const n = MESES_NOMBRE[Number(p.mes.slice(5, 7)) - 1] ?? p.mes;
+  return `${n}, proporcional del ${p.diaDesde} al ${p.diaHasta}`;
+}
+
+/**
+ * Textos de la cuota de un mes. «Cuota mensual · AAAA-MM» va siempre delante:
+ * es lo que buscan la idempotencia (ilike «Cuota mensual%AAAA-MM%») y
+ * `periodoDeConceptoCuota`. `linea` es null si es la cuota completa de siempre.
+ */
+export function textosCuotaMes(args: {
+  monthLabel: string;
+  prorrateo: ProrrateoMesInicio | null;
+  /** Importe a cobrar y el del mes antes de descontar la 1ª cuota. */
+  pendiente: number;
+  bruto: number;
+}): { sufijo: string; linea: string | null } {
+  const { monthLabel, prorrateo } = args;
+  const sufijo = prorrateo && prorrateo.mes === monthLabel ? ` (${textoProrrateo(prorrateo)})` : "";
+  const dias = sufijo && prorrateo ? `: ${prorrateo.dias} de ${prorrateo.diasMes} días` : "";
+  const descuento = args.pendiente < args.bruto ? " · descontada la 1ª cuota cobrada al firmar" : "";
+  return {
+    sufijo,
+    linea: sufijo || descuento ? `Cuota mensual · ${monthLabel}${sufijo}${dias}${descuento}` : null,
+  };
+}
+
+/**
+ * Importe del mes ANTES de descontar la «1ª cuota»:
+ *  - mes de inicio con «mes siguiente» → 0 (no se cobra);
+ *  - mes de inicio después del 15 con «este mes» → parte proporcional;
+ *  - cualquier otro mes (y el de inicio del 1 al 15) → cuota completa.
+ */
+export function importeBrutoMes(args: {
+  monthLabel: string;
+  serviceStartDate: string | null | undefined;
+  monthlyCents: number;
+  primeraCuotaMesSiguiente?: boolean | null;
+}): number {
+  const mesInicio = mesDeFecha(args.serviceStartDate);
+  if (!mesInicio || args.monthLabel !== mesInicio) return args.monthlyCents;
+  if (args.primeraCuotaMesSiguiente === true && puedeElegirMesPrimeraCuota(args.serviceStartDate)) return 0;
+  const p = prorrateoMesInicio(args.serviceStartDate, args.primeraCuotaMesSiguiente, args.monthlyCents);
+  return p ? p.importeCents : args.monthlyCents;
+}
+
 /**
  * Importe que queda por cobrar del mes `monthLabel` tras descontar la
- * «1ª cuota» cobrada al firmar. Solo descuenta en el mes que paga la 1ª cuota
- * (el de inicio, o el siguiente si se eligió al firmar); sin fecha de inicio,
- * no descuenta (comportamiento de siempre). Con «mes siguiente», el mes de
- * inicio queda a 0 (no se cobra), haya o no 1ª cuota cobrada.
+ * «1ª cuota» cobrada al firmar.
+ *
+ * La 1ª cuota es un saldo a favor del cliente que se va gastando mes a mes
+ * desde el mes de inicio (lo que vale cada mes según `importeBrutoMes`): con
+ * «este mes» y prorrateo, primero cubre la parte proporcional y lo que sobre
+ * se descuenta del mes siguiente; con «mes siguiente», el de inicio vale 0 y
+ * se descuenta del siguiente. Si aún sobrara, pasa al mes de después: nunca
+ * se cobra dos veces ni se pierde saldo. Sin fecha de inicio no descuenta
+ * (comportamiento de siempre) y los meses anteriores al de inicio tampoco.
  */
 export function cuotaPendienteTrasPrimeraCuota(args: {
   monthLabel: string;
@@ -101,13 +221,17 @@ export function cuotaPendienteTrasPrimeraCuota(args: {
   primeraCuotaMesSiguiente?: boolean | null;
 }): number {
   const { monthLabel, serviceStartDate, monthlyCents, primeraCuotaCents } = args;
-  const mesPagado = mesDeLaPrimeraCuota(serviceStartDate, args.primeraCuotaMesSiguiente);
   const mesInicio = mesDeFecha(serviceStartDate);
-  // «Mes siguiente»: la cuota empieza el mes siguiente; el de inicio no se cobra.
-  if (mesPagado && mesInicio && mesPagado !== mesInicio && monthLabel === mesInicio) return 0;
-  if (!(primeraCuotaCents > 0)) return monthlyCents;
-  if (mesPagado !== monthLabel) return monthlyCents;
-  return Math.max(0, monthlyCents - primeraCuotaCents);
+  const bruto = importeBrutoMes(args);
+  if (!mesInicio) return monthlyCents;
+  if (bruto <= 0) return 0;
+  if (!(primeraCuotaCents > 0) || monthLabel < mesInicio) return bruto;
+  // Saldo de la 1ª cuota que llega a este mes tras gastar los anteriores.
+  let saldo = primeraCuotaCents;
+  for (let m = mesInicio; m < monthLabel && saldo > 0; m = mesSiguienteDe(m)) {
+    saldo -= Math.min(saldo, importeBrutoMes({ ...args, monthLabel: m }));
+  }
+  return Math.max(0, bruto - saldo);
 }
 
 // ---------------------------------------------------------------------------

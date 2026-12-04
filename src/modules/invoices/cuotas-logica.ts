@@ -4,6 +4,8 @@
  * cuotas que el cron no generó).
  */
 
+import { prorrateoMesInicio } from "./primera-cuota";
+
 // ---------------------------------------------------------------------------
 // I3 · Anular o rectificar la factura de una cuota
 // ---------------------------------------------------------------------------
@@ -129,6 +131,8 @@ export interface ContratoParaCuotas {
   service_start_date: string | null;
   /** Pausas YA TERMINADAS (la pausa en curso se excluye antes). Claves de día de Madrid. */
   pausas: ReadonlyArray<{ desde: string; hasta: string }>;
+  /** contracts.primera_cuota_mes_siguiente (ausente = false, lo de siempre). */
+  primera_cuota_mes_siguiente?: boolean | null;
 }
 
 /**
@@ -140,15 +144,28 @@ export interface ContratoParaCuotas {
  *  - Sin ninguna fecha de inicio solo se genera el mes EN CURSO (como hacía
  *    el cron del día 1): para meses pasados no se puede saber si ya estaba
  *    activo.
+ *
+ * Excepción (Mario 2026-12-04): el MES DE INICIO de un contrato que empieza
+ * después del día 15 con «1ª cuota este mes» sí toca (en parte proporcional,
+ * ver primera-cuota.ts), una vez llegado el día de inicio (`hoy`), si
+ * «factura desde» no es posterior al inicio y no estaba pausado ese día.
+ * El inicio del 1 al 15 sigue como siempre (solo el día 1 cuenta).
  */
 export function contratoFacturableEnMes(
   c: ContratoParaCuotas,
   mes: string,
   mesActual: string,
+  /** "AAAA-MM-DD" de hoy (Madrid). Sin él, el prorrateo cuenta desde el mes de inicio. */
+  hoy?: string,
 ): boolean {
   const dia1 = `${mes}-01`;
   const fb = c.billing_starts_at ? c.billing_starts_at.slice(0, 10) : null;
   const fs = c.service_start_date ? c.service_start_date.slice(0, 10) : null;
+  if (fs && mes === fs.slice(0, 7) && prorrateoMesInicio(fs, c.primera_cuota_mes_siguiente, 1) !== null) {
+    if (hoy && fs > hoy) return false;
+    if (fb && fb > fs) return false;
+    return !c.pausas.some((p) => p.desde <= fs && fs < p.hasta);
+  }
   if (fb && fb > dia1) return false;
   if (fs && fs > dia1) return false;
   if (!fb && !fs && mes !== mesActual) return false;
@@ -168,13 +185,15 @@ export function mesesCuotaPendientes(args: {
   mesesAtras?: number;
   contrato: ContratoParaCuotas;
   mesesGestionados: ReadonlySet<string>;
+  /** "AAAA-MM-DD" de hoy (Madrid): el prorrateo del mes de inicio espera al día de inicio. */
+  hoy?: string;
 }): string[] {
   const atras = Math.max(0, args.mesesAtras ?? MESES_RECUPERACION_CUOTAS);
   const out: string[] = [];
   for (let i = atras; i >= 0; i--) {
     const mes = sumarMesesPeriodo(args.mesActual, -i);
     if (args.mesesGestionados.has(mes)) continue;
-    if (!contratoFacturableEnMes(args.contrato, mes, args.mesActual)) continue;
+    if (!contratoFacturableEnMes(args.contrato, mes, args.mesActual, args.hoy)) continue;
     out.push(mes);
   }
   return out;
