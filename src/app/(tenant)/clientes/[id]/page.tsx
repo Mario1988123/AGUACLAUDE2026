@@ -259,15 +259,6 @@ export default async function CustomerDetailPage({
     listCustomerMandates(id).catch(() => []),
   ]);
 
-  // Productos del catálogo para el botón "Añadir equipo"
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const sbProds = (await (await import("@/shared/lib/supabase/server")).createClient()) as any;
-  const { data: prodList } = await sbProds
-    .from("products")
-    .select("id, name")
-    .is("deleted_at", null)
-    .order("name");
-  const ownProductsForEquipment = ((prodList ?? []) as Array<{ id: string; name: string }>);
   const customerProposals = await listProposalsByCustomer(id).catch(() => []);
   const contracts = await listContractsByCustomer(id).catch(() => []);
   // Avisos abiertos del cliente (mantenimiento vencido, incidencias…).
@@ -762,7 +753,6 @@ export default async function CustomerDetailPage({
                   )}
                 <AddEquipmentButton
                   customerId={id}
-                  ownProducts={ownProductsForEquipment}
                   addresses={addresses.map((a) => ({
                     id: a.id,
                     label:

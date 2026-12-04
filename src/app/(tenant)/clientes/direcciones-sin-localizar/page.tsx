@@ -17,18 +17,22 @@ const FILTROS = [
   { valor: "todas", etiqueta: "Todas" },
   { valor: "no_encontradas", etiqueta: "No encontradas" },
   { valor: "en_cola", etiqueta: "En cola" },
+  { valor: "aproximadas", etiqueta: "Aproximadas" },
 ] as const;
 
 const TONO = {
   no_encontrada: "bg-destructive/10 text-destructive",
   en_cola: "bg-muted text-muted-foreground",
   incompleta: "bg-warning/20 text-warning-foreground",
+  aproximada: "bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300",
 } as const;
 
 /**
  * Direcciones sin localizar (A5, 2026-12-04): las que no tienen coordenadas.
  * Cada noche la cola intenta localizarlas con CartoCiudad; las que no
- * encuentra hay que corregirlas a mano (chincheta en el mapa).
+ * encuentra hay que corregirlas a mano (chincheta en el mapa). Las que solo
+ * encuentra por la calle o el pueblo quedan con coordenadas aproximadas y
+ * salen aquí marcadas para afinarlas.
  */
 export default async function DireccionesSinLocalizarPage({
   searchParams,
@@ -40,7 +44,11 @@ export default async function DireccionesSinLocalizarPage({
   const sp = await searchParams;
   const filtro = normalizarFiltroSinLocalizar(sp.estado);
   const pagina = Math.max(1, Math.min(1000, Math.floor(Number(sp.page) || 1)));
-  const { filas, total, noEncontradas } = await listarDireccionesSinLocalizar(session.company_id, filtro, pagina);
+  const { filas, total, noEncontradas, aproximadas } = await listarDireccionesSinLocalizar(
+    session.company_id,
+    filtro,
+    pagina,
+  );
 
   return (
     <div className="mx-auto max-w-4xl space-y-5">
@@ -51,6 +59,8 @@ export default async function DireccionesSinLocalizarPage({
             Sin coordenadas no salen en las rutas ni en el mapa. Cada noche se intentan localizar
             solas; las que el mapa no encuentra ({noEncontradas}) hay que corregirlas: abre la ficha
             y pon la chincheta en la casa.
+            {aproximadas > 0 &&
+              ` Otras ${aproximadas} tienen ubicación aproximada (centro de la calle o del pueblo): ya salen en el mapa y en las rutas, pero conviene afinar la chincheta.`}
           </p>
         </div>
         <BackButton href="/clientes" />
@@ -76,7 +86,7 @@ export default async function DireccionesSinLocalizarPage({
       {filas.length === 0 ? (
         <div className="flex flex-col items-center gap-2 rounded-2xl border bg-card p-8 text-center text-sm text-muted-foreground">
           <MapPinOff className="h-6 w-6" aria-hidden />
-          No hay direcciones sin localizar con este filtro.
+          No hay direcciones con este filtro.
         </div>
       ) : (
         <>

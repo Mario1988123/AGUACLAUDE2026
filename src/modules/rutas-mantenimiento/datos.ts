@@ -7,6 +7,7 @@ import "server-only";
 import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { fetchAllRows } from "@/shared/lib/supabase/fetch-all";
 import { claveDiaMadrid, inicioDiaMadridUtc } from "@/modules/scheduling/fechas-madrid";
+import { esAproximada } from "@/modules/addresses/geocodificacion-logica";
 import {
   agruparEnParadas,
   contarSinVisitaPorGrupo,
@@ -33,6 +34,7 @@ interface Direccion {
   latitude: number | null;
   longitude: number | null;
   is_primary: boolean | null;
+  geo_precision: string | null;
 }
 
 export interface DatosPlanificador {
@@ -61,7 +63,7 @@ async function direccionesDeClientes(admin: Admin, companyId: string, customerId
       (from, to) =>
         admin
           .from("addresses")
-          .select("id, customer_id, postal_code, city, latitude, longitude, is_primary")
+          .select("id, customer_id, postal_code, city, latitude, longitude, is_primary, geo_precision")
           .eq("company_id", companyId)
           .in("customer_id", tramo)
           .is("deleted_at", null)
@@ -77,7 +79,7 @@ async function direccionesPorId(admin: Admin, companyId: string, ids: string[]):
   return enTramos(ids, async (tramo) => {
     const { data, error } = await admin
       .from("addresses")
-      .select("id, customer_id, postal_code, city, latitude, longitude, is_primary")
+      .select("id, customer_id, postal_code, city, latitude, longitude, is_primary, geo_precision")
       .eq("company_id", companyId)
       .in("id", tramo)
       .is("deleted_at", null);
@@ -136,12 +138,15 @@ export async function cargarPlanificador(
     address_id: string | null;
     technician_user_id: string | null;
     scheduled_at: string;
+    customer_reminder_sent_at: string | null;
   };
   const jobs = await fetchAllRows<Job>(
     (from, to) =>
       admin
         .from("maintenance_jobs")
-        .select("id, status, kind, customer_id, customer_equipment_id, address_id, technician_user_id, scheduled_at")
+        .select(
+          "id, status, kind, customer_id, customer_equipment_id, address_id, technician_user_id, scheduled_at, customer_reminder_sent_at",
+        )
         .eq("company_id", companyId)
         .in("status", ["preprogrammed", "scheduled", "needs_callback"])
         .not("scheduled_at", "is", null)
@@ -222,6 +227,8 @@ export async function cargarPlanificador(
       postal_code: dir?.postal_code ?? null,
       city: dir?.city ?? null,
       tiene_coordenadas: dir?.latitude != null && dir?.longitude != null,
+      coordenadas_aproximadas: dir?.latitude != null && esAproximada(dir?.geo_precision),
+      correo_pedido_at: c.customer_reminder_sent_at ?? null,
       scheduled_at: c.scheduled_at,
       dia: c.dia,
       status: c.status,

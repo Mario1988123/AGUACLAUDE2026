@@ -6,7 +6,6 @@ import { createClient } from "@/shared/lib/supabase/server";
 import { esSoloTecnico } from "@/shared/lib/auth/role-scope";
 import { getMaintenance } from "@/modules/maintenance/actions";
 import { KIND_LABEL } from "@/modules/maintenance/constants";
-import { listProducts } from "@/modules/products/actions";
 import { listMaintenancePlans } from "@/modules/maintenance-plans/actions";
 import {
   cargarDatosHojaIdentificar,
@@ -55,7 +54,6 @@ export type DatosMant = {
   /** `maintenance_jobs.notes` antes de cerrar (al cerrar se conservan y las del técnico se añaden debajo, 2026-12-03). */
   notasOficina: string | null;
   cfg: ConfigCierreMant;
-  productos: Array<{ id: string; name: string }>;
   planes: Array<{ id: string; name: string; tier: string; monthly_cents: number }>;
   /** Tarjeta «Identifica el equipo» del clásico (null = no hace falta). */
   hoja: HojaIdentificarMant | null;
@@ -256,10 +254,8 @@ export async function leerDatosMant(id: string, session: SessionClaims): Promise
     }
   }
 
-  const [productos, planes] = await Promise.all([
-    listProducts().catch(() => []),
-    listMaintenancePlans().catch(() => []),
-  ]);
+  // Los recambios se buscan en servidor desde la pantalla (C3, 2026-12-04).
+  const planes = await listMaintenancePlans().catch(() => []);
 
   return {
     id: job.id,
@@ -277,7 +273,6 @@ export async function leerDatosMant(id: string, session: SessionClaims): Promise
     decisionVisita,
     notasOficina: job.notes,
     cfg,
-    productos: productos.map((p) => ({ id: p.id, name: p.name })),
     planes: planes.map((p) => ({ id: p.id, name: p.name, tier: p.tier, monthly_cents: p.monthly_cents })),
     hoja:
       hojaDatos && identificacionPendiente

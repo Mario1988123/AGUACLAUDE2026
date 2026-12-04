@@ -1,6 +1,6 @@
 import "server-only";
 
-import { listProducts } from "@/modules/products/actions";
+import { fetchAllRows } from "@/shared/lib/supabase/fetch-all";
 import { listAddresses } from "@/modules/addresses/actions";
 import { getFreeTrialsConfigParaAlta } from "@/modules/config/free-trials/actions";
 import { DEFAULT_FREE_TRIAL_DURATION_DAYS } from "@/modules/config/free-trials/defaults";
@@ -46,23 +46,55 @@ export async function leerDatosPrueba(
     .maybeSingle();
   if (error || !fila) return null;
 
+  // C3 (2026-12-04): productos activos de la empresa paginados y solo con
+  // lo que pinta el paso (antes listProducts: un select cortado a 1000 y con
+  // planes y stock que aquí no hacen falta).
+  type FilaProducto = { id: string; name: string; main_image_url: string | null; category_id: string | null };
   const [productos, direcciones, config, marcadosRes] = await Promise.all([
-    listProducts({ active_only: true }).catch(() => []),
+    fetchAllRows<FilaProducto>(
+      (from, to) =>
+        admin
+          .from("products")
+          .select("id, name, main_image_url, category_id")
+          .eq("company_id", companyId)
+          .eq("is_active", true)
+          .is("deleted_at", null)
+          .order("name")
+          .order("id")
+          .range(from, to),
+      { label: "asistente-prueba-productos" },
+    ),
     listAddresses(dueno.tipo === "customer" ? { customer_id: dueno.id } : { lead_id: dueno.id }).catch(() => []),
     getFreeTrialsConfigParaAlta().catch(() => ({
       duration_days: DEFAULT_FREE_TRIAL_DURATION_DAYS,
       conditions_text: "",
     })),
-    admin
-      .from("products")
-      .select("id")
-      .eq("company_id", companyId)
-      .is("deleted_at", null)
-      .contains("roles", [ROL_PRUEBA_GRATUITA]),
+    fetchAllRows<{ id: string }>(
+      (from, to) =>
+        admin
+          .from("products")
+          .select("id")
+          .eq("company_id", companyId)
+          .is("deleted_at", null)
+          .contains("roles", [ROL_PRUEBA_GRATUITA])
+          .order("id")
+          .range(from, to),
+      { label: "asistente-prueba-marcados" },
+    ),
   ]);
 
-  const marcados = new Set(((marcadosRes?.data ?? []) as Array<{ id: string }>).map((r) => r.id));
+  const marcados = new Set(marcadosRes.map((r) => r.id));
   const { productos: dePrueba, hayMarcados } = productosParaPrueba(productos, marcados);
+  const idsCategoria = [...new Set(dePrueba.map((p) => p.category_id).filter((x): x is string => !!x))];
+  const categorias = new Map<string, string>();
+  for (let i = 0; i < idsCategoria.length; i += 200) {
+    const { data } = await admin
+      .from("product_categories")
+      .select("id, name")
+      .eq("company_id", companyId)
+      .in("id", idsCategoria.slice(i, i + 200));
+    for (const c of (data ?? []) as Array<{ id: string; name: string }>) categorias.set(c.id, c.name);
+  }
 
   return {
     dueno: { tipo: dueno.tipo, id: dueno.id, nombre: nombreVisibleLead(fila) || (dueno.tipo === "customer" ? "Cliente" : "Lead") },
@@ -70,7 +102,7 @@ export async function leerDatosPrueba(
     productos: dePrueba.map((p) => ({
       id: p.id,
       nombre: p.name,
-      categoria: p.category_name ?? null,
+      categoria: (p.category_id && categorias.get(p.category_id)) || null,
       foto: p.main_image_url ?? null,
     })),
     hayMarcados,

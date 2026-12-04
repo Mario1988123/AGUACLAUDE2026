@@ -210,6 +210,8 @@ export interface DireccionResuelta {
   exacta: boolean;
   /** Cómo llama el mapa a la vía encontrada («Calle de les Monges 17»). */
   nombreEnMapa?: string | null;
+  /** Solo con `exacta:false`: si las coordenadas son el centro de la calle o del pueblo. */
+  precision?: "calle" | "municipio";
 }
 
 function limpio(v: unknown, max = 160): string {
@@ -331,6 +333,7 @@ export async function resolverDireccionAction(entrada: EntradaDireccion): Promis
           poblacion: mismaCalle.muni ?? mismaCalle.poblacion,
           provincia: provinciaPreferida(cpCalle, mismaCalle.province),
           nombreEnMapa: capitalizarNombre([tipo, nombre].filter(Boolean).join(" ")),
+          precision: "calle",
         };
       }
     }
@@ -385,6 +388,7 @@ export async function resolverDireccionAction(entrada: EntradaDireccion): Promis
     poblacion: centro?.muni ?? (poblacion || null),
     provincia: provinciaPreferida(cpFinal, centro?.province ?? (provincia || null)),
     nombreEnMapa: null,
+    precision: "municipio",
   };
 }
 

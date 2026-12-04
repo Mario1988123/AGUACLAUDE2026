@@ -15,16 +15,12 @@ import {
 } from "@/modules/products/extra-targets-actions";
 import { textoOfertaComplemento } from "@/shared/lib/packs/complemento";
 import { AddressForm } from "@/modules/addresses/address-form";
+import { BuscadorProducto } from "@/modules/products/buscador-producto";
 
 interface ExtraLine {
   product_id: string;
   serial: string;
   periodicity: string;
-}
-
-interface ProductOption {
-  id: string;
-  name: string;
 }
 
 interface AddressOption {
@@ -35,7 +31,6 @@ interface AddressOption {
 
 interface Props {
   customerId: string;
-  ownProducts: ProductOption[];
   addresses?: AddressOption[];
 }
 
@@ -43,13 +38,15 @@ type Source = "own" | "external";
 
 export function AddEquipmentButton({
   customerId,
-  ownProducts,
   addresses = [],
 }: Props) {
   const [open, setOpen] = useState(false);
   const [newAddress, setNewAddress] = useState(false);
   const [source, setSource] = useState<Source>("own");
-  const [productId, setProductId] = useState("");
+  // C3 (2026-12-04): el producto se busca en servidor (antes un desplegable
+  // con el catálogo entero, cortado a 1000).
+  const [producto, setProducto] = useState<{ id: string; nombre: string } | null>(null);
+  const productId = producto?.id ?? "";
   const [brand, setBrand] = useState("");
   const [model, setModel] = useState("");
   const [serial, setSerial] = useState("");
@@ -152,7 +149,7 @@ export function AddEquipmentButton({
     setOpen(false);
     setNewAddress(false);
     setSource("own");
-    setProductId("");
+    setProducto(null);
     setBrand("");
     setModel("");
     setSerial("");
@@ -351,18 +348,10 @@ export function AddEquipmentButton({
                 {source === "own" ? (
                   <div className="space-y-1.5">
                     <Label>Producto</Label>
-                    <select
-                      value={productId}
-                      onChange={(e) => setProductId(e.target.value)}
-                      className="h-12 w-full rounded-xl border border-input bg-background px-3 text-base md:text-sm"
-                    >
-                      <option value="">— Selecciona —</option>
-                      {ownProducts.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name}
-                        </option>
-                      ))}
-                    </select>
+                    <BuscadorProducto
+                      valor={producto}
+                      onElegir={(p) => setProducto({ id: p.id, nombre: p.nombre })}
+                    />
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

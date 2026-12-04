@@ -6,6 +6,7 @@ import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
 import { Label } from "@/shared/ui/label";
 import { notify } from "@/shared/hooks/use-toast";
+import { BuscadorProducto } from "@/modules/products/buscador-producto";
 import {
   completeMaintenanceSafeAction,
   isLastContractedMaintenance,
@@ -54,7 +55,8 @@ export function MaintenanceCompleteForm({
   motivoVisita = null,
 }: {
   maintenanceId: string;
-  products: ProductOpt[];
+  /** Opcional: solo para poner nombre a recambios ya elegidos. */
+  products?: ProductOpt[];
   /** Equipo sin identificar: no se puede cerrar (decisión 4; el servidor
    *  también lo bloquea). */
   identificacionPendiente?: boolean;
@@ -107,9 +109,13 @@ export function MaintenanceCompleteForm({
   const [selectedPlanId, setSelectedPlanId] = useState<string | null>(null);
   const plans = maintenancePlans ?? [];
 
+  // Nombre de lo elegido en el buscador (C3: el recambio se busca en
+  // servidor; antes era un desplegable con el catálogo cortado a 1000).
+  const [nombres, setNombres] = useState<Record<string, string>>(() =>
+    Object.fromEntries((products ?? []).map((p) => [p.id, p.name])),
+  );
   function addItem() {
-    if (products.length === 0) return;
-    setItems((prev) => [...prev, { product_id: products[0]!.id, quantity: 1 }]);
+    setItems((prev) => [...prev, { product_id: "", quantity: 1 }]);
   }
 
   function updateItem(idx: number, patch: Partial<ReplaceItem>) {
@@ -121,6 +127,10 @@ export function MaintenanceCompleteForm({
   }
 
   function submit() {
+    if (items.some((it) => !it.product_id)) {
+      notify.warning("Elige el producto de cada recambio o quita la línea vacía");
+      return;
+    }
     startTransition(async () => {
       const res = await completeMaintenanceSafeAction({
         id: maintenanceId,
@@ -261,17 +271,14 @@ export function MaintenanceCompleteForm({
               <li key={idx} className="flex items-end gap-2">
                 <div className="min-w-0 flex-1 space-y-1.5">
                   <Label className="text-xs">Producto</Label>
-                  <select
-                    value={it.product_id}
-                    onChange={(e) => updateItem(idx, { product_id: e.target.value })}
-                    className="h-12 w-full rounded-xl border border-input bg-background px-3 text-base md:text-sm"
-                  >
-                    {products.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
+                  <BuscadorProducto
+                    valor={it.product_id ? { id: it.product_id, nombre: nombres[it.product_id] ?? "" } : null}
+                    onElegir={(p) => {
+                      setNombres((m) => ({ ...m, [p.id]: p.nombre }));
+                      updateItem(idx, { product_id: p.id });
+                    }}
+                    etiqueta={`Recambio ${idx + 1}`}
+                  />
                 </div>
                 <div className="w-20 shrink-0 space-y-1.5 sm:w-24">
                   <Label className="text-xs">Cant.</Label>

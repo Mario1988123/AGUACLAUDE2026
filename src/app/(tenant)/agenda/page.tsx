@@ -21,6 +21,7 @@ import { countMaintenanceToConfirm } from "@/modules/maintenance/to-confirm-acti
 import { STATUS_LABEL, STATUS_VARIANT } from "@/modules/installations/constants";
 import { Badge } from "@/shared/ui/badge";
 import { requireSession } from "@/shared/lib/auth/session";
+import { PedirAvisosAlAbrir } from "@/modules/notifications/peticion-avisos";
 import { Calendar, ListTodo, CalendarDays, AlertCircle, User, Users } from "lucide-react";
 import { ScrollToOnMount } from "@/shared/components/scroll-to-on-mount";
 
@@ -199,8 +200,13 @@ export default async function AgendaPage({
     return q ? `/agenda?${q}` : "/agenda";
   }
 
+  // Con alguna cita suya en los próximos 14 días se le ofrecen los avisos push
+  // (2026-12-04): es justo lo que le avisaríamos.
+  const tieneCitaAsignada = events.some((e) => e.assigned_user_id === session.user_id);
+
   return (
     <div className="space-y-6">
+      {tieneCitaAsignada && <PedirAvisosAlAbrir motivo="Tienes citas asignadas en tu agenda." />}
       <div className="flex items-start justify-between gap-4 flex-wrap">
         <div>
           <h1 className="text-2xl font-extrabold tracking-tight sm:text-3xl">Agenda</h1>

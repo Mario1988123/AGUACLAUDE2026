@@ -19,6 +19,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { cn } from "@/shared/lib/utils";
+import { BuscadorProducto } from "@/modules/products/buscador-producto";
 import { notify } from "@/shared/hooks/use-toast";
 import { Armazon } from "@/modules/asistente/armazon";
 import { BarraPasos } from "@/modules/asistente/barra-pasos";
@@ -116,10 +117,10 @@ export function MantPantalla({
   }, [datos]);
 
   const cfg = datos.cfg;
-  const idsProductos = useMemo(() => new Set(datos.productos.map((p) => p.id)), [datos.productos]);
-  const nombreProducto = useMemo(() => new Map(datos.productos.map((p) => [p.id, p.name])), [datos.productos]);
-  // Un recambio del borrador que ya no está en la lista no se envía.
-  const items = m.items.filter((i) => idsProductos.has(i.product_id));
+  // C3 (2026-12-04): el recambio se busca en servidor (antes un desplegable
+  // con el catálogo cortado a 1000); el nombre viaja en el borrador.
+  const items = m.items.filter((i) => !!i.product_id);
+  const nombreProducto = new Map(items.flatMap((i) => (i.nombre ? [[i.product_id, i.nombre] as const] : [])));
   const form: FormMant = {
     items,
     notas: borrador.notas,
@@ -496,31 +497,17 @@ export function MantPantalla({
           )}
 
           <TarjetaAsistente titulo="Recambios">
-            {datos.productos.length === 0 ? (
-              <p className="text-[15px] text-muted-foreground">No hay productos dados de alta.</p>
-            ) : (
               <>
                 {items.length === 0 ? (
                   <p className="text-[15px] text-muted-foreground">Añade lo que hayas gastado en esta visita.</p>
                 ) : (
-                  <ul className="space-y-3">
+                <ul className="space-y-3">
                     {items.map((it, k) => (
                       <li key={k} className="rounded-xl border border-border p-3">
-                        <label htmlFor={`mant-recambio-${k}`} className="sr-only">
-                          Recambio {k + 1}
-                        </label>
-                        <select
-                          id={`mant-recambio-${k}`}
-                          value={it.product_id}
-                          onChange={(e) => cambiarItem(k, { product_id: e.target.value })}
-                          className={CLASE_CAMPO}
-                        >
-                          {datos.productos.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.name}
-                            </option>
-                          ))}
-                        </select>
+                        <p className="min-h-6 break-words text-base font-medium text-foreground">
+                          <span className="sr-only">Recambio {k + 1}: </span>
+                          {nombreProducto.get(it.product_id) ?? "Recambio"}
+                        </p>
                         <div className="mt-2 flex items-center gap-2">
                           <button
                             type="button"
@@ -555,16 +542,19 @@ export function MantPantalla({
                     ))}
                   </ul>
                 )}
-                <button
-                  type="button"
-                  onClick={() => cambiarM({ items: [...items, { product_id: datos.productos[0]!.id, quantity: 1 }] })}
-                  className={cn(BOTON_SECUNDARIO, "mt-3 w-full", PULSACION)}
-                >
-                  <Plus aria-hidden className="h-5 w-5" />
-                  Añadir recambio
-                </button>
+                <div className="mt-3">
+                  <BuscadorProducto
+                    valor={null}
+                    placeholder="Añadir recambio…"
+                    etiqueta="Añadir recambio"
+                    onElegir={(p) => {
+                      const ya = items.findIndex((it) => it.product_id === p.id);
+                      if (ya >= 0) cambiarItem(ya, { quantity: Math.min(999, items[ya]!.quantity + 1) });
+                      else cambiarM({ items: [...items, { product_id: p.id, quantity: 1, nombre: p.nombre }] });
+                    }}
+                  />
+                </div>
               </>
-            )}
           </TarjetaAsistente>
 
           <TarjetaAsistente>

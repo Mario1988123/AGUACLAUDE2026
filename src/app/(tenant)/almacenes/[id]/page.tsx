@@ -13,6 +13,7 @@ import { UsedStockPanel } from "@/modules/warehouses/used-stock-panel";
 import { listStockLots } from "@/modules/warehouses/lot-actions";
 import { requireSession } from "@/shared/lib/auth/session";
 import { createClient } from "@/shared/lib/supabase/server";
+import { fetchAllRows } from "@/shared/lib/supabase/fetch-all";
 import { listProducts } from "@/modules/products/actions";
 import { WarehouseDetailTabs } from "@/modules/warehouses/warehouse-detail-tabs";
 import { KIND_LABEL } from "@/modules/warehouses/constants";
@@ -82,14 +83,19 @@ export default async function WarehouseDetailPage({
   }> = [];
   if (products.length > 0) {
     try {
-      const { data } = await sb
-        .from("products")
-        .select("id, cost_cents, default_supplier_name")
-        .in(
-          "id",
-          products.map((p) => p.id),
-        );
-      extra = (data ?? []) as typeof extra;
+      // Paginado (C3, 2026-12-04): antes un `.in()` con todos los ids, que
+      // con más de 1000 productos se cortaba en silencio.
+      extra = await fetchAllRows<(typeof extra)[number]>(
+        (from, to) =>
+          sb
+            .from("products")
+            .select("id, cost_cents, default_supplier_name")
+            .is("deleted_at", null)
+            .eq("is_active", true)
+            .order("id")
+            .range(from, to),
+        { label: "almacen-coste-productos" },
+      );
     } catch {
       /* migración aún no aplicada */
     }

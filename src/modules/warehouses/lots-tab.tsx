@@ -9,6 +9,7 @@ import { Label } from "@/shared/ui/label";
 import { Badge } from "@/shared/ui/badge";
 import { notify } from "@/shared/hooks/use-toast";
 import { useConfirm } from "@/shared/components/confirm-dialog";
+import { BuscadorProducto } from "@/modules/products/buscador-producto";
 import {
   createStockLotAction,
   deleteStockLotAction,
@@ -18,7 +19,6 @@ import {
 interface Props {
   warehouseId: string;
   lots: StockLotRow[];
-  products: Array<{ id: string; name: string }>;
   canManage: boolean;
 }
 
@@ -29,12 +29,13 @@ function fmtEur(cents: number | null): string {
   );
 }
 
-export function LotsTab({ warehouseId, lots, products, canManage }: Props) {
+export function LotsTab({ warehouseId, lots, canManage }: Props) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [pending, startTransition] = useTransition();
   const ask = useConfirm();
-  const [productId, setProductId] = useState("");
+  const [producto, setProducto] = useState<{ id: string; nombre: string } | null>(null);
+  const productId = producto?.id ?? "";
   const [qty, setQty] = useState("");
   const [lotCode, setLotCode] = useState("");
   const [receivedAt, setReceivedAt] = useState(
@@ -44,7 +45,7 @@ export function LotsTab({ warehouseId, lots, products, canManage }: Props) {
   const [notes, setNotes] = useState("");
 
   function reset() {
-    setProductId("");
+    setProducto(null);
     setQty("");
     setLotCode("");
     setReceivedAt(new Date().toISOString().slice(0, 10));
@@ -136,18 +137,10 @@ export function LotsTab({ warehouseId, lots, products, canManage }: Props) {
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="space-y-1">
               <Label className="text-xs">Producto *</Label>
-              <select
-                value={productId}
-                onChange={(e) => setProductId(e.target.value)}
-                className="h-10 w-full rounded-xl border border-input bg-background px-3 text-base md:text-sm"
-              >
-                <option value="">— Selecciona —</option>
-                {products.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
+              <BuscadorProducto
+                valor={producto}
+                onElegir={(p) => setProducto({ id: p.id, nombre: p.nombre })}
+              />
             </div>
             <div className="space-y-1">
               <Label className="text-xs">Cantidad *</Label>

@@ -11,6 +11,10 @@ import {
   resumirPorZonas,
   semanasDelPeriodo,
   textoAvisoLote,
+  clasificarParaQuitar,
+  clasificarParaCorreo,
+  resumenOmitidas,
+  textoAvisoQuitadas,
   zonaDeCp,
   type VisitaRuta,
   type ZonaServicio,
@@ -42,6 +46,7 @@ function visita(p: Partial<VisitaRuta> & { dia: string }): VisitaRuta {
     kind: p.kind ?? "contracted",
     technician_user_id: p.technician_user_id ?? null,
     customer_equipment_id: p.customer_equipment_id ?? null,
+    coordenadas_aproximadas: p.coordenadas_aproximadas,
   };
 }
 
@@ -121,6 +126,15 @@ describe("agruparEnParadas", () => {
     expect(p[0]?.atrasada).toBe(true);
     expect(p[0]?.tiene_coordenadas).toBe(false);
   });
+  it("marca ubicación aproximada si alguna visita la tiene", () => {
+    const p = agruparEnParadas(
+      [visita({ dia: "2026-12-20" }), visita({ dia: "2026-12-22", coordenadas_aproximadas: true })],
+      "2026-12-04",
+    );
+    expect(p).toHaveLength(1);
+    expect(p[0]?.coordenadas_aproximadas).toBe(true);
+    expect(agruparEnParadas([visita({ dia: "2026-12-20" })], "2026-12-04")[0]?.coordenadas_aproximadas).toBe(false);
+  });
 });
 
 describe("grupoDeParada", () => {
@@ -188,21 +202,30 @@ describe("resolverPeriodo", () => {
   it("este mes, mes siguiente (cruce de año) y 3 meses por defecto", () => {
     expect(resolverPeriodo("este_mes", "2026-12-04")).toMatchObject({ desde: "2026-12-01", hastaExclusiva: "2027-01-01" });
     expect(resolverPeriodo("mes_siguiente", "2026-12-04")).toMatchObject({ desde: "2027-01-01", hastaExclusiva: "2027-02-01" });
-    expect(resolverPeriodo(undefined, "2026-12-04")).toMatchObject({
+    expect(resolverPeriodo("tres_meses", "2026-12-04")).toMatchObject({
       clave: "tres_meses",
       desde: "2026-12-01",
       hastaExclusiva: "2027-03-01",
     });
   });
-  it("personalizado inclusivo; mal formado o de más de un año → 3 meses", () => {
+  it("por defecto: próximas 2 semanas desde hoy (14 días, cruce de año)", () => {
+    expect(resolverPeriodo(undefined, "2026-12-24")).toEqual({
+      clave: "dos_semanas",
+      desde: "2026-12-24",
+      hastaExclusiva: "2027-01-07",
+    });
+    expect(resolverPeriodo("dos_semanas", "2026-12-04").hastaExclusiva).toBe("2026-12-18");
+    expect(resolverPeriodo("cualquiera", "2026-12-04").clave).toBe("dos_semanas");
+  });
+  it("personalizado inclusivo; mal formado o de más de un año → periodo por defecto", () => {
     expect(resolverPeriodo("personalizado", "2026-12-04", "2027-01-10", "2027-01-20")).toMatchObject({
       clave: "personalizado",
       desde: "2027-01-10",
       hastaExclusiva: "2027-01-21",
     });
-    expect(resolverPeriodo("personalizado", "2026-12-04", "2027-01-20", "2027-01-10").clave).toBe("tres_meses");
-    expect(resolverPeriodo("personalizado", "2026-12-04", "2027-01-01", "2028-06-01").clave).toBe("tres_meses");
-    expect(resolverPeriodo("personalizado", "2026-12-04", "x", "2027-01-01").clave).toBe("tres_meses");
+    expect(resolverPeriodo("personalizado", "2026-12-04", "2027-01-20", "2027-01-10").clave).toBe("dos_semanas");
+    expect(resolverPeriodo("personalizado", "2026-12-04", "2027-01-01", "2028-06-01").clave).toBe("dos_semanas");
+    expect(resolverPeriodo("personalizado", "2026-12-04", "x", "2027-01-01").clave).toBe("dos_semanas");
   });
 });
 
@@ -269,5 +292,55 @@ describe("textoAvisoLote", () => {
     expect(textoAvisoLote(1, "05-01", "05-01").title).toBe("Mantenimiento asignado");
     expect(textoAvisoLote(23, "01-09", "30-09").body).toContain("23 mantenimientos entre el 01-09 y el 30-09");
     expect(textoAvisoLote(2, "01-09", "01-09").body).toContain("para el 01-09");
+  });
+});
+
+describe("clasificarParaQuitar", () => {
+  it("solo las de la empresa, en estado asignable y con técnico", () => {
+    const r = clasificarParaQuitar(
+      ["a", "b", "c", "d", "a"],
+      [
+        { id: "a", status: "preprogrammed", technician_user_id: "t1" },
+        { id: "b", status: "completed", technician_user_id: "t1" },
+        { id: "c", status: "scheduled", technician_user_id: null },
+      ],
+    );
+    expect(r.aplicables).toEqual(["a"]);
+    expect(r.omitidas).toEqual([
+      { id: "b", motivo: "estado" },
+      { id: "c", motivo: "sin_tecnico" },
+      { id: "d", motivo: "no_encontrada" },
+    ]);
+  });
+});
+
+describe("textoAvisoQuitadas", () => {
+  it("una o varias", () => {
+    expect(textoAvisoQuitadas(1, "05-01", "05-01").body).toContain("del 05-01");
+    expect(textoAvisoQuitadas(3, "01-09", "30-09").title).toBe("3 mantenimientos retirados");
+  });
+});
+
+describe("clasificarParaCorreo", () => {
+  const ahora = Date.parse("2026-12-04T10:00:00Z");
+  it("descarta otras empresas, estados cerrados, fechas pasadas y envíos recientes", () => {
+    const r = clasificarParaCorreo(
+      ["ok", "viejo", "estado", "pasada", "reciente", "fuera"],
+      [
+        { id: "ok", status: "preprogrammed", scheduled_at: "2026-12-10T08:00:00Z", customer_reminder_sent_at: null },
+        { id: "viejo", status: "scheduled", scheduled_at: "2026-12-10T08:00:00Z", customer_reminder_sent_at: "2026-11-20T08:00:00Z" },
+        { id: "estado", status: "completed", scheduled_at: "2026-12-10T08:00:00Z", customer_reminder_sent_at: null },
+        { id: "pasada", status: "preprogrammed", scheduled_at: "2026-12-01T08:00:00Z", customer_reminder_sent_at: null },
+        { id: "reciente", status: "preprogrammed", scheduled_at: "2026-12-20T08:00:00Z", customer_reminder_sent_at: "2026-12-01T08:00:00Z" },
+      ],
+      ahora,
+    );
+    expect(r.aplicables).toEqual(["ok", "viejo"]);
+    expect(r.omitidas.map((o) => o.motivo)).toEqual(["estado", "pasada", "reciente", "no_encontrada"]);
+  });
+  it("resume los motivos", () => {
+    expect(resumenOmitidas([{ motivo: "sin_email" }, { motivo: "sin_email" }, { motivo: "pasada" }])).toBe(
+      "cliente sin email: 2 · fecha ya pasada: 1",
+    );
   });
 });

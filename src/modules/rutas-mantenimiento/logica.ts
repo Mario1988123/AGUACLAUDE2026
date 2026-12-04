@@ -40,6 +40,10 @@ export interface VisitaRuta {
   postal_code: string | null;
   city: string | null;
   tiene_coordenadas: boolean;
+  /** Coordenadas puestas por la cola nocturna como centro de calle o de pueblo. */
+  coordenadas_aproximadas?: boolean;
+  /** Última petición de confirmación al cliente (`customer_reminder_sent_at`). */
+  correo_pedido_at?: string | null;
   /** ISO con zona. */
   scheduled_at: string;
   /** Clave de día de Madrid ("YYYY-MM-DD") de `scheduled_at`. */
@@ -58,6 +62,8 @@ export interface Parada {
   postal_code: string | null;
   city: string | null;
   tiene_coordenadas: boolean;
+  /** Alguna de sus visitas tiene la ubicación aproximada. */
+  coordenadas_aproximadas: boolean;
   /** Día de vencimiento de la parada = el más temprano de sus visitas. */
   dia: string;
   atrasada: boolean;
@@ -193,9 +199,13 @@ function diasEntre(a: string, b: string): number {
   return Math.round((utcDeClave(b) - utcDeClave(a)) / 86400000);
 }
 
-export type ClavePeriodo = "este_mes" | "mes_siguiente" | "tres_meses" | "personalizado";
+export type ClavePeriodo = "dos_semanas" | "este_mes" | "mes_siguiente" | "tres_meses" | "personalizado";
+
+/** Periodo con el que se abre el planificador (Mario 2026-12-04). */
+export const PERIODO_POR_DEFECTO: ClavePeriodo = "dos_semanas";
 
 export const PERIODOS: Record<ClavePeriodo, string> = {
+  dos_semanas: "Próximas 2 semanas",
   este_mes: "Este mes",
   mes_siguiente: "Mes siguiente",
   tres_meses: "3 meses",
@@ -211,9 +221,10 @@ function primeroDeMes(clave: string, mesesMas: number): string {
 }
 
 /**
- * Periodo [desde, hastaExclusiva) en claves de día de Madrid. «3 meses» =
+ * Periodo [desde, hastaExclusiva) en claves de día de Madrid. «Próximas 2
+ * semanas» = de hoy a hoy+13 (14 días, el periodo por defecto). «3 meses» =
  * este mes y los dos siguientes. Personalizado: fechas inclusivas, máximo un
- * año; si vienen mal, cae en «3 meses».
+ * año; si vienen mal, cae en el periodo por defecto.
  */
 export function resolverPeriodo(
   clave: string | undefined,
@@ -234,7 +245,10 @@ export function resolverPeriodo(
       return { clave, desde: desdeTxt, hastaExclusiva: fin };
     }
   }
-  return { clave: "tres_meses", desde: primeroDeMes(hoy, 0), hastaExclusiva: primeroDeMes(hoy, 3) };
+  if (clave === "tres_meses") {
+    return { clave, desde: primeroDeMes(hoy, 0), hastaExclusiva: primeroDeMes(hoy, 3) };
+  }
+  return { clave: "dos_semanas", desde: hoy, hastaExclusiva: claveDeUtc(utcDeClave(hoy) + 14 * 86400000) };
 }
 
 /**
@@ -279,6 +293,7 @@ export function agruparEnParadas(
     if (actual && diasEntre(actual.dia, v.dia) <= ventanaDias) {
       actual.visitas.push(v);
       actual.tiene_coordenadas = actual.tiene_coordenadas && v.tiene_coordenadas;
+      actual.coordenadas_aproximadas = actual.coordenadas_aproximadas || !!v.coordenadas_aproximadas;
       continue;
     }
     const p: Parada = {
@@ -289,6 +304,7 @@ export function agruparEnParadas(
       postal_code: v.postal_code,
       city: v.city,
       tiene_coordenadas: v.tiene_coordenadas,
+      coordenadas_aproximadas: !!v.coordenadas_aproximadas,
       dia: v.dia,
       atrasada: v.dia < hoy,
       visitas: [v],
@@ -475,4 +491,111 @@ export function textoAvisoLote(n: number, primera: string, ultima: string): { ti
     title: `${n} mantenimientos asignados`,
     body: `Se te han asignado ${n} mantenimientos ${rango}. Revisa /mantenimientos.`,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Quitar técnico en lote
+// ---------------------------------------------------------------------------
+
+export type MotivoOmitidaQuitar = "no_encontrada" | "estado" | "sin_tecnico";
+
+/**
+ * Qué visitas pedidas pueden quedarse sin técnico: de esta empresa (las de
+ * otra no llegan en `filas`), en estado asignable y con técnico puesto.
+ */
+export function clasificarParaQuitar(
+  idsPedidos: string[],
+  filas: { id: string; status: string; technician_user_id: string | null }[],
+): { aplicables: string[]; omitidas: { id: string; motivo: MotivoOmitidaQuitar }[] } {
+  const porId = new Map(filas.map((f) => [f.id, f]));
+  const aplicables: string[] = [];
+  const omitidas: { id: string; motivo: MotivoOmitidaQuitar }[] = [];
+  for (const id of new Set(idsPedidos)) {
+    const f = porId.get(id);
+    if (!f) omitidas.push({ id, motivo: "no_encontrada" });
+    else if (!(ESTADOS_ASIGNABLES as readonly string[]).includes(f.status))
+      omitidas.push({ id, motivo: "estado" });
+    else if (!f.technician_user_id) omitidas.push({ id, motivo: "sin_tecnico" });
+    else aplicables.push(id);
+  }
+  return { aplicables, omitidas };
+}
+
+/** Texto del aviso al técnico que pierde visitas. Fechas ya formateadas. */
+export function textoAvisoQuitadas(n: number, primera: string, ultima: string): { title: string; body: string } {
+  if (n === 1) {
+    return {
+      title: "Mantenimiento retirado",
+      body: `Ya no tienes asignado el mantenimiento del ${primera}.`,
+    };
+  }
+  const rango = primera === ultima ? `del ${primera}` : `entre el ${primera} y el ${ultima}`;
+  return {
+    title: `${n} mantenimientos retirados`,
+    body: `Ya no tienes asignados ${n} mantenimientos ${rango}.`,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Correo de confirmación de cita en lote
+// ---------------------------------------------------------------------------
+
+/** Si el cliente ya recibió la petición de confirmación hace menos de esto, no se repite. */
+export const DIAS_CORREO_RECIENTE = 7;
+
+export type MotivoOmitidaCorreo =
+  | "no_encontrada"
+  | "estado"
+  | "pasada"
+  | "reciente"
+  | "sin_email"
+  | "sin_consentimiento"
+  | "sin_token"
+  | "sin_plantilla"
+  | "fallo_envio";
+
+export const TEXTO_MOTIVO_CORREO: Record<MotivoOmitidaCorreo, string> = {
+  no_encontrada: "no encontrada",
+  estado: "ya no está pendiente",
+  pasada: "fecha ya pasada",
+  reciente: `correo enviado hace menos de ${DIAS_CORREO_RECIENTE} días`,
+  sin_email: "cliente sin email",
+  sin_consentimiento: "sin consentimiento de datos",
+  sin_token: "no se pudo crear el enlace",
+  sin_plantilla: "falta la plantilla",
+  fallo_envio: "fallo al enviar",
+};
+
+/**
+ * Qué visitas pueden recibir el correo «confirma tu visita»: de esta empresa,
+ * por confirmar o confirmadas, con fecha futura y sin petición reciente
+ * (`customer_reminder_sent_at`, que comparte con el cron de 14 días).
+ */
+export function clasificarParaCorreo(
+  idsPedidos: string[],
+  filas: { id: string; status: string; scheduled_at: string | null; customer_reminder_sent_at: string | null }[],
+  ahoraMs: number,
+): { aplicables: string[]; omitidas: { id: string; motivo: MotivoOmitidaCorreo }[] } {
+  const porId = new Map(filas.map((f) => [f.id, f]));
+  const aplicables: string[] = [];
+  const omitidas: { id: string; motivo: MotivoOmitidaCorreo }[] = [];
+  const limiteReciente = ahoraMs - DIAS_CORREO_RECIENTE * 86400000;
+  for (const id of new Set(idsPedidos)) {
+    const f = porId.get(id);
+    if (!f) omitidas.push({ id, motivo: "no_encontrada" });
+    else if (!(ESTADOS_ASIGNABLES as readonly string[]).includes(f.status))
+      omitidas.push({ id, motivo: "estado" });
+    else if (!f.scheduled_at || Date.parse(f.scheduled_at) <= ahoraMs) omitidas.push({ id, motivo: "pasada" });
+    else if (f.customer_reminder_sent_at && Date.parse(f.customer_reminder_sent_at) > limiteReciente)
+      omitidas.push({ id, motivo: "reciente" });
+    else aplicables.push(id);
+  }
+  return { aplicables, omitidas };
+}
+
+/** «cliente sin email: 3 · fecha ya pasada: 1» para el aviso de resultado. */
+export function resumenOmitidas(omitidas: { motivo: MotivoOmitidaCorreo }[]): string {
+  const cuenta = new Map<MotivoOmitidaCorreo, number>();
+  for (const o of omitidas) cuenta.set(o.motivo, (cuenta.get(o.motivo) ?? 0) + 1);
+  return [...cuenta.entries()].map(([m, n]) => `${TEXTO_MOTIVO_CORREO[m]}: ${n}`).join(" · ");
 }

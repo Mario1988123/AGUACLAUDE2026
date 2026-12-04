@@ -32,7 +32,6 @@ async function sesionGestor() {
 
 export interface PropuestaCampana {
   equipos: Array<{ id: string; nombre: string }>;
-  disponibles: Array<{ id: string; nombre: string }>;
   textoCarta: string | null;
   queIncluye: string | null;
   /** Lo que la empresa enseña de precios (Configuración). */
@@ -46,17 +45,9 @@ export async function obtenerPropuestaCampana(campanaId: string): Promise<Propue
   if (!s.company_id || !esGestor(s) || !(await captacionActiva(s.company_id))) return null;
   if (!z.string().uuid().safeParse(campanaId).success) return null;
   const db = admin();
-  const [c, cps, prods, con, enviadas, abiertas] = await Promise.all([
+  const [c, cps, con, enviadas, abiertas] = await Promise.all([
     db.from("captacion_campanas").select("texto_carta, que_incluye").eq("company_id", s.company_id).eq("id", campanaId).maybeSingle(),
     db.from("captacion_campana_productos").select("product_id, orden").eq("company_id", s.company_id).eq("campana_id", campanaId).order("orden"),
-    db
-      .from("products")
-      .select("id, name, kind")
-      .eq("company_id", s.company_id)
-      .eq("is_active", true)
-      .is("deleted_at", null)
-      .order("name")
-      .limit(500),
     db.from("captacion_conexiones").select("propuesta_precios").eq("company_id", s.company_id).maybeSingle(),
     db.from("captacion_propuestas").select("id", { count: "exact", head: true })
       .eq("company_id", s.company_id).eq("campana_id", campanaId).not("enviada_at", "is", null),
@@ -64,19 +55,27 @@ export async function obtenerPropuestaCampana(campanaId: string): Promise<Propue
       .eq("company_id", s.company_id).eq("campana_id", campanaId).not("primera_visita_at", "is", null),
   ]);
   if (c.error || !c.data) return null;
-  const nombres = new Map(((prods.data ?? []) as Array<{ id: string; name: string; kind: string }>).map((p) => [p.id, p.name]));
-  const equipos = ((cps.data ?? []) as Array<{ product_id: string }>)
-    .filter((x) => nombres.has(x.product_id))
-    .map((x) => ({ id: x.product_id, nombre: nombres.get(x.product_id)! }));
-  const elegidos = new Set(equipos.map((e) => e.id));
-  const disponibles = ((prods.data ?? []) as Array<{ id: string; name: string; kind: string }>)
-    .filter((p) => !elegidos.has(p.id))
-    .sort((a, b) => Number(b.kind === "equipment") - Number(a.kind === "equipment") || a.name.localeCompare(b.name, "es"))
-    .map((p) => ({ id: p.id, nombre: p.name }));
+  // C3 (2026-12-04): solo los nombres de los equipos elegidos (como mucho
+  // MAX_EQUIPOS). Antes se cargaba el catálogo con `.limit(500)` para el
+  // desplegable y un equipo elegido fuera de esos 500 desaparecía; ahora se
+  // añade con el buscador en servidor.
+  const idsElegidos = ((cps.data ?? []) as Array<{ product_id: string }>).map((x) => x.product_id);
+  const { data: prods } = idsElegidos.length
+    ? await db
+        .from("products")
+        .select("id, name")
+        .eq("company_id", s.company_id)
+        .eq("is_active", true)
+        .is("deleted_at", null)
+        .in("id", idsElegidos)
+    : { data: [] };
+  const nombres = new Map(((prods ?? []) as Array<{ id: string; name: string }>).map((p) => [p.id, p.name]));
+  const equipos = idsElegidos
+    .filter((id) => nombres.has(id))
+    .map((id) => ({ id, nombre: nombres.get(id)! }));
   const fila = c.data as { texto_carta: string | null; que_incluye: string | null };
   return {
     equipos,
-    disponibles,
     textoCarta: fila.texto_carta,
     queIncluye: fila.que_incluye,
     conPrecios: (((con.data as { propuesta_precios?: string[] } | null)?.propuesta_precios ?? []) as string[]).length > 0,

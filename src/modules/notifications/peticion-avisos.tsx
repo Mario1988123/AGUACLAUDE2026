@@ -16,7 +16,9 @@ import { navegadorAdmitePushWeb, suscribirPushWeb, tieneSuscripcionWeb } from ".
  *    para qué sirve;
  *  · tras una acción con sentido (crear un lead, quedarse uno de la bolsa…):
  *    quien la hace llama a `pedirAvisosEnBuenMomento(motivo)` y
- *    <PeticionAvisosPush />, montado en el layout, enseña el aviso.
+ *    <PeticionAvisosPush />, montado en el layout, enseña el aviso;
+ *  · al abrir una pantalla con sentido (agenda con citas asignadas, parte del
+ *    técnico): <PedirAvisosAlAbrir motivo="…" /> en esa pantalla.
  *
  * Vale para los dos tipos de push:
  *  · NATIVO (app de iOS/Android con la marca HMPush/): el permiso del sistema
@@ -67,6 +69,25 @@ function posponer(): void {
 export function pedirAvisosEnBuenMomento(motivo?: string): void {
   if (typeof window === "undefined") return;
   window.dispatchEvent(new CustomEvent(EVENTO, { detail: { motivo } }));
+}
+
+/** Una petición hecha al abrir una página vale este rato mientras se averigua si hay push. */
+const VIGENCIA_PETICION_MS = 15_000;
+
+/**
+ * Pide los avisos al abrir una pantalla con sentido (2026-12-04): la agenda
+ * con citas asignadas, el parte del técnico… Se monta en esa pantalla y
+ * lanza `pedirAvisosEnBuenMomento` una sola vez; si el layout aún no sabe si
+ * el dispositivo admite push, la petición espera unos segundos.
+ */
+export function PedirAvisosAlAbrir({ motivo }: { motivo?: string }) {
+  const hecho = useRef(false);
+  useEffect(() => {
+    if (hecho.current) return;
+    hecho.current = true;
+    pedirAvisosEnBuenMomento(motivo);
+  }, [motivo]);
+  return null;
 }
 
 type Tipo = "nativo" | "web";
@@ -150,15 +171,28 @@ export function PeticionAvisosPush() {
   const [visible, setVisible] = useState(false);
   const [pendiente, startTransition] = useTransition();
   const tipoRef = useRef(tipo);
+  // Petición que llegó antes de saber si hay push (p. ej. al abrir una página).
+  const pendienteRef = useRef<{ motivo: string | null; en: number } | null>(null);
   useEffect(() => {
     tipoRef.current = tipo;
+    const p = pendienteRef.current;
+    if (!tipo || !p) return;
+    pendienteRef.current = null;
+    if (Date.now() - p.en > VIGENCIA_PETICION_MS || estaPospuesto()) return;
+    setMotivo(p.motivo);
+    setVisible(true);
   }, [tipo]);
 
   useEffect(() => {
     function alPedir(e: Event) {
-      if (!tipoRef.current || estaPospuesto()) return;
+      if (estaPospuesto()) return;
       const m = (e as CustomEvent<{ motivo?: string }>).detail?.motivo;
-      setMotivo(typeof m === "string" && m.trim() ? m.trim() : null);
+      const limpio = typeof m === "string" && m.trim() ? m.trim() : null;
+      if (!tipoRef.current) {
+        pendienteRef.current = { motivo: limpio, en: Date.now() };
+        return;
+      }
+      setMotivo(limpio);
       setVisible(true);
     }
     window.addEventListener(EVENTO, alPedir);

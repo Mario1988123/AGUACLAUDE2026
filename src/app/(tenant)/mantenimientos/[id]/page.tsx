@@ -4,7 +4,6 @@ import { notFound } from "next/navigation";
 import { getMaintenance } from "@/modules/maintenance/actions";
 import { computeMaintenanceJobAlerts } from "@/modules/maintenance/alerts";
 import { MaintenanceAlertsModal } from "@/modules/maintenance/alerts-modal";
-import { listProducts } from "@/modules/products/actions";
 import { STATUS_LABEL, STATUS_VARIANT, KIND_LABEL } from "@/modules/maintenance/constants";
 import { Card, CardContent, CardHeader, CardTitle } from "@/shared/ui/card";
 import { Badge } from "@/shared/ui/badge";
@@ -304,7 +303,6 @@ export default async function MaintenanceDetailPage({
         ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(addressText)}`
         : null;
 
-  const products = await listProducts().catch(() => []);
   const canReassign =
     session.is_superadmin ||
     session.roles.includes("company_admin") ||
@@ -339,6 +337,13 @@ export default async function MaintenanceDetailPage({
     product_id: string;
     quantity: number;
   }>;
+  // Nombres SOLO de los recambios usados (C3, 2026-12-04: antes se cargaba el
+  // catálogo entero, cortado a 1000, para esto y para el desplegable).
+  const idsRecambio = [...new Set(replacedList.map((r) => r.product_id))];
+  const { data: prodsRecambio } = idsRecambio.length
+    ? await supabase.from("products").select("id, name").in("id", idsRecambio)
+    : { data: [] };
+  const products = (prodsRecambio ?? []) as Array<{ id: string; name: string }>;
 
   // Parte nuevo del técnico (fase 10): solo con las dos llaves de servidor y
   // el mantenimiento en un estado que se pueda trabajar; si no, null y la

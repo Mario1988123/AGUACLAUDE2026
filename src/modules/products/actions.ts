@@ -23,40 +23,50 @@ export async function listProducts(filters?: {
   q?: string;
   active_only?: boolean;
 }): Promise<ProductListItem[]> {
-  await requireSession();
+  const session = await requireSession();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const supabase = (await createClient()) as any;
   // Defensivo: si la migración show_in_calculator (o tags) no está aplicada,
   // hacemos un select sin esa columna y ponemos valor por defecto.
-  async function runQuery(includeShowInCalc: boolean, includeTags: boolean) {
+  // C3 (2026-12-04): paginado con fetchAllRows. Antes un solo select se
+  // cortaba en 1000 filas (max_rows de PostgREST) y faltaban productos.
+  function columnas(includeShowInCalc: boolean, includeTags: boolean) {
     const base =
       "id, name, kind, category_id, internal_reference, is_active, main_image_url";
-    const cols =
+    return (
       base +
       (includeShowInCalc ? ", show_in_calculator" : "") +
-      (includeTags ? ", tags" : "");
-    let q = supabase.from("products").select(cols).is("deleted_at", null).order("name");
+      (includeTags ? ", tags" : "")
+    );
+  }
+  function runQuery(cols: string) {
+    let q = supabase.from("products").select(cols).is("deleted_at", null);
+    if (session.company_id) q = q.eq("company_id", session.company_id);
     if (filters?.kind) q = q.eq("kind", filters.kind);
     if (filters?.category_id) q = q.eq("category_id", filters.category_id);
     if (filters?.active_only) q = q.eq("is_active", true);
     if (filters?.q) {
-      const txt = filters.q.replace(/[%_]/g, "");
+      const txt = filters.q.replace(/[%_,()]/g, "");
       q = q.or(`name.ilike.%${txt}%,internal_reference.ilike.%${txt}%`);
     }
-    return q;
+    return q.order("name").order("id");
   }
-  let { data: products, error } = await runQuery(true, true);
+  // Sonda de una fila para saber qué columnas hay (fetchAllRows no lanza).
+  let cols = columnas(true, true);
+  let { error } = await runQuery(cols).range(0, 0);
   if (error && /\btags\b/i.test(error.message ?? "")) {
-    const fb = await runQuery(true, false);
-    products = fb.data;
-    error = fb.error;
+    cols = columnas(true, false);
+    ({ error } = await runQuery(cols).range(0, 0));
   }
   if (error && /show_in_calculator/i.test(error.message ?? "")) {
-    const fb = await runQuery(false, false);
-    products = fb.data;
-    error = fb.error;
+    cols = columnas(false, false);
+    ({ error } = await runQuery(cols).range(0, 0));
   }
   if (error) throw error;
+  const products = await fetchAllRows<Record<string, unknown>>(
+    (from, to) => runQuery(cols).range(from, to),
+    { label: "listProducts" },
+  );
   const rows = (products ?? []) as Array<{
     id: string;
     name: string;
@@ -73,21 +83,46 @@ export async function listProducts(filters?: {
   const productIds = rows.map((p) => p.id);
   const categoryIds = rows.map((p) => p.category_id).filter(Boolean) as string[];
 
+  // Los `.in()` van por tramos (la URL no admite miles de ids) y cada tramo
+  // paginado (un producto puede tener varias filas de stock o de planes).
+  const TRAMO = 200;
+  async function porTramos<T>(ids: string[], leer: (tramo: string[]) => Promise<T[]>): Promise<T[]> {
+    const out: T[] = [];
+    for (let i = 0; i < ids.length; i += TRAMO) out.push(...(await leer(ids.slice(i, i + TRAMO))));
+    return out;
+  }
   const [catRes, plansRes, stockRes] = await Promise.all([
-    categoryIds.length > 0
-      ? supabase.from("product_categories").select("id, name").in("id", categoryIds)
-      : Promise.resolve({ data: [] as Array<{ id: string; name: string }> }),
-    supabase
-      .from("product_pricing_plans")
-      .select("product_id, total_price_cents")
-      .eq("plan_type", "cash")
-      .in("product_id", productIds),
+    porTramos([...new Set(categoryIds)], async (tramo) => {
+      const { data } = await supabase.from("product_categories").select("id, name").in("id", tramo);
+      return (data ?? []) as Array<{ id: string; name: string }>;
+    }).then((data) => ({ data })),
+    porTramos(productIds, (tramo) =>
+      fetchAllRows<{ product_id: string; total_price_cents: number }>(
+        (from, to) =>
+          supabase
+            .from("product_pricing_plans")
+            .select("product_id, total_price_cents")
+            .eq("plan_type", "cash")
+            .in("product_id", tramo)
+            .order("id")
+            .range(from, to),
+        { label: "listProducts:planes" },
+      ),
+    ).then((data) => ({ data })),
     // Stock total por producto sumando TODOS los almacenes (RLS ya acota a la
-    // empresa). Defensivo: si falla (RLS/tabla), dejamos el mapa vacío → 0.
-    supabase
-      .from("warehouse_stock")
-      .select("product_id, quantity")
-      .in("product_id", productIds),
+    // empresa). Si un tramo falla, fetchAllRows lo anota y suma lo leído.
+    porTramos(productIds, (tramo) =>
+      fetchAllRows<{ product_id: string; quantity: number | null }>(
+        (from, to) =>
+          supabase
+            .from("warehouse_stock")
+            .select("product_id, quantity")
+            .in("product_id", tramo)
+            .order("id")
+            .range(from, to),
+        { label: "listProducts:stock" },
+      ),
+    ).then((data) => ({ data })),
   ]);
 
   const cats = new Map(

@@ -1,5 +1,4 @@
 import { notFound, redirect } from "next/navigation";
-import { listProducts } from "@/modules/products/actions";
 import { listAddresses } from "@/modules/addresses/actions";
 import { listInstallers } from "@/modules/agenda/actions";
 import { getCustomer } from "@/modules/customers/actions";
@@ -7,10 +6,7 @@ import { getFreeTrialsConfigParaAlta } from "@/modules/config/free-trials/action
 import { DEFAULT_FREE_TRIAL_DURATION_DAYS } from "@/modules/config/free-trials/defaults";
 import { FreeTrialCreateForm } from "@/modules/free-trials/create-form";
 import { puedeAgendarPrueba } from "@/modules/free-trials/permisos";
-import {
-  ROL_PRUEBA_GRATUITA,
-  productosParaPrueba,
-} from "@/modules/free-trials/productos-prueba";
+import { ROL_PRUEBA_GRATUITA } from "@/modules/free-trials/productos-prueba";
 import { createClient } from "@/shared/lib/supabase/server";
 import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { requireSession } from "@/shared/lib/auth/session";
@@ -74,8 +70,7 @@ export default async function NuevaPruebaGratuitaPage({
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const admin = createAdminClient() as any;
 
-  const [products, addresses, installers, config, marcadosRes] = await Promise.all([
-    listProducts({ active_only: true }).catch(() => []),
+  const [addresses, installers, config, marcadosRes] = await Promise.all([
     listAddresses(
       ownerKind === "customer" ? { customer_id: ownerId } : { lead_id: ownerId },
     ).catch(() => []),
@@ -86,22 +81,17 @@ export default async function NuevaPruebaGratuitaPage({
       default_renting_quote_months: 48,
     })),
     // Productos marcados «Disponible en prueba gratuita» en su ficha.
+    // El equipo se elige con el buscador en servidor (C3, 2026-12-04), que
+    // aplica la misma regla; aquí solo hace falta saber si hay marcados.
     admin
       .from("products")
-      .select("id")
+      .select("id", { count: "exact", head: true })
       .eq("company_id", session.company_id)
       .is("deleted_at", null)
       .contains("roles", [ROL_PRUEBA_GRATUITA]),
   ]);
 
-  const marcados = new Set(
-    ((marcadosRes.data ?? []) as Array<{ id: string }>).map((r) => r.id),
-  );
-  const { productos: productosPrueba, hayMarcados } = productosParaPrueba(
-    products,
-    marcados,
-  );
-  const productOptions = productosPrueba.map((p) => ({ id: p.id, name: p.name }));
+  const hayMarcados = ((marcadosRes as { count: number | null }).count ?? 0) > 0;
   const addressOptions = addresses.map((a) => ({
     id: a.id,
     label:
@@ -125,7 +115,6 @@ export default async function NuevaPruebaGratuitaPage({
         ownerName={ownerName}
         defaultDurationDays={config.duration_days}
         defaultConditionsText={config.conditions_text}
-        products={productOptions}
         addresses={addressOptions}
         installers={installers}
         puedeAsignarInstalador={puedeAgendar}

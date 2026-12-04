@@ -70,7 +70,8 @@ export default async function RutasMantenimientoPage({
         <h1 className="text-2xl font-extrabold tracking-tight sm:text-3xl">Planificar por zonas</h1>
         <p className="mt-1 text-sm text-muted-foreground">
           Visitas por confirmar y confirmadas sin técnico, agrupadas por zona. Las atrasadas entran siempre.
-          Selecciona y asigna técnico a varias de una vez: recibe un solo aviso.
+          Selecciona varias para asignarles técnico (recibe un solo aviso), quitárselo o mandar al cliente el
+          correo para que confirme la cita.
         </p>
       </div>
 

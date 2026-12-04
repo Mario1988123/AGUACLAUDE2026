@@ -37,6 +37,7 @@ import {
   type ProductLocation,
 } from "./location-actions";
 import { PurchasesTab } from "./purchases-tab";
+import { BuscadorProducto } from "@/modules/products/buscador-producto";
 import { CsvImportButton } from "./csv-import-button";
 import type { PurchaseRow, PurchaseDetail } from "./purchase-actions";
 import type { StockReservation } from "./reservation-actions";
@@ -184,7 +185,6 @@ export function WarehouseDetailTabs({
         <StockTab
           warehouseId={warehouseId}
           stock={stock}
-          products={products}
           locations={locations}
           productLocations={productLocations}
         />
@@ -204,7 +204,6 @@ export function WarehouseDetailTabs({
         <LotsTab
           warehouseId={warehouseId}
           lots={lots}
-          products={products}
           canManage={canManageLots}
         />
       )}
@@ -227,13 +226,11 @@ export function WarehouseDetailTabs({
 function StockTab({
   warehouseId,
   stock,
-  products,
   locations,
   productLocations,
 }: {
   warehouseId: string;
   stock: WarehouseStockDetail[];
-  products: ProductLite[];
   locations: WarehouseLocation[];
   productLocations: ProductLocation[];
 }) {
@@ -241,7 +238,8 @@ function StockTab({
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [showAdd, setShowAdd] = useState(false);
-  const [productId, setProductId] = useState("");
+  const [producto, setProducto] = useState<{ id: string; nombre: string } | null>(null);
+  const productId = producto?.id ?? "";
   const [qty, setQty] = useState("1");
   const [notes, setNotes] = useState("");
 
@@ -268,7 +266,7 @@ function StockTab({
       }
       notify.success(`+${q} añadidas`);
       setShowAdd(false);
-      setProductId("");
+      setProducto(null);
       setQty("1");
       setNotes("");
       router.refresh();
@@ -295,18 +293,10 @@ function StockTab({
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div className="space-y-1 sm:col-span-2">
               <Label>Producto</Label>
-              <select
-                value={productId}
-                onChange={(e) => setProductId(e.target.value)}
-                className="h-10 w-full rounded-xl border border-input bg-background px-3 text-base md:text-sm"
-              >
-                <option value="">— Elegir —</option>
-                {products.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
+              <BuscadorProducto
+                valor={producto}
+                onElegir={(p) => setProducto({ id: p.id, nombre: p.nombre })}
+              />
             </div>
             <div className="space-y-1">
               <Label>Cantidad</Label>

@@ -3,12 +3,12 @@
 import Link from "next/link";
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, ExternalLink, MapPinOff, UserCog } from "lucide-react";
+import { ArrowLeft, ExternalLink, Mail, MapPinOff, UserCog, UserMinus } from "lucide-react";
 import { Button } from "@/shared/ui/button";
 import { notify } from "@/shared/hooks/use-toast";
 import { cn } from "@/shared/lib/utils";
-import { asignarTecnicoEnLoteAction } from "./acciones";
-import { MAX_SELECCION_LOTE, type GrupoRuta, type Parada } from "./logica";
+import { asignarTecnicoEnLoteAction, enviarCorreoConfirmacionEnLoteAction, quitarTecnicoEnLoteAction } from "./acciones";
+import { MAX_SELECCION_LOTE, resumenOmitidas, type GrupoRuta, type Parada } from "./logica";
 
 const DIAS_SEMANA = ["L", "M", "X", "J", "V", "S", "D"];
 
@@ -47,6 +47,7 @@ export function PlanificadorRutas({
   const [seleccion, setSeleccion] = useState<Set<string>>(new Set());
   const [tecnico, setTecnico] = useState("");
   const [pending, startTransition] = useTransition();
+  const [enCurso, setEnCurso] = useState<"asignar" | "quitar" | "correo" | null>(null);
 
   // En ordenador siempre hay un detalle a la derecha: el elegido o el primero con paradas.
   const porDefecto = grupos.find((g) => g.cifras.paradas > 0)?.clave ?? grupos[0]?.clave ?? null;
@@ -75,6 +76,7 @@ export function PlanificadorRutas({
       return;
     }
     const ids = [...seleccion];
+    setEnCurso("asignar");
     startTransition(async () => {
       const r = await asignarTecnicoEnLoteAction({ ids, tecnicoId: tecnico });
       if (!r.ok) {
@@ -93,7 +95,55 @@ export function PlanificadorRutas({
     });
   }
 
+  function quitar() {
+    const ids = [...seleccion];
+    if (!window.confirm(`¿Quitar el técnico a ${plural(ids.length, "la visita seleccionada", "las visitas seleccionadas")}? Vuelven a quedar «Sin técnico».`))
+      return;
+    setEnCurso("quitar");
+    startTransition(async () => {
+      const r = await quitarTecnicoEnLoteAction({ ids });
+      if (!r.ok) {
+        notify.error("No se ha podido quitar el técnico", r.error);
+        return;
+      }
+      const otras = r.omitidas.length;
+      notify.success(
+        `${plural(r.quitadas, "visita sin técnico", "visitas sin técnico")}`,
+        otras > 0
+          ? `${plural(otras, "no se ha tocado", "no se han tocado")} (no tenían técnico, cambiaron de estado o no son de tu empresa).`
+          : "Cada técnico afectado recibe un solo aviso.",
+      );
+      setSeleccion(new Set());
+      router.refresh();
+    });
+  }
+
+  function enviarCorreo() {
+    const ids = [...seleccion];
+    if (
+      !window.confirm(
+        `¿Enviar el correo de confirmación de cita a ${plural(ids.length, "la visita seleccionada", "las visitas seleccionadas")}? El cliente recibe un enlace para confirmar, cambiar la fecha o posponer.`,
+      )
+    )
+      return;
+    setEnCurso("correo");
+    startTransition(async () => {
+      const r = await enviarCorreoConfirmacionEnLoteAction({ ids });
+      if (!r.ok) {
+        notify.error("No se han podido enviar los correos", r.error);
+        return;
+      }
+      const otras = r.omitidas.length;
+      const detalle = otras > 0 ? `Sin enviar ${otras}: ${resumenOmitidas(r.omitidas)}.` : "Todos enviados.";
+      if (r.enviados === 0) notify.error("No se ha enviado ningún correo", detalle);
+      else notify.success(plural(r.enviados, "correo enviado", "correos enviados"), detalle);
+      if (r.enviados > 0) setSeleccion(new Set());
+      router.refresh();
+    });
+  }
+
   const n = seleccion.size;
+  const demasiadas = n > MAX_SELECCION_LOTE;
 
   return (
     <div className="space-y-4">
@@ -224,14 +274,29 @@ export function PlanificadorRutas({
             </select>
             <Button
               onClick={asignar}
-              disabled={pending || !tecnico || n > MAX_SELECCION_LOTE}
+              disabled={pending || !tecnico || demasiadas}
               className="w-full sm:w-auto"
             >
               <UserCog className="h-4 w-4" />
-              {pending ? "Asignando…" : `Asignar técnico a las ${n} seleccionadas`}
+              {pending && enCurso === "asignar" ? "Asignando…" : `Asignar técnico a las ${n} seleccionadas`}
             </Button>
           </div>
-          {n > MAX_SELECCION_LOTE && (
+          <div className="mt-2 grid grid-cols-2 gap-2 sm:flex sm:justify-end">
+            <Button variant="outline" onClick={quitar} disabled={pending || demasiadas} className="w-full sm:w-auto">
+              <UserMinus className="h-4 w-4" />
+              {pending && enCurso === "quitar" ? "Quitando…" : "Quitar técnico"}
+            </Button>
+            <Button
+              variant="outline"
+              onClick={enviarCorreo}
+              disabled={pending || demasiadas}
+              className="w-full sm:w-auto"
+            >
+              <Mail className="h-4 w-4" />
+              {pending && enCurso === "correo" ? "Enviando…" : "Correo de confirmación"}
+            </Button>
+          </div>
+          {demasiadas && (
             <p className="mt-1 text-xs font-semibold text-red-700 dark:text-red-400">
               Como mucho {MAX_SELECCION_LOTE} de una vez: quita {n - MAX_SELECCION_LOTE}.
             </p>
@@ -356,6 +421,14 @@ function FilaParada({
   const marcada = ids.every((id) => seleccion.has(id));
   const tecs = [...new Set(p.visitas.map((v) => v.technician_user_id))];
   const confirmadas = p.visitas.filter((v) => v.status === "scheduled").length;
+  const ultimoCorreo = p.visitas
+    .map((v) => v.correo_pedido_at)
+    .filter((x): x is string => !!x)
+    .sort()
+    .at(-1);
+  const correoPedido = ultimoCorreo
+    ? new Date(ultimoCorreo).toLocaleDateString("es-ES", { day: "2-digit", month: "short", timeZone: "Europe/Madrid" })
+    : null;
 
   const contenido = (
     <div className="min-w-0 flex-1">
@@ -393,6 +466,19 @@ function FilaParada({
         )}
         {!p.tiene_coordenadas && p.address_id && (
           <span className="rounded-md bg-muted px-1.5 py-0.5 text-muted-foreground">Sin coordenadas</span>
+        )}
+        {p.tiene_coordenadas && p.coordenadas_aproximadas && (
+          <span
+            className="rounded-md border border-dashed border-sky-400 px-1.5 py-0.5 text-sky-800 dark:text-sky-300"
+            title="La cola nocturna solo encontró la calle o el pueblo: conviene afinar la chincheta"
+          >
+            Ubicación aproximada
+          </span>
+        )}
+        {correoPedido && (
+          <span className="rounded-md bg-muted px-1.5 py-0.5 text-muted-foreground" title={`Correo de confirmación enviado el ${correoPedido}`}>
+            Correo enviado {correoPedido}
+          </span>
         )}
         {confirmadas > 0 && (
           <span className="rounded-md bg-sky-100 px-1.5 py-0.5 text-sky-800 dark:bg-sky-950 dark:text-sky-300">

@@ -71,7 +71,8 @@ export const PRUEBA_VACIA: BorradorPrueba = { provisional: null, firmante: "", d
  * solo tiene en el navegador hasta «Completar mantenimiento».
  */
 export type BorradorMant = {
-  items: Array<{ product_id: string; quantity: number }>;
+  /** `nombre`: solo para enseñarlo (el recambio se elige con el buscador en servidor). */
+  items: Array<{ product_id: string; quantity: number; nombre?: string }>;
   /** Alcance de ósmosis o tarifa del cobro; null = sin elegir. */
   alcance: "solo_filtros" | "filtros_membrana" | null;
   alcanceMotivo: string;
@@ -101,7 +102,13 @@ function leerMant(v: unknown): BorradorMant | undefined {
         const it = (x ?? {}) as Record<string, unknown>;
         const q = Number(it.quantity);
         return typeof it.product_id === "string" && it.product_id && Number.isInteger(q) && q >= 1 && q <= 999
-          ? [{ product_id: it.product_id, quantity: q }]
+          ? [
+              {
+                product_id: it.product_id,
+                quantity: q,
+                ...(typeof it.nombre === "string" ? { nombre: it.nombre.slice(0, 200) } : {}),
+              },
+            ]
           : [];
       })
     : [];

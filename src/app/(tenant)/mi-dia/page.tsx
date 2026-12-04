@@ -10,6 +10,7 @@ import {
   MessageCircle,
 } from "lucide-react";
 import { requireSession } from "@/shared/lib/auth/session";
+import { TarjetaAvisosInicio } from "@/modules/notifications/peticion-avisos";
 import { isModuleActive } from "@/shared/lib/auth/module-guard";
 import { getMyDayItems, getMyDayItemsOptimized } from "@/modules/my-day/actions";
 import { createAdminClient } from "@/shared/lib/supabase/admin";
@@ -153,6 +154,8 @@ export default async function MiDiaPage({
 
   return (
     <div className="space-y-6">
+      {/* Inicio de la vista AS del técnico: misma tarjeta que el dashboard. */}
+      <TarjetaAvisosInicio />
       {needsCallbackCount > 0 && (
         <Link
           href={"/mantenimientos/por-confirmar" as never}

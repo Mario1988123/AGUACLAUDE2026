@@ -8,6 +8,11 @@
  *  · intentadas una vez sin éxito hace más de `DIAS_ENTRE_INTENTOS` días.
  * Tras `MAX_INTENTOS` fallos se marca `geo_source='none'` («no encontrada») y no
  * se reintenta: queda en la lista «Direcciones sin localizar» para la oficina.
+ *
+ * Aproximadas (Mario 2026-12-04): si el mapa solo encuentra la calle o el
+ * pueblo, se guardan esas coordenadas marcadas en `geo_precision` ('calle' o
+ * 'municipio') y se reintenta una vez más a la semana por si aparece el portal.
+ * Las exactas mandan: nunca se pisa una exacta ni se empeora una aproximada.
  */
 
 export const MAX_INTENTOS = 2;
@@ -25,15 +30,37 @@ export interface DireccionPendiente {
   geo_source: string | null;
   geo_retries: number | null;
   geo_intentado_at: string | null;
+  latitude: number | null;
+  geo_precision: string | null;
 }
 
-/** Filtro PostgREST (`.or(...)`) de las direcciones que tocan esta noche. */
+export type PrecisionAproximada = "calle" | "municipio";
+
+/** Valores de `geo_precision` que significan «coordenadas aproximadas». */
+export const PRECISIONES_APROXIMADAS: readonly PrecisionAproximada[] = ["calle", "municipio"];
+
+export function esAproximada(geoPrecision: string | null | undefined): geoPrecision is PrecisionAproximada {
+  return geoPrecision === "calle" || geoPrecision === "municipio";
+}
+
+/** Texto corto para la oficina («Ubicación aproximada: calle»). */
+export function textoPrecision(geoPrecision: string | null | undefined): string | null {
+  if (geoPrecision === "calle") return "Aproximada: centro de la calle";
+  if (geoPrecision === "municipio") return "Aproximada: centro del pueblo";
+  return null;
+}
+
+/**
+ * Filtro PostgREST (`.or(...)`) de las direcciones que tocan esta noche: las
+ * que no tienen coordenadas y las aproximadas que aún pueden mejorar.
+ */
 export function filtroPendientes(ahora: Date): string {
   const limite = new Date(ahora.getTime() - DIAS_ENTRE_INTENTOS * 86_400_000).toISOString();
   return [
-    "and(geo_source.is.null,geo_intentado_at.is.null)",
-    `and(geo_source.is.null,geo_intentado_at.lt.${limite})`,
-    "and(geo_source.eq.none,geo_intentado_at.is.null)",
+    "and(latitude.is.null,geo_source.is.null,geo_intentado_at.is.null)",
+    `and(latitude.is.null,geo_source.is.null,geo_intentado_at.lt.${limite})`,
+    "and(latitude.is.null,geo_source.eq.none,geo_intentado_at.is.null)",
+    `and(geo_precision.in.(${PRECISIONES_APROXIMADAS.join(",")}),geo_retries.lt.${MAX_INTENTOS},geo_intentado_at.lt.${limite})`,
   ].join(",");
 }
 
@@ -44,25 +71,64 @@ export function esGeocodificable(d: Pick<DireccionPendiente, "street" | "postal_
 
 export type ResultadoIntento =
   | { tipo: "exacta"; lat: number; lng: number }
-  /** Solo la calle o el pueblo: no se guarda (la regla de negocio pide la casa). */
-  | { tipo: "aproximada" }
+  /** Solo la calle o el pueblo: se guarda marcada como aproximada (si trae coordenadas). */
+  | { tipo: "aproximada"; precision: PrecisionAproximada; lat?: number; lng?: number }
   | { tipo: "nada" };
+
+/** 0 = sin coordenadas · 1 municipio · 2 calle · 3 exacta o sin marcar (no se toca). */
+function rangoActual(d: Pick<DireccionPendiente, "latitude" | "geo_precision">): number {
+  if (d.latitude == null) return 0;
+  if (d.geo_precision === "municipio") return 1;
+  if (d.geo_precision === "calle") return 2;
+  return 3;
+}
+
+function rangoAproximada(p: PrecisionAproximada): number {
+  return p === "calle" ? 2 : 1;
+}
 
 /**
  * Qué escribir en la dirección tras un intento. Los intentos de la cola
  * antigua no cuentan (empieza de cero si nunca la intentó la nueva).
  */
 export function cambiosTrasIntento(
-  d: Pick<DireccionPendiente, "geo_retries" | "geo_intentado_at">,
+  d: Pick<DireccionPendiente, "geo_retries" | "geo_intentado_at" | "latitude" | "geo_precision">,
   r: ResultadoIntento,
   ahora: Date,
 ): Record<string, unknown> {
   const cuando = ahora.toISOString();
+  const actual = rangoActual(d);
   if (r.tipo === "exacta") {
-    return { latitude: r.lat, longitude: r.lng, geo_source: "geocoded", geo_retries: 0, geo_intentado_at: cuando };
+    // Una exacta o sin marcar (chincheta a mano) no se toca nunca.
+    if (actual === 3) return { geo_intentado_at: cuando };
+    return {
+      latitude: r.lat,
+      longitude: r.lng,
+      geo_source: "geocoded",
+      geo_precision: "exacta",
+      geo_retries: 0,
+      geo_intentado_at: cuando,
+    };
   }
   const previos = d.geo_intentado_at ? (d.geo_retries ?? 0) : 0;
   const intentos = previos + 1;
+  if (
+    r.tipo === "aproximada" &&
+    typeof r.lat === "number" &&
+    typeof r.lng === "number" &&
+    rangoAproximada(r.precision) > actual
+  ) {
+    return {
+      latitude: r.lat,
+      longitude: r.lng,
+      geo_source: "geocoded",
+      geo_precision: r.precision,
+      geo_retries: intentos,
+      geo_intentado_at: cuando,
+    };
+  }
+  // Ya tenía coordenadas (aproximadas): se quedan; solo cuenta el intento.
+  if (actual > 0) return { geo_retries: intentos, geo_intentado_at: cuando };
   return {
     geo_retries: intentos,
     geo_intentado_at: cuando,
@@ -71,10 +137,18 @@ export function cambiosTrasIntento(
 }
 
 /** Estado legible para la lista de la oficina. */
-export function estadoDireccionSinLocalizar(d: Pick<DireccionPendiente, "geo_source" | "geo_intentado_at" | "street" | "postal_code" | "city">): {
-  clave: "no_encontrada" | "en_cola" | "incompleta";
+export function estadoDireccionSinLocalizar(
+  d: Pick<DireccionPendiente, "geo_source" | "geo_intentado_at" | "street" | "postal_code" | "city"> & {
+    latitude?: number | null;
+    geo_precision?: string | null;
+  },
+): {
+  clave: "no_encontrada" | "en_cola" | "incompleta" | "aproximada";
   texto: string;
 } {
+  if (d.latitude != null && esAproximada(d.geo_precision)) {
+    return { clave: "aproximada", texto: textoPrecision(d.geo_precision)! };
+  }
   if (!esGeocodificable(d)) return { clave: "incompleta", texto: "Faltan calle o población" };
   if (d.geo_source === "none" && d.geo_intentado_at) return { clave: "no_encontrada", texto: "No la encuentra el mapa" };
   return { clave: "en_cola", texto: "Pendiente de localizar esta noche" };

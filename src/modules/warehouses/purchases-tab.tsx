@@ -8,6 +8,7 @@ import { Input } from "@/shared/ui/input";
 import { Label } from "@/shared/ui/label";
 import { Badge } from "@/shared/ui/badge";
 import { notify } from "@/shared/hooks/use-toast";
+import { BuscadorProducto } from "@/modules/products/buscador-producto";
 import {
   createPurchaseAction,
   returnToSupplierSafeAction,
@@ -296,6 +297,8 @@ function NewPurchaseForm({
   const [lines, setLines] = useState<DraftLine[]>([
     { product_id: "", quantity: "1", unit_cost: "", lot_code: "" },
   ]);
+  // Nombre de lo elegido en el buscador (por si no está en `products`).
+  const [nombres, setNombres] = useState<Record<string, string>>({});
 
   function setLine(idx: number, patch: Partial<DraftLine>) {
     setLines((arr) => arr.map((l, i) => (i === idx ? { ...l, ...patch } : l)));
@@ -311,8 +314,9 @@ function NewPurchaseForm({
   }
 
   // Cuando eligen producto, precargar coste con cost_cents actual y supplier
-  function onPickProduct(idx: number, productId: string) {
+  function onPickProduct(idx: number, productId: string, nombre: string) {
     const p = products.find((x) => x.id === productId);
+    setNombres((m) => ({ ...m, [productId]: nombre }));
     setLine(idx, {
       product_id: productId,
       unit_cost: p?.cost_cents != null ? (p.cost_cents / 100).toFixed(2) : "",
@@ -419,18 +423,18 @@ function NewPurchaseForm({
             >
               <div className="space-y-1">
                 <Label className="text-xs">Producto</Label>
-                <select
-                  value={l.product_id}
-                  onChange={(e) => onPickProduct(idx, e.target.value)}
-                  className="h-9 w-full rounded-md border border-input bg-background px-2 text-base md:text-sm"
-                >
-                  <option value="">— Elegir —</option>
-                  {products.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
+                <BuscadorProducto
+                  valor={
+                    l.product_id
+                      ? {
+                          id: l.product_id,
+                          nombre: nombres[l.product_id] ?? products.find((x) => x.id === l.product_id)?.name ?? "",
+                        }
+                      : null
+                  }
+                  onElegir={(p) => onPickProduct(idx, p.id, p.nombre)}
+                  etiqueta={`Producto de la línea ${idx + 1}`}
+                />
               </div>
               <div className="space-y-1">
                 <Label className="text-xs">Cantidad</Label>

@@ -22,9 +22,11 @@ import {
  * tres fallos seguidos de la MISMA dirección (la cola siempre cogía las
  * mismas 30). Ahora: el mismo motor que el alta (`resolverDireccionAction`:
  * CartoCiudad → Nominatim; sin sesión no usa Google, así que no gasta cuota),
- * solo se guarda si encuentra el portal exacto, y cada dirección se intenta
- * como mucho dos veces con una semana de separación (reglas en
- * geocodificacion-logica.ts). Para dentro del presupuesto de tiempo.
+ * y cada dirección se intenta como mucho dos veces con una semana de
+ * separación. Desde el 2026-12-04 también se guardan los resultados
+ * aproximados (centro de calle o de pueblo) marcados en `geo_precision`; las
+ * exactas mandan (reglas en geocodificacion-logica.ts). Para dentro del
+ * presupuesto de tiempo.
  */
 export async function processGeocodeBacklog(
   opciones: {
@@ -49,8 +51,9 @@ export async function processGeocodeBacklog(
 
   let consulta = admin
     .from("addresses")
-    .select("id, street, street_number, postal_code, city, province, geo_source, geo_retries, geo_intentado_at")
-    .is("latitude", null)
+    .select(
+      "id, street, street_number, postal_code, city, province, geo_source, geo_retries, geo_intentado_at, latitude, geo_precision",
+    )
     .is("deleted_at", null)
     .not("street", "is", null)
     .or(filtroPendientes(ahora));
@@ -78,7 +81,11 @@ export async function processGeocodeBacklog(
         if (res.ok && res.exacta && typeof res.lat === "number" && typeof res.lng === "number") {
           resultado = { tipo: "exacta", lat: res.lat, lng: res.lng };
         } else if (res.ok) {
-          resultado = { tipo: "aproximada" };
+          resultado = {
+            tipo: "aproximada",
+            precision: res.precision ?? (res.nombreEnMapa ? "calle" : "municipio"),
+            ...(typeof res.lat === "number" && typeof res.lng === "number" ? { lat: res.lat, lng: res.lng } : {}),
+          };
         }
       } catch (e) {
         // Fallo de red o del servicio: no se cuenta como intento.
@@ -95,11 +102,9 @@ export async function processGeocodeBacklog(
       continue;
     }
     if (resultado.tipo === "exacta") stats.succeeded += 1;
-    else {
-      if (resultado.tipo === "aproximada") stats.approximate += 1;
-      if (cambios.geo_source === "none") stats.exhausted += 1;
-      else stats.failed += 1;
-    }
+    else if (resultado.tipo === "aproximada" && "latitude" in cambios) stats.approximate += 1;
+    else if (cambios.geo_source === "none") stats.exhausted += 1;
+    else stats.failed += 1;
     // Nominatim pide 1 petición por segundo (resolverDireccion cae a él si
     // CartoCiudad no encuentra el portal).
     await new Promise((res) => setTimeout(res, 1100));

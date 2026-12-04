@@ -10,6 +10,7 @@ import {
   MIN_CARACTERES,
   ordenarResultados,
 } from "./buscar-productos-logica";
+import { ROL_PRUEBA_GRATUITA } from "@/modules/free-trials/productos-prueba";
 
 /**
  * Buscador de productos en servidor (C3, 2026-12-04). Sustituye a los
@@ -40,6 +41,11 @@ export interface FiltrosBusquedaProducto {
   sinVariantes?: boolean;
   /** Ids que no hay que devolver (p. ej. ya elegidos). */
   excluir?: string[];
+  /**
+   * Solo los marcados «Disponible en prueba gratuita»; si la empresa aún no
+   * ha marcado ninguno, todos (misma regla que `productosParaPrueba`).
+   */
+  soloPruebaGratuita?: boolean;
 }
 
 const TIPOS_PLAN = new Set(["cash", "rental", "renting"]);
@@ -81,6 +87,17 @@ export async function buscarProductosAction(
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const admin = createAdminClient() as any;
+    let soloMarcados = false;
+    if (filtros?.soloPruebaGratuita === true) {
+      const { count, error: eMarc } = await admin
+        .from("products")
+        .select("id", { count: "exact", head: true })
+        .eq("company_id", session.company_id)
+        .is("deleted_at", null)
+        .contains("roles", [ROL_PRUEBA_GRATUITA]);
+      if (eMarc) throw new Error(eMarc.message);
+      soloMarcados = (count ?? 0) > 0;
+    }
     // Con filtro de plan se piden más candidatos: algunos caerán al cruzar.
     const candidatos = plan ? 80 : LIMITE_BUSQUEDA + excluir.size;
     const consulta = (conGama: boolean) => {
@@ -92,6 +109,7 @@ export async function buscarProductosAction(
         .is("deleted_at", null)
         .or(filtroOrBusqueda(limpio));
       if (conGama) q = q.is("gama_id", null);
+      if (soloMarcados) q = q.contains("roles", [ROL_PRUEBA_GRATUITA]);
       return q.order("name").limit(candidatos);
     };
     let res = await consulta(Boolean(filtros?.sinVariantes));

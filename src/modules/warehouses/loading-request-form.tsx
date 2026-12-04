@@ -7,12 +7,9 @@ import { Input } from "@/shared/ui/input";
 import { Label } from "@/shared/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/shared/ui/dialog";
 import { notify } from "@/shared/hooks/use-toast";
+import { BuscadorProducto } from "@/modules/products/buscador-producto";
 import { createLoadingRequestSafeAction } from "./loading-request-actions";
 
-interface ProductOpt {
-  id: string;
-  name: string;
-}
 interface WarehouseOpt {
   id: string;
   name: string;
@@ -21,16 +18,16 @@ interface WarehouseOpt {
 
 interface ItemRow {
   product_id: string;
+  /** Solo para enseñarlo en el buscador; no se manda. */
+  product_name: string;
   quantity_requested: number;
 }
 
-export function CreateLoadingRequestButton({
-  warehouses,
-  products,
-}: {
-  warehouses: WarehouseOpt[];
-  products: ProductOpt[];
-}) {
+/**
+ * Solicitud de carga. El producto se elige con el buscador en servidor
+ * (antes un desplegable con el catálogo entero, cortado a 1000 productos).
+ */
+export function CreateLoadingRequestButton({ warehouses }: { warehouses: WarehouseOpt[] }) {
   const [open, setOpen] = useState(false);
   const [pending, startTransition] = useTransition();
   const sources = warehouses.filter((w) => w.kind === "main" || w.kind === "secondary");
@@ -42,8 +39,7 @@ export function CreateLoadingRequestButton({
   const [items, setItems] = useState<ItemRow[]>([]);
 
   function addItem() {
-    if (products.length === 0) return;
-    setItems((p) => [...p, { product_id: products[0]!.id, quantity_requested: 1 }]);
+    setItems((p) => [...p, { product_id: "", product_name: "", quantity_requested: 1 }]);
   }
   function updateItem(idx: number, patch: Partial<ItemRow>) {
     setItems((p) => p.map((it, i) => (i === idx ? { ...it, ...patch } : it)));
@@ -61,13 +57,17 @@ export function CreateLoadingRequestButton({
       notify.warning("Añade al menos un producto");
       return;
     }
+    if (items.some((it) => !it.product_id)) {
+      notify.warning("Elige el producto de cada línea");
+      return;
+    }
     startTransition(async () => {
       const r = await createLoadingRequestSafeAction({
         source_warehouse_id: sourceId,
         destination_warehouse_id: destId,
         needed_for: neededFor || undefined,
         notes: notes || undefined,
-        items,
+        items: items.map((it) => ({ product_id: it.product_id, quantity_requested: it.quantity_requested })),
       });
       if (!r.ok) {
         notify.error("Error", r.error);
@@ -159,18 +159,12 @@ export function CreateLoadingRequestButton({
               <ul className="space-y-2">
                 {items.map((it, idx) => (
                   <li key={idx} className="flex items-end gap-2">
-                    <div className="flex-1 space-y-1.5">
-                      <select
-                        value={it.product_id}
-                        onChange={(e) => updateItem(idx, { product_id: e.target.value })}
-                        className="h-12 w-full rounded-xl border border-input bg-background px-3 text-base md:text-sm"
-                      >
-                        {products.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.name}
-                          </option>
-                        ))}
-                      </select>
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <BuscadorProducto
+                        valor={it.product_id ? { id: it.product_id, nombre: it.product_name } : null}
+                        onElegir={(p) => updateItem(idx, { product_id: p.id, product_name: p.nombre })}
+                        etiqueta={`Producto ${idx + 1}`}
+                      />
                     </div>
                     <div className="w-24">
                       <Input

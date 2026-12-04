@@ -8,15 +8,12 @@ import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
 import { Label } from "@/shared/ui/label";
 import { notify } from "@/shared/hooks/use-toast";
+import { BuscadorProducto } from "@/modules/products/buscador-producto";
 import { AddressForm } from "@/modules/addresses/address-form";
 import { createFreeTrialSafeAction } from "./actions";
 import { DisponibilidadEditor } from "./disponibilidad-editor";
 import { validarDisponibilidad, type Disponibilidad } from "./disponibilidad";
 
-interface ProductOption {
-  id: string;
-  name: string;
-}
 interface AddressOption {
   id: string;
   label: string;
@@ -28,6 +25,8 @@ interface InstallerOption {
 
 interface DraftItem {
   product_id: string;
+  /** Nombre que devuelve el buscador (va como snapshot en la prueba). */
+  nombre: string;
   quantity: string;
 }
 
@@ -37,7 +36,6 @@ export function FreeTrialCreateForm({
   ownerName,
   defaultDurationDays,
   defaultConditionsText,
-  products,
   addresses,
   installers,
   puedeAsignarInstalador,
@@ -48,7 +46,6 @@ export function FreeTrialCreateForm({
   ownerName: string;
   defaultDurationDays: number;
   defaultConditionsText: string;
-  products: ProductOption[];
   addresses: AddressOption[];
   installers: InstallerOption[];
   /** Solo admin / director técnico. El comercial no asigna instalador. */
@@ -60,7 +57,7 @@ export function FreeTrialCreateForm({
   const [pending, startTransition] = useTransition();
 
   const [items, setItems] = useState<DraftItem[]>([
-    { product_id: "", quantity: "1" },
+    { product_id: "", nombre: "", quantity: "1" },
   ]);
   const [addressId, setAddressId] = useState(addresses[0]?.id ?? "");
   // Formulario de dirección inline: si el lead/cliente no tiene dirección
@@ -87,7 +84,7 @@ export function FreeTrialCreateForm({
     setItems((arr) => arr.map((it, i) => (i === idx ? { ...it, ...patch } : it)));
   }
   function addItem() {
-    setItems((arr) => [...arr, { product_id: "", quantity: "1" }]);
+    setItems((arr) => [...arr, { product_id: "", nombre: "", quantity: "1" }]);
   }
   function removeItem(idx: number) {
     setItems((arr) => arr.filter((_, i) => i !== idx));
@@ -100,10 +97,9 @@ export function FreeTrialCreateForm({
     const validItems = items
       .filter((it) => it.product_id && Number(it.quantity) > 0)
       .map((it) => {
-        const p = products.find((x) => x.id === it.product_id)!;
         return {
           product_id: it.product_id,
-          product_name_snapshot: p.name,
+          product_name_snapshot: it.nombre,
           quantity: Math.floor(Number(it.quantity)),
         };
       });
@@ -207,11 +203,6 @@ export function FreeTrialCreateForm({
               la ficha de cada producto.
             </p>
           )}
-          {products.length === 0 && (
-            <p className="rounded-lg bg-amber-50 px-2 py-1.5 text-xs text-amber-900">
-              No hay productos disponibles para prueba gratuita.
-            </p>
-          )}
           {items.map((it, idx) => (
             <div
               key={idx}
@@ -219,18 +210,12 @@ export function FreeTrialCreateForm({
             >
               <div className="space-y-1">
                 <Label className="text-xs">Producto</Label>
-                <select
-                  value={it.product_id}
-                  onChange={(e) => setItem(idx, { product_id: e.target.value })}
-                  className="h-9 w-full rounded-md border border-input bg-background px-2 text-base md:text-sm"
-                >
-                  <option value="">— Elegir —</option>
-                  {products.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
+                <BuscadorProducto
+                  valor={it.product_id ? { id: it.product_id, nombre: it.nombre } : null}
+                  onElegir={(p) => setItem(idx, { product_id: p.id, nombre: p.nombre })}
+                  filtros={{ soloPruebaGratuita: true }}
+                  etiqueta={`Equipo ${idx + 1}`}
+                />
               </div>
               <div className="space-y-1">
                 <Label className="text-xs">Cantidad</Label>

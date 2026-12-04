@@ -8,10 +8,9 @@ import { ArrowDown, ArrowUp, Loader2, X } from "lucide-react";
 import { Button } from "@/shared/ui/button";
 import { Label } from "@/shared/ui/label";
 import { Textarea } from "@/shared/ui/textarea";
+import { BuscadorProducto } from "@/modules/products/buscador-producto";
 import { guardarPropuestaCampanaAction, type PropuestaCampana } from "./propuesta-actions";
 
-const SELECT =
-  "h-11 w-full rounded-md border border-input bg-background px-3 text-base focus:outline-none focus:ring-2 focus:ring-ring";
 const MAX_EQUIPOS = 6;
 const MAX_CARTA = 280;
 
@@ -26,7 +25,6 @@ export function MandoPropuesta({ campanaId, datos }: { campanaId: string; datos:
   const [equipos, setEquipos] = useState(datos.equipos);
   const [carta, setCarta] = useState(datos.textoCarta ?? "");
   const [incluye, setIncluye] = useState(datos.queIncluye ?? "");
-  const disponibles = [...datos.disponibles, ...datos.equipos].filter((p) => !equipos.some((e) => e.id === p.id));
 
   function mover(i: number, d: -1 | 1) {
     const j = i + d;
@@ -101,23 +99,16 @@ export function MandoPropuesta({ campanaId, datos }: { campanaId: string; datos:
             ))}
           </ol>
         )}
-        {equipos.length < MAX_EQUIPOS && disponibles.length > 0 ? (
-          <select
-            className={SELECT}
-            value=""
-            aria-label="Añadir un equipo"
-            onChange={(ev) => {
-              const p = disponibles.find((x) => x.id === ev.target.value);
-              if (p) setEquipos([...equipos, p]);
+        {equipos.length < MAX_EQUIPOS ? (
+          <BuscadorProducto
+            valor={null}
+            placeholder="Añadir un equipo…"
+            etiqueta="Añadir un equipo"
+            filtros={{ excluir: equipos.map((e) => e.id) }}
+            onElegir={(p) => {
+              if (!equipos.some((e) => e.id === p.id)) setEquipos([...equipos, { id: p.id, nombre: p.nombre }]);
             }}
-          >
-            <option value="">Añadir un equipo…</option>
-            {disponibles.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.nombre}
-              </option>
-            ))}
-          </select>
+          />
         ) : null}
       </div>
 

@@ -3,7 +3,6 @@ import { listLoadingRequests, listWarehouses } from "@/modules/warehouses/action
 import { assertModuleActive } from "@/shared/lib/auth/module-guard";
 import { listWarehouseStockSummary } from "@/modules/warehouses/stock-summary-actions";
 import { listVanCandidates } from "@/modules/agenda/actions";
-import { listProducts } from "@/modules/products/actions";
 import { STATUS_LABEL_LR } from "@/modules/warehouses/constants";
 import { Card, CardContent, CardHeader, CardTitle } from "@/shared/ui/card";
 import { Badge } from "@/shared/ui/badge";
@@ -25,13 +24,12 @@ export const dynamic = "force-dynamic";
 
 export default async function AlmacenesPage() {
   await assertModuleActive("warehouses");
-  const [warehouses, requests, team, stockSummary, products, alerts, valoracion] =
+  const [warehouses, requests, team, stockSummary, alerts, valoracion] =
     await Promise.all([
       listWarehouses(),
       listLoadingRequests(),
       listVanCandidates(),
       listWarehouseStockSummary().catch(() => []),
-      listProducts().catch(() => []),
       listStockAlerts({ status: "active" }).catch(() => []),
       getInventoryValuation().catch(() => ({ almacenes: [], sinCoste: [] })),
     ]);
@@ -163,7 +161,6 @@ export default async function AlmacenesPage() {
               </Link>
               <CreateLoadingRequestButton
                 warehouses={warehouses.map((w) => ({ id: w.id, name: w.name, kind: w.kind }))}
-                products={products.map((p) => ({ id: p.id, name: p.name }))}
               />
             </div>
           </div>
