@@ -92,6 +92,23 @@ export async function assignFinancierToContractAction(
     if (!r.data?.length)
       return { ok: false, error: "Contrato no encontrado o no pertenece a tu empresa" };
 
+    // Mario 2026-12-04: un renting con financiera asignada tiene como forma
+    // de pago de las cuotas «Financiera» (la cobra ella; el cron no la
+    // genera). Solo renting; si falla no se deshace la asignación.
+    let formaPagoFinanciera = false;
+    if (parsed.financier_id) {
+      const f = await admin
+        .from("contracts")
+        .update({ payment_method_recurring: "financing" })
+        .eq("id", parsed.contract_id)
+        .eq("company_id", session.company_id)
+        .eq("plan_type", "renting")
+        .not("financier_id", "is", null)
+        .select("id");
+      if (f.error) console.error("[assignFinancier] forma de pago financiera:", f.error.message);
+      formaPagoFinanciera = !f.error && (f.data?.length ?? 0) > 0;
+    }
+
     // events.company_id es NOT NULL → antes el insert fallaba y el rastro de
     // auditoría no se guardaba nunca.
     await admin.from("events").insert({
@@ -103,6 +120,7 @@ export async function assignFinancierToContractAction(
         financier_id: parsed.financier_id,
         financier_payment_cents: parsed.financier_payment_cents,
         financier_term_months: parsed.financier_term_months,
+        forma_pago_financiera: formaPagoFinanciera,
       },
       actor_user_id: session.user_id,
     });

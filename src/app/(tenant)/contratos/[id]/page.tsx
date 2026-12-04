@@ -63,7 +63,13 @@ import { getSepaMandateByContract } from "@/modules/sepa/mandate-actions";
 import { SendRemoteSignButton } from "@/modules/contracts/remote-sign-button";
 import { ReintegrarFianzaSlot } from "@/modules/contracts/reintegrar-fianza-slot";
 import { HistorialCuotasCard } from "@/modules/contracts/historial-cuotas-card";
-import { avisarFaltaFormaPago, esFormaPagoCuotas, necesitaFormaPago, puedeFijarFormaPago } from "@/modules/contracts/forma-pago";
+import {
+  avisarFaltaFormaPago,
+  cuotaLaCobraLaFinanciera,
+  esFormaPagoCuotas,
+  necesitaFormaPago,
+  puedeFijarFormaPago,
+} from "@/modules/contracts/forma-pago";
 import { FormaPagoContrato } from "@/modules/contracts/forma-pago-ui";
 import { esSoloTecnico } from "@/shared/lib/auth/role-scope";
 
@@ -507,6 +513,7 @@ export default async function ContractDetailPage({
               <FormaPagoContrato
                 contractId={contract.id}
                 actual={null}
+                plan={contract.plan_type}
                 editable={puedeFijarFormaPago({
                   actual: null,
                   esAdminODirector: canEditClauses,
@@ -552,6 +559,7 @@ export default async function ContractDetailPage({
               formaPagoNecesaria
                 ? {
                     actual: formaPagoActual,
+                    plan: contract.plan_type,
                     editable: puedeFijarFormaPago({
                       actual: formaPagoActual,
                       esAdminODirector: canEditClauses,
@@ -957,7 +965,9 @@ export default async function ContractDetailPage({
         </CardContent>
       </Card>
 
-      {conCuotaMensual && <HistorialCuotasCard session={session} contractId={contract.id} />}
+      {(conCuotaMensual || cuotaLaCobraLaFinanciera(contratoFormaPago)) && (
+        <HistorialCuotasCard session={session} contractId={contract.id} />
+      )}
 
       <Card>
         <CardHeader>

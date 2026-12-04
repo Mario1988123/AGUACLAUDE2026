@@ -39,6 +39,32 @@ export function camposPagoAlCobrar(input: {
   return campos;
 }
 
+/**
+ * Apunte de cartera de un cobro que registra la ADMINISTRACIÓN desde el
+ * historial de pagos (Mario 2026-12-04): nace ya validado, sin pasar por
+ * /wallet. Efectivo → «Liquidado al admin» (settled); el resto → «Confirmado
+ * en banco» (validated). Todas las fechas son la del cobro real, para que
+ * los informes de caja y cartera lo cuenten en su mes.
+ */
+export function camposApunteValidadoPorAdmin(input: {
+  metodo: string;
+  usuarioId: string;
+  /** Instante real del cobro (ISO). */
+  cuando: string;
+}): Record<string, unknown> {
+  const efectivo = input.metodo === "cash";
+  return {
+    method: input.metodo,
+    status: efectivo ? "settled" : "validated",
+    collected_by_user_id: input.usuarioId,
+    collected_at: input.cuando,
+    validated_by_user_id: input.usuarioId,
+    validated_at: input.cuando,
+    settled_at: efectivo ? input.cuando : null,
+    rejected_reason: null,
+  };
+}
+
 export function camposApunteAlCobrar(input: {
   estadoPago: string;
   /** Estado actual del apunte que se reutiliza; null si no hay apunte. */

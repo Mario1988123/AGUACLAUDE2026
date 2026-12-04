@@ -2,17 +2,48 @@
  * Forma de pago de las cuotas del contrato (Mario 2026-12-04): todo contrato
  * con cuota mensual tiene que tenerla. Lógica PURA, sin BD.
  *
- * `contracts.payment_method_recurring` admite 'direct_debit' | 'transfer'.
- * Vacía se sigue tratando como domiciliación en el cron (esContratoDomiciliado)
- * para no romper nada, pero se avisa en la ficha y no se deja firmar sin ella.
+ * `contracts.payment_method_recurring` admite 'direct_debit' | 'transfer' |
+ * 'financing' (migración 20261205030000). Vacía se sigue tratando como
+ * domiciliación en el cron (esContratoDomiciliado) para no romper nada, pero
+ * se avisa en la ficha y no se deja firmar sin ella.
+ *
+ * «Financiera» ('financing', mismo valor que app.payment_method) solo vale
+ * para RENTING (Mario 2026-12-04): la cuota la cobra la financiera al
+ * cliente, el cron no la genera y la empresa registra lo que le paga la
+ * financiera («Registrar cobro de la financiera»).
  */
 
 export const FORMAS_PAGO_CUOTAS = [
   { valor: "direct_debit", etiqueta: "Domiciliación bancaria", detalle: "El banco carga el recibo cada mes (Tadossi)." },
   { valor: "transfer", etiqueta: "Transferencia", detalle: "El cliente transfiere cada mes; queda pendiente hasta cobrarla." },
+  { valor: "financing", etiqueta: "Financiera", detalle: "La cuota la cobra la financiera; ella paga a la empresa." },
 ] as const;
 
 export type FormaPagoCuotas = (typeof FORMAS_PAGO_CUOTAS)[number]["valor"];
+
+/** Formas que se ofrecen según el plan: «Financiera» solo en renting. */
+export function formasPagoDelPlan(plan: string | null | undefined): ReadonlyArray<(typeof FORMAS_PAGO_CUOTAS)[number]> {
+  return FORMAS_PAGO_CUOTAS.filter((f) => f.valor !== "financing" || plan === "renting");
+}
+
+/** null si la forma vale para el plan; si no, el error para el usuario. */
+export function errorFormaParaPlan(forma: FormaPagoCuotas, plan: string | null | undefined): string | null {
+  if (forma === "financing" && plan !== "renting") return "«Financiera» solo se puede elegir en un renting.";
+  return null;
+}
+
+/**
+ * ¿La cuota mensual la cobra la financiera (y por tanto el cron no la
+ * genera ni se factura al cliente)? Renting con financiera asignada o con la
+ * forma de pago «Financiera».
+ */
+export function cuotaLaCobraLaFinanciera(c: {
+  plan_type: string | null | undefined;
+  financier_id?: string | null;
+  payment_method_recurring?: string | null;
+}): boolean {
+  return c.plan_type === "renting" && (!!c.financier_id || c.payment_method_recurring === "financing");
+}
 
 export const TEXTO_FALTA_FORMA_PAGO = "Forma de pago de las cuotas";
 
@@ -45,7 +76,10 @@ export function necesitaFormaPago(c: ContratoFormaPago): boolean {
 }
 
 export function faltaFormaPago(c: ContratoFormaPago): boolean {
-  return necesitaFormaPago(c) && !esFormaPagoCuotas(c.payment_method_recurring);
+  if (!necesitaFormaPago(c)) return false;
+  const f = c.payment_method_recurring;
+  // «Financiera» en un alquiler no vale: cuenta como que falta.
+  return !esFormaPagoCuotas(f) || errorFormaParaPlan(f, c.plan_type) !== null;
 }
 
 /** Estados en los que se avisa en la ficha (un contrato cerrado ya no cobra). */

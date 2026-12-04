@@ -1,6 +1,7 @@
 "use server";
 
 import { createClient } from "@/shared/lib/supabase/server";
+import type { FormaPagoCuotas } from "./forma-pago";
 import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { requireSession } from "@/shared/lib/auth/session";
 import {
@@ -61,7 +62,7 @@ export interface PreSignReadiness {
     has_id_photo: boolean;
   };
   /** Forma de pago de las cuotas (Mario 2026-12-04): obligatoria con cuota mensual. */
-  forma_pago: { necesaria: boolean; actual: "direct_debit" | "transfer" | null };
+  forma_pago: { necesaria: boolean; actual: FormaPagoCuotas | null; plan: string | null };
   blockers: string[];
   warnings: string[];
 }
@@ -258,10 +259,11 @@ export async function getContractPreSignReadiness(
   }
 
   // Forma de pago de las cuotas (Mario 2026-12-04).
-  const { necesitaFormaPago, esFormaPagoCuotas, TEXTO_FALTA_FORMA_PAGO } = await import("./forma-pago");
+  const { necesitaFormaPago, esFormaPagoCuotas, faltaFormaPago, TEXTO_FALTA_FORMA_PAGO } = await import("./forma-pago");
   const formaNecesaria = cr ? necesitaFormaPago(cr) : false;
-  const formaActual = cr && esFormaPagoCuotas(cr.payment_method_recurring) ? cr.payment_method_recurring : null;
-  if (formaNecesaria && !formaActual) blockers.push(TEXTO_FALTA_FORMA_PAGO);
+  // «Financiera» en un alquiler cuenta como que falta (faltaFormaPago).
+  const formaActual = cr && !faltaFormaPago(cr) && esFormaPagoCuotas(cr.payment_method_recurring) ? cr.payment_method_recurring : null;
+  if (cr && faltaFormaPago(cr)) blockers.push(TEXTO_FALTA_FORMA_PAGO);
 
   // Firma en persona: las dos firmas dibujadas (Mario 2026-11-26).
   {
@@ -283,7 +285,7 @@ export async function getContractPreSignReadiness(
     primary_bank: b,
     has_id_photo: (photoCount ?? 0) > 0,
     checks,
-    forma_pago: { necesaria: formaNecesaria, actual: formaActual },
+    forma_pago: { necesaria: formaNecesaria, actual: formaActual, plan: cr?.plan_type ?? null },
     blockers,
     warnings,
   };

@@ -37,6 +37,7 @@ const VARIANTE: Record<EstadoCuota, "default" | "secondary" | "success" | "warni
   pendiente: "warning",
   impagada: "destructive",
   anulada: "secondary",
+  financiera: "success",
 };
 
 const eur = (c: number) => new Intl.NumberFormat("es-ES", { style: "currency", currency: "EUR" }).format(c / 100);
@@ -45,6 +46,7 @@ const fecha = (iso: string | null) =>
 
 function titulo(f: FilaLista): string {
   if (/^1ª cuota/i.test(f.concepto)) return "1ª cuota (al firmar)";
+  if (f.estado === "financiera") return f.concepto;
   const mes = nombreMes(f.periodo);
   return mes ? mes.charAt(0).toUpperCase() + mes.slice(1) : f.concepto;
 }
@@ -129,7 +131,11 @@ export function HistorialCuotasLista({ filas, puedeGestionar }: { filas: FilaLis
                     </p>
                   )}
                   {detalle && <p className="mt-0.5 text-xs text-muted-foreground">{detalle}</p>}
-                  {f.motivo && <p className="mt-0.5 text-xs text-muted-foreground">Motivo: {f.motivo}</p>}
+                  {f.motivo && (
+                    <p className="mt-0.5 text-xs text-muted-foreground">
+                      {f.estado === "financiera" ? f.motivo : `Motivo: ${f.motivo}`}
+                    </p>
+                  )}
                 </div>
                 <div className="flex shrink-0 flex-col items-end gap-1">
                   <span className="font-semibold tabular-nums">{eur(f.importe_cents)}</span>
@@ -212,7 +218,7 @@ export function HistorialCuotasLista({ filas, puedeGestionar }: { filas: FilaLis
             <DialogTitle>Marcar como cobrada</DialogTitle>
             <DialogDescription>
               {cobro ? `${titulo(cobro)} · ${eur(cobro.importe_cents)}` : ""}. ¿Cómo se ha cobrado? En efectivo, tarjeta, bizum o
-              transferencia queda apuntado en la cartera como un cobro en mano.
+              transferencia queda apuntado en la cartera, ya validado.
             </DialogDescription>
           </DialogHeader>
           <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Método de cobro">

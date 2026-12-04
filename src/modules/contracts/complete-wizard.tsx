@@ -88,7 +88,7 @@ export function ContractCompleteWizard({
   canEdit: boolean;
   canEditCollectedPayments?: boolean;
   /** Forma de pago de las cuotas (Mario 2026-12-04); undefined = el contrato no tiene cuota mensual. */
-  formaPago?: { actual: FormaPagoCuotas | null; editable: boolean };
+  formaPago?: { actual: FormaPagoCuotas | null; editable: boolean; plan?: string | null };
   /** Opcional y aditivo: sin él, el asistente se comporta como siempre. */
   fechaInicio?: {
     inicial: string | null;
@@ -267,6 +267,7 @@ export function ContractCompleteWizard({
                       contractId={contractId}
                       actual={formaPago.actual}
                       editable={formaPago.editable}
+                      plan={formaPago.plan}
                     />
                   )}
                   {fechaInicio && (

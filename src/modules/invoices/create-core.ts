@@ -22,6 +22,7 @@ import {
 } from "./primera-cuota";
 import { cuotaMesYaGestionada } from "./cuotas-logica";
 import { cuotaSePasaPorTadossi } from "./cuotas-estado";
+import { cuotaLaCobraLaFinanciera } from "@/modules/contracts/forma-pago";
 
 export { splitMonthlyFee } from "./importes";
 
@@ -381,6 +382,7 @@ interface ContratoCuota {
   monthly_cents: number;
   plan_type: string | null;
   financier_id: string | null;
+  payment_method_recurring?: string | null;
   reference_code: string | null;
   customer_snapshot: Record<string, unknown> | null;
 }
@@ -389,7 +391,7 @@ interface ContratoCuota {
 async function cargarContratoCuota(admin: any, companyId: string, contractId: string): Promise<ContratoCuota> {
   const { data, error } = await admin
     .from("contracts")
-    .select("id, customer_id, monthly_cents, plan_type, financier_id, reference_code, customer_snapshot")
+    .select("id, customer_id, monthly_cents, plan_type, financier_id, payment_method_recurring, reference_code, customer_snapshot")
     .eq("id", contractId)
     .eq("company_id", companyId)
     .maybeSingle();
@@ -505,7 +507,7 @@ async function prepararLineaCuota(args: {
 
   // Se relee el contrato: el snapshot del cliente y la financiera mandan.
   const c = await cargarContratoCuota(admin, companyId, args.contract.id);
-  if (c.plan_type === "renting" && c.financier_id) {
+  if (cuotaLaCobraLaFinanciera(c)) {
     // Decisión del 14-05-2026: en renting con financiera se factura a la
     // financiera, no al cliente. Pendiente de confirmar quién cobra la
     // cuota (pregunta de negocio 2); mientras, no se le cobra al cliente.

@@ -4,6 +4,7 @@ import type { SessionClaims } from "@/shared/lib/auth/session";
 import { cargarHistorialCuotas, puedeGestionarImpagos } from "./cuotas-historial-servidor";
 import { HistorialCuotasLista } from "./historial-cuotas-lista";
 import { CobroManualBoton } from "./cobro-manual-dialog";
+import { CobroFinancieraBoton } from "./cobro-financiera-dialog";
 
 const eur = (c: number) => new Intl.NumberFormat("es-ES", { style: "currency", currency: "EUR" }).format(c / 100);
 
@@ -38,7 +39,9 @@ export async function HistorialCuotasCard({ session, contractId }: { session: Se
         </CardTitle>
         {historial && (
           <p className="text-sm text-muted-foreground">
-            {historial.domiciliado
+            {historial.financiera
+              ? `Renting con financiera${historial.financiera.nombre ? ` (${historial.financiera.nombre})` : ""}: la cuota la cobra la financiera al cliente; aquí se registra lo que la financiera paga a la empresa.`
+              : historial.domiciliado
               ? "Domiciliado: cada cuota se da por cobrada el día que se genera (recibo de Tadossi). Si el banco la devuelve, márcala como impagada."
               : "Por transferencia: las cuotas quedan pendientes hasta que se marcan como cobradas."}
           </p>
@@ -65,6 +68,22 @@ export async function HistorialCuotasCard({ session, contractId }: { session: Se
                 </p>
               </div>
             </div>
+            {gestiona && historial.financiera && historial.financiera.estado === "pending" && (
+              historial.financiera.asignada && historial.financiera.firmado ? (
+                <CobroFinancieraBoton
+                  contractId={contractId}
+                  financiera={historial.financiera.nombre}
+                  esperadoCents={historial.financiera.esperado_cents}
+                  reservaCents={historial.financiera.reserva_cents}
+                />
+              ) : (
+                <p className="rounded-xl bg-muted/50 p-3 text-sm text-muted-foreground">
+                  {historial.financiera.asignada
+                    ? "Cuando se firme el contrato podrás registrar el cobro de la financiera."
+                    : "Asigna la financiera del contrato para poder registrar su cobro."}
+                </p>
+              )
+            )}
             {gestiona && <CobroManualBoton contractId={contractId} filas={historial.filas} />}
             <HistorialCuotasLista filas={historial.filas} puedeGestionar={gestiona} />
           </>

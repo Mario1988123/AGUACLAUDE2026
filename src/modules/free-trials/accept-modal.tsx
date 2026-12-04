@@ -244,7 +244,11 @@ export function AcceptFreeTrialButton({
                       <button
                         key={p}
                         type="button"
-                        onClick={() => setPlan(p)}
+                        onClick={() => {
+                          setPlan(p);
+                          // «Financiera» solo vale en renting.
+                          if (p !== "renting" && formaPago === "financing") setFormaPago(null);
+                        }}
                         aria-pressed={plan === p}
                         className={`flex min-h-16 min-w-0 flex-col items-center justify-center gap-0.5 rounded-xl border-2 p-2 text-center transition-colors ${
                           plan === p
@@ -356,6 +360,7 @@ export function AcceptFreeTrialButton({
                       id="aceptar-prueba-forma-pago"
                       valor={formaPago}
                       onChange={setFormaPago}
+                      plan={plan}
                       disabled={pending}
                     />
                   </div>

@@ -5,23 +5,30 @@ import { useRouter } from "next/navigation";
 import { AlertTriangle } from "lucide-react";
 import { notify } from "@/shared/hooks/use-toast";
 import { cn } from "@/shared/lib/utils";
-import { FORMAS_PAGO_CUOTAS, etiquetaFormaPago, type FormaPagoCuotas } from "./forma-pago";
+import { etiquetaFormaPago, formasPagoDelPlan, type FormaPagoCuotas } from "./forma-pago";
 import { fijarFormaPagoCuotasAction } from "./forma-pago-actions";
 
-/** Elección controlada: domiciliación o transferencia (objetivos de 44 px). */
+/**
+ * Elección controlada: domiciliación, transferencia y, en renting,
+ * «Financiera» (objetivos de 44 px).
+ */
 export function EleccionFormaPago({
   valor,
   onChange,
   disabled,
   id,
   error,
+  plan,
 }: {
   valor: FormaPagoCuotas | null;
   onChange: (f: FormaPagoCuotas) => void;
   disabled?: boolean;
   id?: string;
   error?: string | null;
+  /** Plan del contrato: «Financiera» solo se ofrece en renting. */
+  plan?: string | null;
 }) {
+  const formas = formasPagoDelPlan(plan);
   return (
     <div>
       <div
@@ -29,9 +36,9 @@ export function EleccionFormaPago({
         tabIndex={-1}
         role="radiogroup"
         aria-label="Forma de pago de las cuotas"
-        className="grid grid-cols-1 gap-2 sm:grid-cols-2"
+        className={cn("grid grid-cols-1 gap-2", formas.length > 2 ? "sm:grid-cols-3" : "sm:grid-cols-2")}
       >
-        {FORMAS_PAGO_CUOTAS.map((f) => (
+        {formas.map((f) => (
           <button
             key={f.valor}
             type="button"
@@ -64,12 +71,15 @@ export function FormaPagoContrato({
   editable,
   onGuardada,
   titulo = true,
+  plan,
 }: {
   contractId: string;
   actual: FormaPagoCuotas | null;
   editable: boolean;
   onGuardada?: (f: FormaPagoCuotas) => void;
   titulo?: boolean;
+  /** Plan del contrato: «Financiera» solo se ofrece en renting. */
+  plan?: string | null;
 }) {
   const router = useRouter();
   const [pendiente, startTransition] = useTransition();
@@ -110,7 +120,7 @@ export function FormaPagoContrato({
         </p>
       )}
       {editable ? (
-        <EleccionFormaPago valor={valor} onChange={elegir} disabled={pendiente} />
+        <EleccionFormaPago valor={valor} onChange={elegir} disabled={pendiente} plan={plan} />
       ) : (
         !valor && <p className="text-xs text-muted-foreground">Pide a administración que la indique.</p>
       )}

@@ -622,6 +622,7 @@ export function PasoFirma({
               id="pf-forma_pago"
               valor={formaPago.valor}
               onChange={formaPago.onChange}
+              plan={plan}
               disabled={fase === "firmado"}
               error={formaPago.error}
             />

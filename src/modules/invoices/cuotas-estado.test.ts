@@ -309,6 +309,16 @@ describe("registrarCuotaMensualContrato: contrato domiciliado", () => {
     expect(await registrar(db, "2027-01")).toMatchObject({ estado: "omitida" });
     expect(db.insertadas).toHaveLength(0);
   });
+
+  it("renting con forma de pago «Financiera» (aún sin financiera asignada): tampoco", async () => {
+    const db = bd({
+      invoices: [],
+      contracts: [contrato({ plan_type: "renting", financier_id: null, payment_method_recurring: "financing" })],
+      contract_payments: [],
+    });
+    expect(await registrar(db, "2027-01")).toMatchObject({ estado: "omitida" });
+    expect(db.insertadas).toHaveLength(0);
+  });
 });
 
 describe("registrarCuotaMensualContrato: otros casos siguen como hoy", () => {

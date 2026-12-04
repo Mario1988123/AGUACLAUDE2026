@@ -3,6 +3,7 @@ import "server-only";
 import { fetchAllRows } from "@/shared/lib/supabase/fetch-all";
 import { claveDiaMadrid, rangoMesMadridUtc } from "@/modules/scheduling/fechas-madrid";
 import { registrarCuotaMensualContrato } from "./create-core";
+import { cuotaLaCobraLaFinanciera } from "@/modules/contracts/forma-pago";
 import {
   MESES_RECUPERACION_CUOTAS,
   cuotaMesYaGestionada,
@@ -52,6 +53,7 @@ type Contrato = {
   billing_starts_at?: string | null;
   service_start_date?: string | null;
   financier_id?: string | null;
+  payment_method_recurring?: string | null;
   primera_cuota_mes_siguiente?: boolean | null;
 };
 
@@ -91,7 +93,7 @@ export async function generarCuotasMensualesCron(args: {
 
   // Contratos: query defensiva por columnas de migraciones tardías.
   const COLS_COMPLETAS =
-    "id, company_id, customer_id, monthly_cents, reference_code, plan_type, paused_at, billing_starts_at, service_start_date, financier_id";
+    "id, company_id, customer_id, monthly_cents, reference_code, plan_type, paused_at, billing_starts_at, service_start_date, financier_id, payment_method_recurring";
   // Con la elección «1ª cuota este mes / el siguiente» (migración 20261204170000).
   const COLS_CON_PRIMERA = `${COLS_COMPLETAS}, primera_cuota_mes_siguiente`;
   const COLS_MINIMAS = "id, company_id, customer_id, monthly_cents, reference_code, plan_type";
@@ -122,9 +124,10 @@ export async function generarCuotasMensualesCron(args: {
     (c) =>
       !c.paused_at &&
       !args.sinFacturacion.has(c.company_id) &&
-      // Renting con financiera: la cuota no se factura al cliente
-      // (registrarCuotaMensualContrato la omitiría igualmente).
-      !(c.plan_type === "renting" && c.financier_id),
+      // Renting con financiera (asignada o forma de pago «Financiera»): la
+      // cuota la cobra la financiera (registrarCuotaMensualContrato la
+      // omitiría igualmente).
+      !cuotaLaCobraLaFinanciera(c),
   );
   if (contratos.length === 0) return res;
 

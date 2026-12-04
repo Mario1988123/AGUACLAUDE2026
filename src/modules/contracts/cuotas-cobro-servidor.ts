@@ -10,9 +10,13 @@ import "server-only";
  *  · apunte pendiente/rechazado (contratos por transferencia, con factura):
  *    se valida ese y se aplica a su factura, como hasta ahora;
  *  · sin apunte vivo y cobrado en efectivo, tarjeta, bizum o transferencia:
- *    apunte NUEVO igual que un cobro en mano (camposApunteAlCobrar), sin
- *    factura del CRM; la cuota queda «cobrada, pendiente de validar»;
+ *    apunte NUEVO sin factura del CRM;
  *  · domiciliación (nuevo cargo): sin apunte.
+ *
+ * Mario 2026-12-04: lo registra la administración, así que la cuota y su
+ * apunte nacen YA VALIDADOS con la fecha real del cobro (efectivo →
+ * liquidado; resto → confirmado en banco), sin pasar por /wallet. Los cobros
+ * en mano de técnicos y comerciales no pasan por aquí y siguen igual.
  *
  * Dos clics = un cobro: la cuota se «reserva» con un update condicionado al
  * estado leído antes de crear el apunte, y antes de insertar se busca un
@@ -24,7 +28,7 @@ import {
   transicionCobro,
   type EstadoCuota,
 } from "@/modules/invoices/cuotas-estado";
-import { camposApunteAlCobrar } from "./cobro-apunte";
+import { camposApunteValidadoPorAdmin } from "./cobro-apunte";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = any;
@@ -115,26 +119,16 @@ export async function cobrarCuotaNucleo(a: {
     usuarioId,
     metodo,
     fechaCobro: a.fechaCobro ?? null,
-    apunteNuevo: decision === "crear",
   });
   if (!t.ok) return { ok: false, error: t.error };
+  const cuando = a.fechaCobro || ahora;
 
   if (decision === "reutilizar" && apunte) {
     // Igual que antes: se valida el apunte con el método elegido y se aplica
     // a su factura (si la tiene) ANTES de dar la cuota por cobrada.
-    const final = metodo === "cash" ? "settled" : "validated";
     const { data: upd, error: wErr } = await admin
       .from("wallet_entries")
-      .update({
-        status: final,
-        method: metodo,
-        collected_at: a.fechaCobro || ahora,
-        collected_by_user_id: usuarioId,
-        validated_at: ahora,
-        validated_by_user_id: usuarioId,
-        rejected_reason: null,
-        ...(final === "settled" ? { settled_at: ahora } : {}),
-      })
+      .update(camposApunteValidadoPorAdmin({ metodo, usuarioId, cuando }))
       .eq("id", apunte.id)
       .eq("company_id", companyId)
       .in("status", ["pending", "rejected"])
@@ -183,6 +177,9 @@ export async function cobrarCuotaNucleo(a: {
 
   // Apunte vivo de este mismo pago (enlace roto de un intento anterior): se
   // reutiliza en vez de duplicarlo. Los cancelados y rechazados no cuentan.
+  // [decide] Si está «pendiente» (sin dinero) se valida aquí; si ya está
+  // cobrado por un técnico o comercial (collected / pending_settlement) se
+  // deja como está: ese dinero lo valida o liquida la oficina en /wallet.
   const { data: vivos, error: eVivos } = await admin
     .from("wallet_entries")
     .select("id, status")
@@ -198,7 +195,7 @@ export async function cobrarCuotaNucleo(a: {
     if (vivo.status === "pending") {
       const { error: eUpd } = await admin
         .from("wallet_entries")
-        .update(camposApunteAlCobrar({ estadoPago: "pending", estadoApunte: null, metodo, usuarioId, ahora: a.fechaCobro || ahora }))
+        .update(camposApunteValidadoPorAdmin({ metodo, usuarioId, cuando }))
         .eq("id", vivo.id)
         .eq("company_id", companyId)
         .eq("status", "pending");
@@ -221,7 +218,7 @@ export async function cobrarCuotaNucleo(a: {
         concept: p.concept,
         amount_cents: p.amount_cents,
         notes: a.nota ?? null,
-        ...camposApunteAlCobrar({ estadoPago: "pending", estadoApunte: null, metodo, usuarioId, ahora: a.fechaCobro || ahora }),
+        ...camposApunteValidadoPorAdmin({ metodo, usuarioId, cuando }),
       })
       .select("id")
       .single();

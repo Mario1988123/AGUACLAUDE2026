@@ -34,7 +34,7 @@ export async function fijarFormaPagoCuotasAction(input: { contractId: string; fo
     const session = await requireSession();
     if (!session.company_id) return { ok: false, error: "Sin empresa" };
     const forma = input?.forma;
-    if (!esFormaPagoCuotas(forma)) return { ok: false, error: "Elige domiciliación o transferencia." };
+    if (!esFormaPagoCuotas(forma)) return { ok: false, error: "Elige la forma de pago de las cuotas." };
     const contractId = String(input?.contractId ?? "");
 
     // Acceso con la RLS del usuario: tiene que ver el contrato.

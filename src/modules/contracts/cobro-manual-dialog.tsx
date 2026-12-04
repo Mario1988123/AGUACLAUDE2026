@@ -114,7 +114,7 @@ export function CobroManualBoton({ contractId, filas }: { contractId: string; fi
       }
       notify.success(
         r.repetido ? "Ese cobro ya estaba registrado" : "Cobro registrado",
-        cuota ? `${nombreCuota(cuota)} queda cobrada.` : "Está en la cartera, pendiente de validar.",
+        cuota ? `${nombreCuota(cuota)} queda cobrada.` : "Queda validado en la cartera.",
       );
       setAbierto(false);
       router.refresh();
@@ -132,7 +132,7 @@ export function CobroManualBoton({ contractId, filas }: { contractId: string; fi
           <DialogHeader>
             <DialogTitle>Añadir cobro manual</DialogTitle>
             <DialogDescription>
-              Queda en el historial y en la cartera como un cobro en mano. No se emite factura.
+              Queda en el historial y en la cartera, ya validado con la fecha que pongas. No se emite factura.
             </DialogDescription>
           </DialogHeader>
 

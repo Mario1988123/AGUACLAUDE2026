@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   avisarFaltaFormaPago,
+  cuotaLaCobraLaFinanciera,
+  errorFormaParaPlan,
+  formasPagoDelPlan,
   esFormaPagoCuotas,
   etiquetaFormaPago,
   faltaFormaPago,
@@ -48,5 +51,26 @@ describe("forma de pago de las cuotas (Mario 2026-12-04)", () => {
     expect(esFormaPagoCuotas("cash")).toBe(false);
     expect(etiquetaFormaPago("transfer")).toBe("Transferencia");
     expect(etiquetaFormaPago(null)).toBe("Sin indicar");
+  });
+
+  it("«Financiera» solo en renting (Mario 2026-12-04)", () => {
+    expect(formasPagoDelPlan("renting").map((f) => f.valor)).toEqual(["direct_debit", "transfer", "financing"]);
+    expect(formasPagoDelPlan("rental").map((f) => f.valor)).toEqual(["direct_debit", "transfer"]);
+    expect(formasPagoDelPlan(null).map((f) => f.valor)).not.toContain("financing");
+    expect(errorFormaParaPlan("financing", "renting")).toBeNull();
+    expect(errorFormaParaPlan("financing", "rental")).toMatch(/renting/);
+    expect(errorFormaParaPlan("transfer", "rental")).toBeNull();
+    expect(esFormaPagoCuotas("financing")).toBe(true);
+    expect(etiquetaFormaPago("financing")).toBe("Financiera");
+    // Un alquiler con «Financiera» cuenta como sin forma de pago.
+    expect(faltaFormaPago({ plan_type: "rental", monthly_cents: 100, payment_method_recurring: "financing" })).toBe(true);
+    expect(faltaFormaPago({ plan_type: "renting", monthly_cents: 100, payment_method_recurring: "financing" })).toBe(false);
+  });
+
+  it("la cuota la cobra la financiera: renting con financiera asignada o con forma «Financiera»", () => {
+    expect(cuotaLaCobraLaFinanciera({ plan_type: "renting", financier_id: "f1" })).toBe(true);
+    expect(cuotaLaCobraLaFinanciera({ plan_type: "renting", payment_method_recurring: "financing" })).toBe(true);
+    expect(cuotaLaCobraLaFinanciera({ plan_type: "renting", payment_method_recurring: "direct_debit" })).toBe(false);
+    expect(cuotaLaCobraLaFinanciera({ plan_type: "rental", financier_id: "f1", payment_method_recurring: "financing" })).toBe(false);
   });
 });

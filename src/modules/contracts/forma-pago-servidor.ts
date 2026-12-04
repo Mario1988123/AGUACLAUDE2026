@@ -6,7 +6,7 @@ import "server-only";
  * `fijarFormaPagoCuotasAction` y las acciones de firma, que ya han comprobado
  * sesión y acceso al contrato.
  */
-import { esFormaPagoCuotas, type FormaPagoCuotas } from "./forma-pago";
+import { errorFormaParaPlan, esFormaPagoCuotas, type FormaPagoCuotas } from "./forma-pago";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = any;
@@ -27,14 +27,16 @@ export async function fijarFormaPagoNucleo(args: {
   const { admin, companyId, contractId, forma } = args;
   const { data, error } = await admin
     .from("contracts")
-    .select("id, payment_method_recurring, status")
+    .select("id, payment_method_recurring, status, plan_type")
     .eq("id", contractId)
     .eq("company_id", companyId)
     .is("deleted_at", null)
     .maybeSingle();
   if (error) throw new Error(error.message);
-  const c = data as { id: string; payment_method_recurring: string | null; status: string } | null;
+  const c = data as { id: string; payment_method_recurring: string | null; status: string; plan_type: string | null } | null;
   if (!c) throw new Error("Contrato no encontrado");
+  const errPlan = errorFormaParaPlan(forma, c.plan_type);
+  if (errPlan) throw new Error(errPlan);
   const actual = c.payment_method_recurring;
   if (actual === forma) return forma; // dos clics = uno
   if (esFormaPagoCuotas(actual) && !args.permitirCambio) {

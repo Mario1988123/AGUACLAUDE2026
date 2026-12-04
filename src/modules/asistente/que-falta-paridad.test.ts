@@ -175,12 +175,23 @@ describe("forma de pago de las cuotas (Mario 2026-12-04)", () => {
     filas = { ...resto, contrato: { customer_id: "cli", plan_type: "rental", monthly_cents: 3290, payment_method_recurring: null } };
     const sin = await getContractPreSignReadiness("contrato");
     expect(sin!.blockers).toContain("Forma de pago de las cuotas");
-    expect(sin!.forma_pago).toEqual({ necesaria: true, actual: null });
+    expect(sin!.forma_pago).toEqual({ necesaria: true, actual: null, plan: "rental" });
 
     filas = { ...resto, contrato: { customer_id: "cli", plan_type: "rental", monthly_cents: 3290, payment_method_recurring: "transfer" } };
     const con = await getContractPreSignReadiness("contrato");
     expect(con!.blockers).not.toContain("Forma de pago de las cuotas");
-    expect(con!.forma_pago).toEqual({ necesaria: true, actual: "transfer" });
+    expect(con!.forma_pago).toEqual({ necesaria: true, actual: "transfer", plan: "rental" });
+
+    // «Financiera» solo vale en renting: en un alquiler cuenta como que falta.
+    filas = { ...resto, contrato: { customer_id: "cli", plan_type: "rental", monthly_cents: 3290, payment_method_recurring: "financing" } };
+    const finAlquiler = await getContractPreSignReadiness("contrato");
+    expect(finAlquiler!.blockers).toContain("Forma de pago de las cuotas");
+    expect(finAlquiler!.forma_pago.actual).toBeNull();
+
+    filas = { ...resto, contrato: { customer_id: "cli", plan_type: "renting", monthly_cents: 3290, payment_method_recurring: "financing" } };
+    const finRenting = await getContractPreSignReadiness("contrato");
+    expect(finRenting!.blockers).not.toContain("Forma de pago de las cuotas");
+    expect(finRenting!.forma_pago).toEqual({ necesaria: true, actual: "financing", plan: "renting" });
 
     filas = { ...resto, contrato: { customer_id: "cli", plan_type: "cash", payment_method_recurring: null } };
     const contado = await getContractPreSignReadiness("contrato");

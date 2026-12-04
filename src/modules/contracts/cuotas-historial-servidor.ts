@@ -19,6 +19,8 @@ import {
   type FilaHistorial,
   type TotalesHistorial,
 } from "@/modules/invoices/cuotas-estado";
+import { cuotaLaCobraLaFinanciera } from "./forma-pago";
+import { filaCobroFinanciera } from "./cobro-financiera";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = any;
@@ -46,10 +48,23 @@ async function nombresDeUsuarios(admin: Admin, companyId: string, ids: string[])
   return out;
 }
 
+/** Renting cuya cuota cobra la financiera (Mario 2026-12-04). */
+export interface FinancieraHistorial {
+  nombre: string | null;
+  /** Hay financiera asignada (sin ella no se puede registrar el cobro). */
+  asignada: boolean;
+  firmado: boolean;
+  /** 'pending' | 'paid_financier' | 'reserve_pending' | … */
+  estado: string;
+  esperado_cents: number | null;
+  reserva_cents: number | null;
+}
+
 export interface HistorialCuotas {
   filas: FilaHistorial[];
   totales: TotalesHistorial;
   domiciliado: boolean;
+  financiera: FinancieraHistorial | null;
 }
 
 /**
@@ -62,7 +77,9 @@ export async function cargarHistorialCuotas(session: SessionClaims, contractId: 
   const admin = createAdminClient() as Admin;
   const { data: c } = await admin
     .from("contracts")
-    .select("id, company_id, created_by, assigned_user_id, payment_method_recurring")
+    .select(
+      "id, company_id, created_by, assigned_user_id, payment_method_recurring, plan_type, signed_at, financier_id, payment_state, financier_paid_at, financier_paid_amount_cents, financier_payment_cents, financier_reserve_cents",
+    )
     .eq("id", contractId)
     .eq("company_id", session.company_id)
     .maybeSingle();
@@ -71,6 +88,14 @@ export async function cargarHistorialCuotas(session: SessionClaims, contractId: 
     created_by: string | null;
     assigned_user_id: string | null;
     payment_method_recurring: string | null;
+    plan_type: string | null;
+    signed_at: string | null;
+    financier_id: string | null;
+    payment_state: string | null;
+    financier_paid_at: string | null;
+    financier_paid_amount_cents: number | null;
+    financier_payment_cents: number | null;
+    financier_reserve_cents: number | null;
   } | null;
   if (!contrato) return null;
   const visibles = await resolveVisibleUserIds(session);
@@ -101,11 +126,54 @@ export async function cargarHistorialCuotas(session: SessionClaims, contractId: 
     session.company_id,
     pagos.flatMap((p) => [p.validated_by_user_id ?? "", p.collected_by_user_id ?? "", p.impagada_por ?? ""]),
   );
-  const filas = ordenarHistorial(pagos.map((p) => filaHistorial(p, nombres)));
+  const filasPagos = pagos.map((p) => filaHistorial(p, nombres));
+
+  // Renting con financiera: lo que ha pagado la financiera (contracts.
+  // financier_paid_*), como una fila más ya cobrada.
+  let financiera: FinancieraHistorial | null = null;
+  if (cuotaLaCobraLaFinanciera(contrato)) {
+    let nombreFin: string | null = null;
+    if (contrato.financier_id) {
+      const { data: f } = await admin
+        .from("financiers")
+        .select("name")
+        .eq("id", contrato.financier_id)
+        .eq("company_id", session.company_id)
+        .maybeSingle();
+      nombreFin = (f as { name: string | null } | null)?.name ?? null;
+    }
+    financiera = {
+      nombre: nombreFin,
+      asignada: !!contrato.financier_id,
+      firmado: !!contrato.signed_at,
+      estado: contrato.payment_state ?? "pending",
+      esperado_cents: contrato.financier_payment_cents,
+      reserva_cents: contrato.financier_reserve_cents,
+    };
+    if (contrato.financier_paid_at) {
+      // Quién lo registró: el último evento del cobro de la financiera.
+      const { data: ev } = await admin
+        .from("events")
+        .select("actor_user_id")
+        .eq("company_id", session.company_id)
+        .eq("subject_type", "contract")
+        .eq("subject_id", contractId)
+        .eq("kind", "contract.financier_paid")
+        .order("created_at", { ascending: false })
+        .limit(1);
+      const actor = ((ev ?? []) as Array<{ actor_user_id: string | null }>)[0]?.actor_user_id ?? null;
+      const quien = actor ? (await nombresDeUsuarios(admin, session.company_id, [actor])).get(actor) ?? "Usuario" : null;
+      const fila = filaCobroFinanciera({ ...contrato, id: contractId }, { financiera: nombreFin, quien });
+      if (fila) filasPagos.push(fila);
+    }
+  }
+
+  const filas = ordenarHistorial(filasPagos);
   return {
     filas,
     totales: totalesHistorial(filas),
     domiciliado: contrato.payment_method_recurring == null || contrato.payment_method_recurring === "direct_debit",
+    financiera,
   };
 }
 

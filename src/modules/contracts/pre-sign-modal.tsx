@@ -424,6 +424,7 @@ export function PreSignContractModal({ contractId, onClose }: Props) {
                   <FormaPagoContrato
                     contractId={contractId}
                     actual={null}
+                    plan={readiness.forma_pago.plan}
                     editable
                     onGuardada={() => void reload()}
                   />

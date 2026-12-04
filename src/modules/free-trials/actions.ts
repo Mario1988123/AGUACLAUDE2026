@@ -964,13 +964,17 @@ export async function acceptFreeTrialAction(input: {
     }
     // Forma de pago de las cuotas (Mario 2026-12-04): se comprueba antes de
     // tocar nada. Sin financiera al crear el contrato.
-    const { esFormaPagoCuotas, necesitaFormaPago } = await import("@/modules/contracts/forma-pago");
+    const { errorFormaParaPlan, esFormaPagoCuotas, necesitaFormaPago } = await import("@/modules/contracts/forma-pago");
     const formaPagoCuotas = esFormaPagoCuotas(input.forma_pago_cuotas) ? input.forma_pago_cuotas : null;
     if (
       necesitaFormaPago({ plan_type: input.plan_type ?? "renting", monthly_cents: input.monthly_cents ?? null }) &&
       !formaPagoCuotas
     ) {
-      return { ok: false, error: "Elige la forma de pago de las cuotas (domiciliación o transferencia)." };
+      return { ok: false, error: "Elige la forma de pago de las cuotas." };
+    }
+    if (formaPagoCuotas) {
+      const errPlan = errorFormaParaPlan(formaPagoCuotas, input.plan_type ?? "renting");
+      if (errPlan) return { ok: false, error: errPlan };
     }
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const admin = createAdminClient() as any;

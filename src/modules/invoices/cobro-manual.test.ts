@@ -28,15 +28,16 @@ describe("apunte de cartera al cobrar a mano", () => {
     expect(decidirApunteAlCobrar("direct_debit", null)).toBe("ninguno");
   });
 
-  it("con apunte nuevo la cuota queda cobrada pendiente de validar, con la fecha real", () => {
+  it("lo registra la administración: la cuota nace VALIDADA con la fecha real (Mario 2026-12-04)", () => {
     const p = { status: "rejected", impagada_at: AHORA };
-    const t = transicionCobro(p, { ahora: AHORA, usuarioId: "lara", metodo: "cash", fechaCobro: "2026-12-01T12:00:00.000Z", apunteNuevo: true });
+    const t = transicionCobro(p, { ahora: AHORA, usuarioId: "lara", metodo: "cash", fechaCobro: "2026-12-01T12:00:00.000Z" });
     expect(t.ok).toBe(true);
     if (!t.ok) return;
     expect(t.update).toMatchObject({
-      status: "collected_pending_validation",
+      status: "validated",
       collected_at: "2026-12-01T12:00:00.000Z",
-      validated_at: null,
+      validated_at: "2026-12-01T12:00:00.000Z",
+      validated_by_user_id: "lara",
       cobrada_manual_metodo: "cash",
     });
     expect(estadoCuota({ ...p, ...(t.update as { status: string }) })).toBe("regularizada");
@@ -83,7 +84,7 @@ describe("cobro manual: validación", () => {
 });
 
 describe("cobro manual: filas y historial", () => {
-  it("pago con la clave como id y apunte como cobro en mano", () => {
+  it("pago con la clave como id; pago y apunte nacen validados con la fecha real", () => {
     const { pago, apunte } = filasCobroManual({
       clave: "11111111-1111-4111-8111-111111111111",
       companyId: "e1",
@@ -100,21 +101,27 @@ describe("cobro manual: filas y historial", () => {
       id: "11111111-1111-4111-8111-111111111111",
       company_id: "e1",
       concept: "Cobro manual · Cuota atrasada · octubre",
-      status: "collected_pending_validation",
+      status: "validated",
       moment: "intermediate",
       method: "bizum",
+      collected_at: AHORA,
+      validated_at: AHORA,
+      validated_by_user_id: "lara",
     });
     expect(apunte).toMatchObject({
       company_id: "e1",
       contract_payment_id: "11111111-1111-4111-8111-111111111111",
       customer_id: "cli",
-      status: "collected",
+      status: "validated",
       method: "bizum",
       collected_by_user_id: "lara",
       collected_at: AHORA,
+      validated_at: AHORA,
+      validated_by_user_id: "lara",
+      settled_at: null,
     });
     const efectivo = filasCobroManual({ clave: "c", companyId: "e1", contractId: "k1", customerId: null, usuarioId: "u", cuando: AHORA, importeCents: 1, metodo: "cash", motivo: "otro", nota: "x" });
-    expect(efectivo.apunte.status).toBe("pending_settlement");
+    expect(efectivo.apunte).toMatchObject({ status: "settled", settled_at: AHORA, validated_at: AHORA });
   });
 
   it("en el historial: sin mes aunque la nota lleve fecha, con quién lo cobró, y suma como cobrado", () => {

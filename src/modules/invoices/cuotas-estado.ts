@@ -20,7 +20,7 @@
  *  · status 'cancelled'                             → Anulada
  */
 
-import { camposApunteAlCobrar } from "@/modules/contracts/cobro-apunte";
+import { camposApunteValidadoPorAdmin } from "@/modules/contracts/cobro-apunte";
 
 export type EstadoCuota =
   | "tadossi"
@@ -28,7 +28,9 @@ export type EstadoCuota =
   | "pendiente"
   | "impagada"
   | "regularizada"
-  | "anulada";
+  | "anulada"
+  /** Lo que la financiera paga a la empresa en un renting (no es una cuota; Mario 2026-12-04). */
+  | "financiera";
 
 export const ETIQUETA_ESTADO_CUOTA: Record<EstadoCuota, string> = {
   tadossi: "Pasada por Tadossi",
@@ -37,6 +39,7 @@ export const ETIQUETA_ESTADO_CUOTA: Record<EstadoCuota, string> = {
   impagada: "Impagada",
   regularizada: "Devuelta, cobrada después",
   anulada: "Anulada",
+  financiera: "Cobrado por financiera",
 };
 
 export interface CuotaGuardada {
@@ -164,12 +167,6 @@ export function transicionCobro(
     metodo: string;
     /** Cuándo se cobró de verdad (ISO); por defecto, ahora. */
     fechaCobro?: string | null;
-    /**
-     * Se crea un apunte NUEVO en la cartera (Mario 2026-12-04): la cuota
-     * queda «cobrada, pendiente de validar», como un cobro en mano, y pasa a
-     * validada cuando se valida el apunte en /wallet (si se rechaza, vuelve).
-     */
-    apunteNuevo?: boolean;
   },
 ): Transicion {
   const desde = estadoCuota(p);
@@ -177,27 +174,20 @@ export function transicionCobro(
   if (!puedeMarcarCobrada(desde)) {
     return { ok: false, error: `Una cuota ${ETIQUETA_ESTADO_CUOTA[desde].toLowerCase()} no se puede marcar como cobrada.` };
   }
+  // Mario 2026-12-04: lo registra la administración → nace VALIDADA con la
+  // fecha real del cobro (no pasa por la validación de /wallet).
   const cobradaEn = args.fechaCobro || args.ahora;
   return {
     ok: true,
     desde,
-    update: args.apunteNuevo
-      ? {
-          status: "collected_pending_validation",
-          collected_at: cobradaEn,
-          collected_by_user_id: args.usuarioId,
-          validated_at: null,
-          validated_by_user_id: null,
-          cobrada_manual_metodo: args.metodo,
-        }
-      : {
-          status: "validated",
-          collected_at: cobradaEn,
-          collected_by_user_id: args.usuarioId,
-          validated_at: args.ahora,
-          validated_by_user_id: args.usuarioId,
-          cobrada_manual_metodo: args.metodo,
-        },
+    update: {
+      status: "validated",
+      collected_at: cobradaEn,
+      collected_by_user_id: args.usuarioId,
+      validated_at: cobradaEn,
+      validated_by_user_id: args.usuarioId,
+      cobrada_manual_metodo: args.metodo,
+    },
   };
 }
 
@@ -217,7 +207,7 @@ export function metodoLlevaApunte(metodo: string): boolean {
  *  · «reutilizar»: tiene apunte pendiente o rechazado (contratos por
  *    transferencia, con su factura): se valida ese mismo.
  *  · «crear»: no tiene apunte vivo y el método es en mano → apunte nuevo,
- *    igual que un cobro en mano (camposApunteAlCobrar).
+ *    ya validado (lo registra la administración: camposApunteValidadoPorAdmin).
  *  · «ninguno»: domiciliación (lo cobra el banco) o el apunte ya tiene dinero.
  */
 export function decidirApunteAlCobrar(
@@ -321,7 +311,9 @@ export interface TotalesHistorial {
 export function totalesHistorial(filas: ReadonlyArray<Pick<FilaHistorial, "estado" | "importe_cents">>): TotalesHistorial {
   const t: TotalesHistorial = { cobrado_cents: 0, pendiente_cents: 0, impagado_cents: 0, impagadas: 0 };
   for (const f of filas) {
-    if (f.estado === "tadossi" || f.estado === "cobrada" || f.estado === "regularizada") t.cobrado_cents += f.importe_cents;
+    if (f.estado === "tadossi" || f.estado === "cobrada" || f.estado === "regularizada" || f.estado === "financiera") {
+      t.cobrado_cents += f.importe_cents;
+    }
     else if (f.estado === "pendiente") t.pendiente_cents += f.importe_cents;
     else if (f.estado === "impagada") {
       t.impagado_cents += f.importe_cents;
@@ -430,8 +422,8 @@ export function instanteCobro(fecha: string, hoy: string, ahoraIso: string): str
 /**
  * Filas de un cobro manual SUELTO (sin cuota): el pago del contrato (con la
  * clave de idempotencia como id: dos clics = un insert) y su apunte de
- * cartera, como un cobro en mano (efectivo → por liquidar; resto → cobrado,
- * pendiente de validar en /wallet).
+ * cartera. Lo registra la administración: los dos nacen YA VALIDADOS con la
+ * fecha real (efectivo → liquidado; resto → confirmado en banco).
  */
 export function filasCobroManual(a: {
   clave: string;
@@ -456,9 +448,11 @@ export function filasCobroManual(a: {
       amount_cents: a.importeCents,
       method: a.metodo,
       moment: "intermediate",
-      status: "collected_pending_validation",
+      status: "validated",
       collected_at: a.cuando,
       collected_by_user_id: a.usuarioId,
+      validated_at: a.cuando,
+      validated_by_user_id: a.usuarioId,
       cobrada_manual_metodo: a.metodo,
       notes: a.nota,
     },
@@ -469,7 +463,7 @@ export function filasCobroManual(a: {
       customer_id: a.customerId,
       concept: concepto,
       amount_cents: a.importeCents,
-      ...camposApunteAlCobrar({ estadoPago: "pending", estadoApunte: null, metodo: a.metodo, usuarioId: a.usuarioId, ahora: a.cuando }),
+      ...camposApunteValidadoPorAdmin({ metodo: a.metodo, usuarioId: a.usuarioId, cuando: a.cuando }),
       notes: a.nota,
     },
   };

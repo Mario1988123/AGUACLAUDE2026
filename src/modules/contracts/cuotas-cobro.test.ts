@@ -30,7 +30,7 @@ function bd(r: (op: Op) => Respuesta | undefined) {
 }
 
 describe("cobrarCuotaNucleo (Mario 2026-12-04)", () => {
-  it("impagada sin apunte cobrada en efectivo: reserva la cuota y crea UN apunte como cobro en mano", async () => {
+  it("impagada sin apunte cobrada en efectivo: reserva la cuota y crea UN apunte ya liquidado", async () => {
     const { db, ops } = bd((op) => {
       if (op.tabla === "contract_payments" && op.tipo === "update" && filtro(op, "eq", "status")) return { data: [{ id: "cp1" }] };
       if (op.tabla === "wallet_entries" && op.tipo === "select") return { data: [] };
@@ -41,7 +41,13 @@ describe("cobrarCuotaNucleo (Mario 2026-12-04)", () => {
     const r = await cobrarCuotaNucleo({ admin: db, companyId: "e1", usuarioId: "lara", p: IMPAGADA, metodo: "cash", ahora: AHORA });
     expect(r).toMatchObject({ ok: true, apunte: "crear", walletEntryId: "w1", desde: "impagada" });
     const reserva = ops.find((o) => o.tabla === "contract_payments" && o.tipo === "update" && filtro(o, "eq", "status") === "rejected");
-    expect(reserva?.datos).toMatchObject({ status: "collected_pending_validation", cobrada_manual_metodo: "cash", collected_by_user_id: "lara" });
+    expect(reserva?.datos).toMatchObject({
+      status: "validated",
+      cobrada_manual_metodo: "cash",
+      collected_by_user_id: "lara",
+      validated_by_user_id: "lara",
+      validated_at: AHORA,
+    });
     expect(filtro(reserva!, "eq", "company_id")).toBe("e1");
     const inserts = ops.filter((o) => o.tabla === "wallet_entries" && o.tipo === "insert");
     expect(inserts).toHaveLength(1);
@@ -51,7 +57,10 @@ describe("cobrarCuotaNucleo (Mario 2026-12-04)", () => {
       customer_id: "cli",
       amount_cents: 3290,
       method: "cash",
-      status: "pending_settlement",
+      status: "settled",
+      settled_at: AHORA,
+      validated_at: AHORA,
+      validated_by_user_id: "lara",
     });
     const enlace = ops.find((o) => o.tabla === "contract_payments" && o.tipo === "update" && (o.datos as { wallet_entry_id?: string }).wallet_entry_id);
     expect(enlace?.datos).toEqual({ wallet_entry_id: "w1" });
@@ -78,7 +87,8 @@ describe("cobrarCuotaNucleo (Mario 2026-12-04)", () => {
     expect(r).toMatchObject({ ok: true, walletEntryId: "w0" });
     expect(ops.some((o) => o.tabla === "wallet_entries" && o.tipo === "insert")).toBe(false);
     const upd = ops.find((o) => o.tabla === "wallet_entries" && o.tipo === "update");
-    expect(upd?.datos).toMatchObject({ status: "collected", method: "card" });
+    expect(upd?.datos).toMatchObject({ status: "validated", method: "card", validated_by_user_id: "lara" });
+    expect(filtro(upd!, "eq", "status")).toBe("pending");
   });
 
   it("si no se puede crear el apunte, la cuota vuelve a como estaba", async () => {
@@ -93,7 +103,7 @@ describe("cobrarCuotaNucleo (Mario 2026-12-04)", () => {
     ).rejects.toThrow(/queda como estaba/);
     const vuelta = ops.filter((o) => o.tabla === "contract_payments" && o.tipo === "update").at(-1)!;
     expect(vuelta.datos).toMatchObject({ status: "rejected", cobrada_manual_metodo: null });
-    expect(filtro(vuelta, "eq", "status")).toBe("collected_pending_validation");
+    expect(filtro(vuelta, "eq", "status")).toBe("validated");
   });
 
   it("apunte rechazado (contrato por transferencia): se valida ese, sin apunte nuevo", async () => {
@@ -109,6 +119,23 @@ describe("cobrarCuotaNucleo (Mario 2026-12-04)", () => {
     expect(ops.some((o) => o.tabla === "wallet_entries" && o.tipo === "insert")).toBe(false);
     const cp = ops.find((o) => o.tabla === "contract_payments" && o.tipo === "update");
     expect(cp?.datos).toMatchObject({ status: "validated" });
+  });
+
+  it("con fecha de cobro atrasada, la cuota y el apunte llevan esa fecha (no la de hoy)", async () => {
+    const FECHA = "2026-12-20T12:00:00.000Z";
+    const { db, ops } = bd((op) => {
+      if (op.tabla === "contract_payments" && op.tipo === "update") return { data: [{ id: "cp1" }] };
+      if (op.tabla === "wallet_entries" && op.tipo === "select") return { data: [] };
+      if (op.tabla === "contracts") return { data: { customer_id: "cli" } };
+      if (op.tabla === "wallet_entries" && op.tipo === "insert") return { data: { id: "w2" } };
+      return undefined;
+    });
+    const r = await cobrarCuotaNucleo({ admin: db, companyId: "e1", usuarioId: "lara", p: IMPAGADA, metodo: "transfer", ahora: AHORA, fechaCobro: FECHA });
+    expect(r.ok).toBe(true);
+    const ins = ops.find((o) => o.tabla === "wallet_entries" && o.tipo === "insert")!;
+    expect(ins.datos).toMatchObject({ status: "validated", collected_at: FECHA, validated_at: FECHA, settled_at: null });
+    const reserva = ops.find((o) => o.tabla === "contract_payments" && o.tipo === "update")!;
+    expect(reserva.datos).toMatchObject({ status: "validated", collected_at: FECHA, validated_at: FECHA });
   });
 
   it("domiciliación (nuevo cargo): sin apunte de cartera", async () => {

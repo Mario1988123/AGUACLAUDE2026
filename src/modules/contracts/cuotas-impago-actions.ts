@@ -163,10 +163,7 @@ export async function marcarCuotaCobradaAction(input: { paymentId: string; metod
     if (r.apunte === "reutilizar") revalidatePath("/facturas");
     return {
       ok: true,
-      estado: estadoCuota({
-        status: r.apunte === "crear" ? "collected_pending_validation" : "validated",
-        impagada_at: p.impagada_at,
-      }),
+      estado: estadoCuota({ status: "validated", impagada_at: p.impagada_at }),
     };
   } catch (e) {
     return { ok: false, error: toActionError(e) };
@@ -178,7 +175,9 @@ export async function marcarCuotaCobradaAction(input: { paymentId: string; metod
  * admin de empresa. Importe, fecha, método (efectivo, tarjeta, bizum o
  * transferencia) y concepto; opcionalmente vinculado a una cuota impagada o
  * pendiente, que pasa a cobrada (sin duplicar: es el mismo camino que
- * «Marcar cobrada»). Siempre deja su apunte en la cartera y un evento.
+ * «Marcar cobrada»). Siempre deja su apunte en la cartera y un evento. El
+ * pago y el apunte nacen YA VALIDADOS con la fecha real (Mario 2026-12-04:
+ * lo registra la administración, no hay nada que validar después).
  *
  * Dos clics = un cobro: el suelo usa la clave de idempotencia del formulario
  * como id del pago (un segundo insert choca con la clave primaria); el
@@ -323,6 +322,46 @@ export async function registrarCobroManualAction(input: {
     revalidar(contractId);
     revalidatePath("/wallet");
     return { ok: true, repetido: false };
+  } catch (e) {
+    return { ok: false, error: toActionError(e) };
+  }
+}
+
+/**
+ * «Registrar cobro de la financiera» (Mario 2026-12-04): lo que la financiera
+ * paga a la empresa en un renting. Solo admin de empresa. Queda en el
+ * historial de pagos como «Cobrado por financiera» (ya validado), con evento
+ * en `events`. Dos clics = uno (registrarCobroFinancieraNucleo).
+ */
+export async function registrarCobroFinancieraAction(input: {
+  contractId: string;
+  importeCents: number;
+  fecha: string;
+  reservaPendiente?: boolean;
+}): Promise<{ ok: true; repetido: boolean } | { ok: false; error: string }> {
+  try {
+    const { session, companyId } = await sesionAdmin();
+    const { validarCobroFinanciera } = await import("./cobro-financiera");
+    const { registrarCobroFinancieraNucleo } = await import("./cobro-financiera-servidor");
+    const hoy = madridDateKey(new Date());
+    const v = validarCobroFinanciera(input ?? {}, hoy);
+    if (!v.ok) return { ok: false, error: v.error };
+    const contractId = String(input?.contractId ?? "");
+    if (!UUID.test(contractId)) return { ok: false, error: "Contrato no válido" };
+    const r = await registrarCobroFinancieraNucleo({
+      admin: createAdminClient() as Admin,
+      companyId,
+      contractId,
+      usuarioId: session.user_id,
+      importeCents: v.importeCents,
+      fecha: v.fecha,
+      cuando: instanteCobro(v.fecha, hoy, new Date().toISOString()),
+      reservaPendiente: v.reservaPendiente,
+    });
+    if (!r.ok) return r;
+    revalidar(contractId);
+    revalidatePath("/wallet/financieras");
+    return r;
   } catch (e) {
     return { ok: false, error: toActionError(e) };
   }
