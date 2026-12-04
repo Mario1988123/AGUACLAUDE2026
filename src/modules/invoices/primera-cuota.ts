@@ -14,18 +14,22 @@
  * si lo cubre entero, no se genera. Otros meses y contratos sin «1ª cuota»
  * no cambian.
  *
- * Inicio después del día 15 (Mario 2026-12-04): AL FIRMAR se elige si la
- * primera cuota es de ese mes (lo de siempre) o del mes siguiente
- * (`contracts.primera_cuota_mes_siguiente`). Con «mes siguiente»:
- *  - el mes de inicio no se cobra (la cuota empieza el mes siguiente);
- *  - la «1ª cuota» cobrada al firmar paga el MES SIGUIENTE al de inicio, y es
- *    ese mes el que se descuenta.
- * Con «este mes» (Mario 2026-12-04, «el dinero tiene que cuadrar»): el mes
- * de inicio se cobra en PARTE PROPORCIONAL (del día de inicio a fin de mes),
+ * Regla definitiva (Mario 2026-12-04):
+ *  - Inicio el DÍA 1: no se pregunta nada; se cobra el mes entero.
+ *  - Inicio cualquier otro día (2 al 31): AL FIRMAR se elige «este mes» o
+ *    «el mes siguiente» (`contracts.primera_cuota_mes_siguiente`).
+ * Con «este mes» («el dinero tiene que cuadrar»): el mes de inicio se cobra
+ * en PARTE PROPORCIONAL (del día de inicio a fin de mes, ambos incluidos),
  * la «1ª cuota» se descuenta de ese prorrateo y lo que sobre, del mes
  * siguiente (`cuotaPendienteTrasPrimeraCuota`).
- * Si la fecha de inicio acaba siendo del 1 al 15, la marca no se aplica y
- * nada de esto cambia (cuota completa del mes de inicio).
+ * Con «mes siguiente»:
+ *  - los días del mes de inicio son de cortesía (no se cobran);
+ *  - la «1ª cuota» cobrada al firmar paga el MES SIGUIENTE, y es ese mes el
+ *    que se descuenta;
+ *  - el CONTRATO EMPIEZA el día 1 del mes siguiente a efectos de duración,
+ *    permanencia y fin (`inicioContractual`); la instalación sigue siendo el
+ *    día que fue (`service_start_date` no se toca).
+ * Si la fecha de inicio acaba siendo el día 1, la marca no se aplica.
  *
  * Lógica pura, sin BD.
  */
@@ -42,9 +46,6 @@ export function mesDeFecha(fecha: string | null | undefined): string | null {
   return m ? `${m[1]}-${m[2]}` : null;
 }
 
-/** Último día del mes que aún cuenta como «primera quincena» (igual que DIA_CORTE_PRORRATA). */
-export const DIA_CORTE_PRIMERA_CUOTA = 15;
-
 /** Día del mes (1–31) de una fecha "AAAA-MM-DD…" que exista; null si no. */
 export function diaDeFecha(fecha: string | null | undefined): number | null {
   if (typeof fecha !== "string") return null;
@@ -58,13 +59,13 @@ export function diaDeFecha(fecha: string | null | undefined): number | null {
   return dia >= 1 && dia <= ultimo ? dia : null;
 }
 
-/** Se puede elegir el mes de la 1ª cuota solo si el contrato empieza después del día 15. */
+/** Se elige el mes de la 1ª cuota siempre que el contrato NO empiece el día 1 (Mario 2026-12-04). */
 export function puedeElegirMesPrimeraCuota(fechaInicio: string | null | undefined): boolean {
   const d = diaDeFecha(fechaInicio);
-  return d !== null && d > DIA_CORTE_PRIMERA_CUOTA;
+  return d !== null && d !== 1;
 }
 
-/** Valor a guardar en `contracts.primera_cuota_mes_siguiente`: solo true si se eligió Y empieza después del 15. */
+/** Valor a guardar en `contracts.primera_cuota_mes_siguiente`: solo true si se eligió Y no empieza el día 1. */
 export function primeraCuotaMesSiguienteAGuardar(fechaInicio: string | null | undefined, elegido: boolean): boolean {
   return elegido === true && puedeElegirMesPrimeraCuota(fechaInicio);
 }
@@ -78,7 +79,7 @@ export function mesSiguienteDe(mes: string): string {
 
 /**
  * Mes ("AAAA-MM") al que corresponde la 1ª cuota: el de inicio, o el siguiente
- * si se eligió así al firmar y empieza después del 15. Null sin fecha de inicio.
+ * si se eligió así al firmar y no empieza el día 1. Null sin fecha de inicio.
  */
 export function mesDeLaPrimeraCuota(
   serviceStartDate: string | null | undefined,
@@ -111,7 +112,7 @@ export const PRORRATEO_MES_INICIO_DESDE = "2026-12";
 export interface ProrrateoMesInicio {
   /** "AAAA-MM" del mes de inicio. */
   mes: string;
-  /** Día de inicio (16–31) y último día del mes, ambos incluidos. */
+  /** Día de inicio (2–31) y último día del mes, ambos incluidos. */
   diaDesde: number;
   diaHasta: number;
   /** Días cobrados (diaHasta − diaDesde + 1) y días del mes. */
@@ -122,12 +123,11 @@ export interface ProrrateoMesInicio {
 }
 
 /**
- * Inicio después del día 15 con «1ª cuota este mes» (lo que queda si no se
- * eligió «el mes siguiente»): el mes de inicio se cobra en PARTE
- * PROPORCIONAL, del día de inicio al último del mes, ambos incluidos.
- * Null en cualquier otro caso (inicio del 1 al 15, «mes siguiente», sin
- * fecha válida, sin cuota o mes de inicio anterior a
- * PRORRATEO_MES_INICIO_DESDE): esos casos no cambian.
+ * Inicio del 2 al 31 con «1ª cuota este mes» (lo que queda si no se eligió
+ * «el mes siguiente»): el mes de inicio se cobra en PARTE PROPORCIONAL, del
+ * día de inicio al último del mes, ambos incluidos.
+ * Null en cualquier otro caso (inicio el día 1, «mes siguiente», sin fecha
+ * válida, sin cuota o mes de inicio anterior a PRORRATEO_MES_INICIO_DESDE).
  */
 export function prorrateoMesInicio(
   serviceStartDate: string | null | undefined,
@@ -182,9 +182,10 @@ export function textosCuotaMes(args: {
 
 /**
  * Importe del mes ANTES de descontar la «1ª cuota»:
- *  - mes de inicio con «mes siguiente» → 0 (no se cobra);
- *  - mes de inicio después del 15 con «este mes» → parte proporcional;
- *  - cualquier otro mes (y el de inicio del 1 al 15) → cuota completa.
+ *  - mes de inicio (no el día 1) con «mes siguiente» → 0 (días de cortesía);
+ *  - mes de inicio (no el día 1) con «este mes» → parte proporcional (desde
+ *    PRORRATEO_MES_INICIO_DESDE; antes, cuota completa como siempre);
+ *  - cualquier otro mes (y el de inicio el día 1) → cuota completa.
  */
 export function importeBrutoMes(args: {
   monthLabel: string;
@@ -260,6 +261,35 @@ export function nombreMesConAnyo(mes: string): string {
 }
 
 /**
+ * Inicio CONTRACTUAL ("AAAA-MM-DD"): desde cuándo cuentan la duración, la
+ * permanencia y el fin del contrato (Mario 2026-12-04). Con «mes siguiente»
+ * (y sin empezar el día 1) es el día 1 del mes siguiente al de inicio; en
+ * cualquier otro caso, la propia fecha de inicio. Null si no es válida.
+ *
+ * [decide] Se deriva de (fecha de inicio + elección) en vez de escribirlo en
+ * `billing_starts_at`: esa columna es de los contratos heredados y el cron la
+ * usa como freno; duplicarlo obligaría a reescribirla cada vez que cambian la
+ * fecha acordada, la de instalación o la elección, y se desincronizaría.
+ */
+export function inicioContractual(
+  fechaInicio: string | null | undefined,
+  primeraCuotaMesSiguiente: boolean | null | undefined,
+): string | null {
+  if (diaDeFecha(fechaInicio) === null) return null;
+  const f = fechaInicio!.slice(0, 10);
+  if (primeraCuotaMesSiguiente === true && puedeElegirMesPrimeraCuota(f)) {
+    return `${mesSiguienteDe(f.slice(0, 7))}-01`;
+  }
+  return f;
+}
+
+/** «1 de enero de 2027» de un "AAAA-MM-DD". */
+export function fechaLargaCuota(fecha: string): string {
+  const n = MESES_NOMBRE[Number(fecha.slice(5, 7)) - 1];
+  return n ? `${Number(fecha.slice(8, 10))} de ${n} de ${fecha.slice(0, 4)}` : fecha;
+}
+
+/**
  * Fecha con la que el generador de cuotas decide: `service_start_date` si ya
  * la tiene (es la que lee create-core); si no, la acordada (al instalar,
  * service_start_date = acordada).
@@ -292,7 +322,7 @@ export type EstadoCambioPrimeraCuota =
  * aplicará la elección nueva. En cuanto uno de los dos la tiene, se bloquea.
  *
  * Solo administración (company_admin o superadmin), contratos con cuota
- * mensual que empiezan después del 15 y que no estén cancelados ni terminados.
+ * mensual que no empiezan el día 1 y que no estén cancelados ni terminados.
  */
 export function estadoCambioPrimeraCuota(args: {
   fechaInicio: string | null | undefined;
@@ -314,7 +344,7 @@ export function estadoCambioPrimeraCuota(args: {
   if (args.status === "cancelled") return no("El contrato está cancelado.");
   if (args.status === "completed") return no("El contrato está terminado.");
   if (!puedeElegirMesPrimeraCuota(args.fechaInicio)) {
-    return no("Empieza entre el día 1 y el 15: la primera cuota es siempre la de ese mes.");
+    return no("Empieza el día 1: se cobra el mes entero, no hay nada que elegir.");
   }
   const mesInicio = mesDeFecha(args.fechaInicio)!;
   const mesSig = mesSiguienteDe(mesInicio);

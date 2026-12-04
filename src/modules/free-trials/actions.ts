@@ -945,7 +945,7 @@ export async function acceptFreeTrialAction(input: {
   /**
    * 1ª cuota «el mes siguiente» (Mario 2026-12-04): solo vale en alquiler o
    * renting, si el equipo de la prueba se queda (el contrato empieza al
-   * firmar) y hoy es después del día 15. Por defecto, «este mes».
+   * firmar) y hoy no es día 1. Por defecto, «este mes».
    */
   primera_cuota_mes_siguiente?: boolean;
 }): Promise<
@@ -1221,8 +1221,8 @@ export async function acceptFreeTrialAction(input: {
     // Con el equipo de la prueba el contrato se activa al firmar con inicio
     // ese día (contrato-de-prueba.ts): la elección se toma con la fecha de hoy.
     // Si cambia de equipo, el inicio es el de la instalación nueva y se elige
-    // al firmar, con la fecha de inicio. Si se firma otro día del 1 al 15, el
-    // generador la ignora (mesDeLaPrimeraCuota).
+    // al firmar, con la fecha de inicio. Si se firma un día 1, el generador la
+    // ignora (mesDeLaPrimeraCuota).
     const primeraCuotaMesSiguiente =
       ["rental", "renting"].includes(planType) &&
       destino !== "cambiar" &&

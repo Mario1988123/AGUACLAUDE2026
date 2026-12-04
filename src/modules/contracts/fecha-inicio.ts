@@ -35,9 +35,6 @@ const MESES = [
   "diciembre",
 ];
 
-/** Último día del mes que aún cuenta como «primera quincena» (regla recomendada). */
-export const DIA_CORTE_PRORRATA = 15;
-
 const RE_FECHA = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 /** «AAAA-MM-DD» de un día que existe en el calendario; si no, null. */
@@ -58,20 +55,20 @@ function diasDelMes(anyo: number, mes: number): number {
   return new Date(Date.UTC(anyo, mes, 0)).getUTCDate();
 }
 
-export type ModoSugerencia = "mes_completo" | "proporcional" | "mes_siguiente";
+export type ModoSugerencia = "mes_completo" | "a_elegir";
 
 export type SugerenciaFechaInicio = {
   modo: ModoSugerencia;
   /** Día del mes en que empieza (1–31). */
   dia: number;
-  /** Días que se cobrarían del primer mes (del día de inicio al último, ambos incluidos); 0 si empieza el mes siguiente. */
+  /** Días del mes de inicio que se cobrarían con «este mes» (del día de inicio al último, ambos incluidos). */
   diasCobrados: number;
   /** Días que tiene el mes de inicio. */
   diasDelMes: number;
-  /** Mes (1–12) y año desde el que se recomienda la primera cuota. */
+  /** Mes (1–12) y año de la primera cuota ENTERA: el de inicio si empieza el 1; si no, el siguiente. */
   mesCuota: number;
   anyoCuota: number;
-  /** Frase lista para enseñar: «Empieza el 3: se recomienda…». */
+  /** Frase lista para enseñar: «Empieza el 3: …». */
   texto: string;
 };
 
@@ -81,11 +78,12 @@ function nombreMes(mes: number, anyo: number, anyoReferencia: number): string {
 }
 
 /**
- * Sugerencia (NO se impone ni genera cobros) para la primera cuota según la
- * fecha de inicio:
- *  - día 1: el mes se cobra completo;
- *  - del 2 al 15: parte proporcional del mes (días del inicio a fin de mes);
- *  - después del 15: la cuota empieza el mes siguiente.
+ * Qué pasa con la primera cuota según la fecha de inicio (regla de Mario
+ * 2026-12-04, la misma que aplica el cron en invoices/primera-cuota.ts):
+ *  - día 1: el mes se cobra entero, no se pregunta nada;
+ *  - cualquier otro día: se elige con el cliente «este mes» (parte
+ *    proporcional) o «el mes siguiente» (días de cortesía y el contrato
+ *    empieza el día 1 del mes siguiente).
  * Devuelve null si la fecha no es válida.
  */
 export function sugerenciaFechaInicio(fecha: string | null | undefined): SugerenciaFechaInicio | null {
@@ -104,31 +102,20 @@ export function sugerenciaFechaInicio(fecha: string | null | undefined): Sugeren
       diasDelMes: total,
       mesCuota: mes,
       anyoCuota: anyo,
-      texto: `Empieza el 1: se recomienda cobrar ${MESES[mes - 1]} completo.`,
+      texto: `Empieza el 1: se cobra ${MESES[mes - 1]} entero.`,
     };
   }
-  if (dia <= DIA_CORTE_PRORRATA) {
-    const dias = total - dia + 1;
-    return {
-      modo: "proporcional",
-      dia,
-      diasCobrados: dias,
-      diasDelMes: total,
-      mesCuota: mes,
-      anyoCuota: anyo,
-      texto: `Empieza el ${dia}: se recomienda cobrar la parte proporcional de ${MESES[mes - 1]} (${dias} ${dias === 1 ? "día" : "días"}).`,
-    };
-  }
+  const dias = total - dia + 1;
   const mesSig = mes === 12 ? 1 : mes + 1;
   const anyoSig = mes === 12 ? anyo + 1 : anyo;
   return {
-    modo: "mes_siguiente",
+    modo: "a_elegir",
     dia,
-    diasCobrados: 0,
+    diasCobrados: dias,
     diasDelMes: total,
     mesCuota: mesSig,
     anyoCuota: anyoSig,
-    texto: `Empieza el ${dia}: se recomienda empezar la cuota en ${nombreMes(mesSig, anyoSig, anyo)}.`,
+    texto: `Empieza el ${dia}: se elige con el cliente cobrar la parte proporcional de ${MESES[mes - 1]} (${dias} ${dias === 1 ? "día" : "días"}) o empezar la cuota entera en ${nombreMes(mesSig, anyoSig, anyo)}.`,
   };
 }
 

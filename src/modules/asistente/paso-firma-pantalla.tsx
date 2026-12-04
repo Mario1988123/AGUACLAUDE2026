@@ -431,7 +431,7 @@ export function PasoFirma({
     error: string | null;
     /** No se pudo guardar (p. ej. migración sin aplicar): se avisa, no se rompe. */
     aviso: string | null;
-    /** Elección «1ª cuota este mes / el siguiente» (solo alquiler/renting; se ve si empieza después del 15). */
+    /** Elección «1ª cuota este mes / el siguiente» (solo alquiler/renting; se ve si no empieza el día 1). */
     primeraCuota?: { mesSiguiente: boolean; onChange: (v: boolean) => void };
   };
   /** Fase 14 (17.2): elección controlada por el hook (se guarda al firmar). */

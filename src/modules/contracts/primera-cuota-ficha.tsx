@@ -1,7 +1,7 @@
 "use client";
 
-// Ficha del contrato firmado: de qué mes es la 1ª cuota (inicio después del
-// 15) y, para administración, cambiarlo mientras el mes de inicio y el
+// Ficha del contrato firmado: de qué mes es la 1ª cuota (inicio que no es el
+// día 1) y, para administración, cambiarlo mientras el mes de inicio y el
 // siguiente no tengan cuota generada (Mario 2026-12-04).
 
 import { useState, useTransition } from "react";
@@ -9,8 +9,8 @@ import { useRouter } from "next/navigation";
 import { Lock, Save } from "lucide-react";
 import { Button } from "@/shared/ui/button";
 import { notify } from "@/shared/hooks/use-toast";
-import { mesDeFecha, mesSiguienteDe, nombreMesConAnyo, prorrateoMesInicio } from "@/modules/invoices/primera-cuota";
-import { EleccionPrimeraCuota } from "./fecha-inicio-ui";
+import { mesDeFecha } from "@/modules/invoices/primera-cuota";
+import { EleccionPrimeraCuota, textosPrimeraCuota } from "./fecha-inicio-ui";
 import { cambiarPrimeraCuotaContratoSafeAction } from "./primera-cuota-actions";
 
 export function PrimeraCuotaContratoFicha({
@@ -30,10 +30,8 @@ export function PrimeraCuotaContratoFicha({
   const [editando, setEditando] = useState(false);
   const [valor, setValor] = useState(mesSiguiente);
   const [pending, startTransition] = useTransition();
-  const mesInicio = mesDeFecha(fechaInicio);
-  if (!mesInicio) return null;
-  const mesSig = mesSiguienteDe(mesInicio);
-  const prorrateo = prorrateoMesInicio(fechaInicio, false, 1);
+  const textos = mesDeFecha(fechaInicio) ? textosPrimeraCuota(fechaInicio) : null;
+  if (!textos) return null;
 
   function guardar() {
     startTransition(async () => {
@@ -59,7 +57,8 @@ export function PrimeraCuotaContratoFicha({
           disabled={pending}
         />
         <p className="text-xs text-muted-foreground">
-          No genera ni anula cobros: la cuota de cada mes se calculará con la elección nueva.
+          No genera ni anula cobros: la cuota de cada mes, y la fecha desde la que cuenta el contrato, se
+          calcularán con la elección nueva.
         </p>
         <div className="flex flex-wrap justify-end gap-2">
           <Button
@@ -87,11 +86,7 @@ export function PrimeraCuotaContratoFicha({
       <div className="flex flex-wrap items-center gap-x-2">
         <span>
           <strong>Primera cuota:</strong>{" "}
-          {mesSiguiente
-            ? `del mes siguiente (${nombreMesConAnyo(mesSig)}); ${nombreMesConAnyo(mesInicio)} no se cobra.`
-            : `de este mes (${nombreMesConAnyo(mesInicio)})${
-                prorrateo ? `, en parte proporcional (del ${prorrateo.diaDesde} al ${prorrateo.diaHasta})` : ""
-              }.`}
+          {mesSiguiente ? textos.mesSiguiente : textos.esteMes}
         </span>
         {cambio.puede && (
           <button

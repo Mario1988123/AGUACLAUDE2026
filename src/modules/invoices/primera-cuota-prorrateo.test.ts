@@ -7,7 +7,9 @@ import {
   cuotaPendienteTrasPrimeraCuota,
   estadoCambioPrimeraCuota,
   importeBrutoMes,
+  inicioContractual,
   mesSiguienteDe,
+  puedeElegirMesPrimeraCuota,
   prorrateoMesInicio,
   textosCuotaMes,
 } from "./primera-cuota";
@@ -18,10 +20,11 @@ import {
   periodoDeConceptoCuota,
 } from "./cuotas-logica";
 import { registrarCuotaMensualContrato } from "./create-core";
+import { finPermanencia } from "@/modules/contracts/fin-permanencia";
 
 /**
- * Prorrateo del mes de inicio (Mario 2026-12-04): inicio después del 15 con
- * «1ª cuota este mes» → cuota × (días del inicio a fin de mes) / días del mes,
+ * Prorrateo del mes de inicio (regla definitiva de Mario, 2026-12-04): inicio
+ * cualquier día salvo el 1 con «1ª cuota este mes» → cuota × (días del inicio a fin de mes) / días del mes,
  * redondeado a céntimos (mitad lejos del cero, como importes.ts).
  */
 
@@ -38,16 +41,21 @@ const pend = (mes: string, inicio: string, primera: number, mesSiguiente = false
 describe("prorrateoMesInicio: importes", () => {
   it.each([
     // [inicio, días cobrados, días del mes, importe]
+    ["2026-12-02", 30, 31, 2903], // 3000 × 30/31 = 2903,23
+    ["2026-12-10", 22, 31, 2129], // 2129,03
+    ["2026-12-15", 17, 31, 1645], // 1645,16 (sin umbral del 15)
     ["2026-12-16", 16, 31, 1548], // 3000 × 16/31 = 1548,39
     ["2026-12-20", 12, 31, 1161], // 1161,29
     ["2026-12-31", 1, 31, 97], // 96,77
     ["2027-04-16", 15, 30, 1500], // mes de 30 días
     ["2027-04-20", 11, 30, 1100],
     ["2027-04-30", 1, 30, 100],
-    ["2027-02-16", 13, 28, 1393], // febrero de 28: 1392,86
+    ["2027-02-02", 27, 28, 2893], // febrero de 28: 2892,86
+    ["2027-02-16", 13, 28, 1393], // 1392,86
     ["2027-02-20", 9, 28, 964], // 964,29
     ["2027-02-28", 1, 28, 107], // 107,14
-    ["2028-02-16", 14, 29, 1448], // febrero bisiesto: 1448,28
+    ["2028-02-02", 28, 29, 2897], // febrero bisiesto: 2896,55
+    ["2028-02-16", 14, 29, 1448], // 1448,28
     ["2028-02-20", 10, 29, 1034], // 1034,48
     ["2028-02-29", 1, 29, 103], // 103,45
   ])("inicio %s → %i de %i días = %i céntimos", (inicio, dias, diasMes, importe) => {
@@ -59,9 +67,9 @@ describe("prorrateoMesInicio: importes", () => {
     expect(prorrateoMesInicio("2026-12-20", false, 3290)!.importeCents).toBe(1274);
   });
 
-  it("no hay prorrateo del 1 al 15, con «mes siguiente», sin fecha o antes de diciembre de 2026", () => {
-    expect(prorrateoMesInicio("2026-12-15", false, CUOTA)).toBeNull();
+  it("no hay prorrateo el día 1, con «mes siguiente», sin fecha o antes de diciembre de 2026", () => {
     expect(prorrateoMesInicio("2026-12-01", false, CUOTA)).toBeNull();
+    expect(prorrateoMesInicio("2026-12-10", true, CUOTA)).toBeNull();
     expect(prorrateoMesInicio("2026-12-20", true, CUOTA)).toBeNull();
     expect(prorrateoMesInicio(null, false, CUOTA)).toBeNull();
     expect(prorrateoMesInicio("2026-11-20", false, CUOTA)).toBeNull();
@@ -73,7 +81,17 @@ describe("prorrateoMesInicio: importes", () => {
     expect(b("2026-12", "2026-12-20")).toBe(1161);
     expect(b("2027-01", "2026-12-20")).toBe(CUOTA);
     expect(b("2026-12", "2026-12-20", true)).toBe(0);
-    expect(b("2026-12", "2026-12-10")).toBe(CUOTA); // del 1 al 15: como siempre
+    expect(b("2026-12", "2026-12-10")).toBe(2129); // ya sin umbral del 15
+    expect(b("2026-12", "2026-12-10", true)).toBe(0);
+    expect(b("2026-12", "2026-12-01")).toBe(CUOTA); // día 1: mes entero
+    expect(b("2026-12", "2026-12-01", true)).toBe(CUOTA); // día 1: la marca no se aplica
+  });
+
+  it("solo se elige si no empieza el día 1 (del 2 al 31)", () => {
+    expect(puedeElegirMesPrimeraCuota("2026-12-01")).toBe(false);
+    for (const d of ["02", "10", "15", "16", "31"]) expect(puedeElegirMesPrimeraCuota(`2026-12-${d}`)).toBe(true);
+    expect(puedeElegirMesPrimeraCuota("2027-02-29")).toBe(false); // no existe
+    expect(puedeElegirMesPrimeraCuota(null)).toBe(false);
   });
 });
 
@@ -114,7 +132,18 @@ describe("1ª cuota cobrada al firmar frente al prorrateo", () => {
   });
 
   it("año completo: lo cobrado (1ª cuota + cuotas) = prorrateo + 11 cuotas, en todos los casos", () => {
-    for (const inicio of ["2026-12-16", "2026-12-20", "2026-12-31", "2027-02-20", "2028-02-29", "2027-04-16"]) {
+    for (const inicio of [
+      "2026-12-02",
+      "2026-12-10",
+      "2026-12-15",
+      "2026-12-16",
+      "2026-12-20",
+      "2026-12-31",
+      "2027-02-02",
+      "2027-02-20",
+      "2028-02-29",
+      "2027-04-16",
+    ]) {
       const prorr = prorrateoMesInicio(inicio, false, CUOTA)!.importeCents;
       for (const primera of [0, 500, prorr, CUOTA, 5000]) {
         let mes = inicio.slice(0, 7);
@@ -128,28 +157,39 @@ describe("1ª cuota cobrada al firmar frente al prorrateo", () => {
     }
   });
 
-  it("«mes siguiente» no cambia: mes de inicio a 0 y 12 cuotas completas desde el siguiente", () => {
-    for (const primera of [0, 2000, CUOTA]) {
-      expect(pend("2026-12", "2026-12-20", primera, true)).toBe(0);
-      let mes = "2027-01";
-      let total = primera;
-      for (let i = 0; i < 12; i++) {
-        total += pend(mes, "2026-12-20", primera, true);
-        mes = mesSiguienteDe(mes);
+  it("«mes siguiente» (cualquier día del 2 al 31): mes de inicio a 0 y 12 cuotas enteras desde el siguiente", () => {
+    for (const inicio of ["2026-12-02", "2026-12-10", "2026-12-20", "2026-12-31"]) {
+      for (const primera of [0, 2000, CUOTA]) {
+        expect(pend("2026-12", inicio, primera, true)).toBe(0);
+        let mes = "2027-01";
+        let total = primera;
+        for (let i = 0; i < 12; i++) {
+          total += pend(mes, inicio, primera, true);
+          mes = mesSiguienteDe(mes);
+        }
+        expect(total, `${inicio} con 1ª cuota ${primera}`).toBe(12 * CUOTA);
       }
-      expect(total).toBe(12 * CUOTA);
     }
   });
 
-  it("inicio del 1 al 15 no cambia: mes de inicio completo menos la 1ª cuota", () => {
+  it("inicio el día 1: mes entero menos la 1ª cuota, con o sin la marca", () => {
+    for (const ms of [false, true]) {
+      expect(pend("2026-12", "2026-12-01", CUOTA, ms)).toBe(0);
+      expect(pend("2026-12", "2026-12-01", 0, ms)).toBe(CUOTA);
+      expect(pend("2027-01", "2026-12-01", CUOTA, ms)).toBe(CUOTA);
+    }
+  });
+
+  it("inicio el 10 con «este mes» (antes del cambio no se cobraba diciembre): prorrateo de 22 días", () => {
+    expect(pend("2026-12", "2026-12-10", 0)).toBe(2129);
     expect(pend("2026-12", "2026-12-10", CUOTA)).toBe(0);
-    expect(pend("2026-12", "2026-12-10", 0)).toBe(CUOTA);
-    expect(pend("2027-01", "2026-12-10", CUOTA)).toBe(CUOTA);
+    expect(pend("2027-01", "2026-12-10", CUOTA)).toBe(2129); // 3000 − (3000 − 2129)
   });
 
   it("contratos que empezaron antes de diciembre de 2026: regla anterior", () => {
     expect(pend("2026-11", "2026-11-20", CUOTA)).toBe(0);
     expect(pend("2026-12", "2026-11-20", CUOTA)).toBe(CUOTA);
+    expect(pend("2026-11", "2026-11-10", 0)).toBe(CUOTA);
   });
 });
 
@@ -167,10 +207,23 @@ describe("cron: el mes de inicio prorrateado se genera una vez", () => {
     expect(contratoFacturableEnMes(c("2026-12-20"), "2027-01", "2027-01", "2027-01-01")).toBe(true);
   });
 
-  it("«mes siguiente» y del 1 al 15: el mes de inicio sigue sin generarse (como siempre)", () => {
-    expect(contratoFacturableEnMes(c("2026-12-20", true), "2026-12", "2026-12", "2026-12-28")).toBe(false);
-    expect(contratoFacturableEnMes(c("2026-12-10"), "2026-12", "2026-12", "2026-12-28")).toBe(false);
+  it("inicio del 2 al 15 con «este mes»: también se genera el prorrateo (sin umbral del 15)", () => {
+    expect(contratoFacturableEnMes(c("2026-12-10"), "2026-12", "2026-12", "2026-12-09")).toBe(false);
+    expect(contratoFacturableEnMes(c("2026-12-10"), "2026-12", "2026-12", "2026-12-10")).toBe(true);
+    expect(contratoFacturableEnMes(c("2026-12-02"), "2026-12", "2026-12", "2026-12-28")).toBe(true);
+  });
+
+  it("«mes siguiente»: el mes de inicio no se genera; el siguiente, desde su día 1", () => {
+    for (const inicio of ["2026-12-02", "2026-12-10", "2026-12-20"]) {
+      expect(contratoFacturableEnMes(c(inicio, true), "2026-12", "2026-12", "2026-12-28")).toBe(false);
+      expect(contratoFacturableEnMes(c(inicio, true), "2027-01", "2027-01", "2027-01-01")).toBe(true);
+    }
     expect(contratoFacturableEnMes(c("2026-12-01"), "2026-12", "2026-12", "2026-12-28")).toBe(true);
+  });
+
+  it("antes de diciembre de 2026, el inicio del 2 al 31 sigue sin generarse (regla anterior)", () => {
+    expect(contratoFacturableEnMes(c("2026-11-10"), "2026-11", "2026-12", "2026-12-04")).toBe(false);
+    expect(contratoFacturableEnMes(c("2026-11-20"), "2026-11", "2026-12", "2026-12-04")).toBe(false);
   });
 
   it("si el cron corre después (o el inicio es de un mes pasado), lo recupera al ponerse al día", () => {
@@ -303,7 +356,40 @@ describe("bloqueo de la ficha (estadoCambioPrimeraCuota) sigue igual", () => {
       bloqueadaPorCuota: true,
     });
   });
-  it("inicio del 1 al 15: no se puede elegir", () => {
-    expect(estadoCambioPrimeraCuota({ ...base, fechaInicio: "2026-12-10", mesesConCuota: [] }).puede).toBe(false);
+  it("inicio el día 1: no se puede elegir; del 2 al 15, sí", () => {
+    expect(estadoCambioPrimeraCuota({ ...base, fechaInicio: "2026-12-01", mesesConCuota: [] }).puede).toBe(false);
+    expect(estadoCambioPrimeraCuota({ ...base, fechaInicio: "2026-12-10", mesesConCuota: [] }).puede).toBe(true);
+  });
+});
+
+describe("«mes siguiente»: el contrato empieza el día 1 del mes siguiente", () => {
+  it("inicio contractual", () => {
+    expect(inicioContractual("2026-12-10", true)).toBe("2027-01-01");
+    expect(inicioContractual("2026-12-31", true)).toBe("2027-01-01");
+    expect(inicioContractual("2027-02-15", true)).toBe("2027-03-01");
+    expect(inicioContractual("2026-12-10", false)).toBe("2026-12-10");
+    expect(inicioContractual("2026-12-01", true)).toBe("2026-12-01"); // día 1: la marca no se aplica
+    expect(inicioContractual("2026-12-10T08:00:00Z", null)).toBe("2026-12-10");
+    expect(inicioContractual(null, true)).toBeNull();
+    expect(inicioContractual("2027-02-30", true)).toBeNull();
+  });
+
+  it("fin de permanencia desplazado al mes siguiente (la instalación no cambia)", () => {
+    const base = {
+      status: "active",
+      permanence_months: 12,
+      service_start_date: "2026-12-10",
+      fecha_inicio_acordada: "2026-12-10",
+    };
+    expect(finPermanencia(base)).toBe("2027-12-10");
+    expect(finPermanencia({ ...base, primera_cuota_mes_siguiente: false })).toBe("2027-12-10");
+    expect(finPermanencia({ ...base, primera_cuota_mes_siguiente: true })).toBe("2028-01-01");
+    expect(finPermanencia({ ...base, service_start_date: "2027-01-31", primera_cuota_mes_siguiente: true })).toBe(
+      "2028-02-01",
+    );
+    // Sin instalar aún: cuenta la acordada con la misma regla.
+    expect(
+      finPermanencia({ ...base, service_start_date: null, fecha_inicio_acordada: "2027-02-20", primera_cuota_mes_siguiente: true }),
+    ).toBe("2028-03-01");
   });
 });

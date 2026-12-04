@@ -111,8 +111,8 @@ export function usePasoFirma({
   const [fechaInicio, setFechaInicioBase] = useState<string>(() => fechaInicioDe(firma));
   const [fechaGuardada, setFechaGuardada] = useState<string | null>(firma?.contrato?.fechaInicio ?? null);
   const [avisoFechaInicio, setAvisoFechaInicio] = useState<string | null>(null);
-  // 1ª cuota «este mes / el siguiente» (Mario 2026-12-04): solo si empieza
-  // después del 15; por defecto «este mes». Se guarda al firmar con la fecha.
+  // 1ª cuota «este mes / el siguiente» (Mario 2026-12-04): solo si no empieza
+  // el día 1; por defecto «este mes». Se guarda al firmar con la fecha.
   const [primeraCuotaMesSiguiente, setPrimeraCuotaMesSiguienteBase] = useState<boolean>(
     firma?.contrato?.primeraCuotaMesSiguiente === true,
   );

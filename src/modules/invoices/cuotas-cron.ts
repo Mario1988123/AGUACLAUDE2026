@@ -204,7 +204,7 @@ export async function generarCuotasMensualesCron(args: {
         primera_cuota_mes_siguiente: c.primera_cuota_mes_siguiente === true,
       },
       mesesGestionados: gestionados,
-      // El prorrateo del mes de inicio (inicio después del 15, «este mes») se
+      // El prorrateo del mes de inicio (inicio del 2 al 31, «este mes») se
       // genera en cuanto llega el día de inicio.
       hoy: hoyMadrid,
     });

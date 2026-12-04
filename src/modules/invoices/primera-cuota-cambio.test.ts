@@ -20,7 +20,7 @@ const base = {
 };
 
 describe("estadoCambioPrimeraCuota (cambiar la 1ª cuota ya firmado)", () => {
-  it("admin, inicio después del 15 y sin cuotas: se puede, con mes de inicio y siguiente", () => {
+  it("admin, inicio que no es día 1 y sin cuotas: se puede, con mes de inicio y siguiente", () => {
     expect(estadoCambioPrimeraCuota(base)).toEqual({ puede: true, mesInicio: "2026-12", mesSiguiente: "2027-01" });
   });
 
@@ -30,8 +30,8 @@ describe("estadoCambioPrimeraCuota (cambiar la 1ª cuota ya firmado)", () => {
     if (!r.puede) expect(r.bloqueadaPorCuota).toBe(false);
   });
 
-  it("inicio del 1 al 15 o sin fecha: no aplica", () => {
-    expect(estadoCambioPrimeraCuota({ ...base, fechaInicio: "2026-12-15" }).puede).toBe(false);
+  it("inicio el día 1 o sin fecha: no aplica; el 15 ya sí", () => {
+    expect(estadoCambioPrimeraCuota({ ...base, fechaInicio: "2026-12-15" }).puede).toBe(true);
     expect(estadoCambioPrimeraCuota({ ...base, fechaInicio: "2026-12-01" }).puede).toBe(false);
     expect(estadoCambioPrimeraCuota({ ...base, fechaInicio: null }).puede).toBe(false);
   });

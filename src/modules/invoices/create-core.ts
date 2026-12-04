@@ -622,7 +622,7 @@ export async function registrarCuotaMensualContrato(args: {
   // «1ª cuota» cobrada al firmar: paga el mes de inicio del servicio (o el
   // siguiente, si se eligió al firmar); ese mes no se vuelve a cobrar entero
   // (auditoría 2026-12-03, primera-cuota.ts).
-  // Inicio después del 15 con «este mes»: el mes de inicio va en parte
+  // Inicio del 2 al 31 con «este mes»: el mes de inicio va en parte
   // proporcional y el concepto lo dice (Mario 2026-12-04).
   const { pendiente, bruto, prorrateo } = await cuotaTrasPrimeraCuota(admin, companyId, contract, monthLabel);
   if (pendiente <= 0) {

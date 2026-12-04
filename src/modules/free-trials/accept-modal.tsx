@@ -71,7 +71,7 @@ export function AcceptFreeTrialButton({
   const [installationIncluded, setInstallationIncluded] = useState(true);
   const [installationCents, setInstallationCents] = useState<number | null>(null);
   const [chargeFirstNow, setChargeFirstNow] = useState(false);
-  // 1ª cuota «este mes / el siguiente» si hoy es después del 15 (Mario
+  // 1ª cuota «este mes / el siguiente» si hoy no es día 1 (Mario
   // 2026-12-04). Con el equipo de la prueba el contrato empieza al firmar.
   const [primeraCuotaMesSiguiente, setPrimeraCuotaMesSiguiente] = useState(false);
   const hoy = useMemo(() => madridDateKey(new Date()), []);

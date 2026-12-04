@@ -146,10 +146,13 @@ export interface ContratoParaCuotas {
  *    activo.
  *
  * Excepción (Mario 2026-12-04): el MES DE INICIO de un contrato que empieza
- * después del día 15 con «1ª cuota este mes» sí toca (en parte proporcional,
+ * del día 2 al 31 con «1ª cuota este mes» sí toca (en parte proporcional,
  * ver primera-cuota.ts), una vez llegado el día de inicio (`hoy`), si
  * «factura desde» no es posterior al inicio y no estaba pausado ese día.
- * El inicio del 1 al 15 sigue como siempre (solo el día 1 cuenta).
+ * Con «mes siguiente» el mes de inicio no toca (días de cortesía) y la
+ * primera cuota es la del mes siguiente, entera. Los contratos que
+ * empezaron antes de PRORRATEO_MES_INICIO_DESDE siguen como siempre (solo
+ * el día 1 cuenta).
  */
 export function contratoFacturableEnMes(
   c: ContratoParaCuotas,

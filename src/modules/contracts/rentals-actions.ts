@@ -3,6 +3,7 @@
 import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { requireSession } from "@/shared/lib/auth/session";
 import { fetchAllRows } from "@/shared/lib/supabase/fetch-all";
+import { inicioContractual } from "@/modules/invoices/primera-cuota";
 
 /**
  * I10 (superauditoría 2026-12-03): lee por tramos de ids y paginado. Antes
@@ -95,7 +96,7 @@ export async function getRentalsDashboard(): Promise<RentalsDashboard> {
   // Cargar contratos rental activos/signed/completed (todos los relevantes).
   // Excluimos draft, cancelled, pending_*.
   let contractCols =
-    "id, reference_code, customer_id, status, plan_type, total_cash_cents, monthly_cents, duration_months, duration_months_original, permanence_months, payment_state, service_start_date, signed_at, created_at, paused_at, pause_reason";
+    "id, reference_code, customer_id, status, plan_type, total_cash_cents, monthly_cents, duration_months, duration_months_original, permanence_months, payment_state, service_start_date, signed_at, created_at, paused_at, pause_reason, primera_cuota_mes_siguiente";
   let r = await admin
     .from("contracts")
     .select(contractCols)
@@ -106,7 +107,7 @@ export async function getRentalsDashboard(): Promise<RentalsDashboard> {
     .order("created_at", { ascending: false });
   if (
     r.error &&
-    /payment_state|service_start_date|permanence_months|paused_at|duration_months_original/i.test(
+    /payment_state|service_start_date|permanence_months|paused_at|duration_months_original|primera_cuota_mes_siguiente/i.test(
       r.error.message ?? "",
     )
   ) {
@@ -139,6 +140,7 @@ export async function getRentalsDashboard(): Promise<RentalsDashboard> {
     created_at: string;
     paused_at?: string | null;
     pause_reason?: string | null;
+    primera_cuota_mes_siguiente?: boolean | null;
   };
   const contracts = (r.data ?? []) as C[];
   if (contracts.length === 0) return { rows: [], kpi: emptyKpi() };
@@ -287,7 +289,10 @@ export async function getRentalsDashboard(): Promise<RentalsDashboard> {
 
   const now = new Date();
   const rows: RentalRow[] = contracts.map((c) => {
-    const startSrc = c.service_start_date ?? c.signed_at ?? c.created_at;
+    // Con «1ª cuota el mes siguiente», el contrato empieza el día 1 del mes
+    // siguiente a la instalación (Mario 2026-12-04, inicioContractual).
+    const startSrc =
+      inicioContractual(c.service_start_date, c.primera_cuota_mes_siguiente) ?? c.signed_at ?? c.created_at;
     const start = startSrc ? new Date(startSrc) : null;
     let endDateEst: Date | null = null;
     // Meses cobrados = nº de cuotas mensuales validadas/cobradas

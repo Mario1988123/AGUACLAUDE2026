@@ -222,6 +222,7 @@ interface ContratoFin {
   permanence_months: number | null;
   service_start_date: string | null;
   fecha_inicio_acordada: string | null;
+  primera_cuota_mes_siguiente?: boolean | null;
   reference_code: string | null;
 }
 
@@ -233,7 +234,7 @@ export async function cargarContratosConPermanencia(admin: Admin, empresas: stri
       admin
         .from("contracts")
         .select(
-          "id, company_id, customer_id, status, permanence_months, service_start_date, fecha_inicio_acordada, reference_code",
+          "id, company_id, customer_id, status, permanence_months, service_start_date, fecha_inicio_acordada, primera_cuota_mes_siguiente, reference_code",
         )
         .in("company_id", empresas)
         .eq("status", "active")

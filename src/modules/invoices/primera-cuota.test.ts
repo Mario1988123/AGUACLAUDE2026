@@ -128,9 +128,10 @@ describe("registrarCuotaMensualContrato con 1ª cuota", () => {
   });
 });
 
-describe("1ª cuota este mes / el mes siguiente (inicio después del 15)", () => {
-  it("solo se puede elegir si empieza después del día 15", () => {
-    expect(puedeElegirMesPrimeraCuota("2026-12-15")).toBe(false);
+describe("1ª cuota este mes / el mes siguiente (inicio cualquier día salvo el 1)", () => {
+  it("se puede elegir siempre que no empiece el día 1", () => {
+    expect(puedeElegirMesPrimeraCuota("2026-12-02")).toBe(true);
+    expect(puedeElegirMesPrimeraCuota("2026-12-15")).toBe(true);
     expect(puedeElegirMesPrimeraCuota("2026-12-16")).toBe(true);
     expect(puedeElegirMesPrimeraCuota("2026-12-01")).toBe(false);
     expect(puedeElegirMesPrimeraCuota("2026-12-31")).toBe(true);
@@ -141,9 +142,11 @@ describe("1ª cuota este mes / el mes siguiente (inicio después del 15)", () =>
     expect(diaDeFecha("2026-04-31")).toBeNull();
   });
 
-  it("lo que se guarda: true solo si se eligió y empieza después del 15", () => {
+  it("lo que se guarda: true solo si se eligió y no empieza el día 1", () => {
     expect(primeraCuotaMesSiguienteAGuardar("2026-12-16", true)).toBe(true);
-    expect(primeraCuotaMesSiguienteAGuardar("2026-12-15", true)).toBe(false);
+    expect(primeraCuotaMesSiguienteAGuardar("2026-12-15", true)).toBe(true);
+    expect(primeraCuotaMesSiguienteAGuardar("2026-12-02", true)).toBe(true);
+    expect(primeraCuotaMesSiguienteAGuardar("2026-12-01", true)).toBe(false);
     expect(primeraCuotaMesSiguienteAGuardar("2026-12-20", false)).toBe(false);
     expect(primeraCuotaMesSiguienteAGuardar(null, true)).toBe(false);
   });
@@ -157,8 +160,9 @@ describe("1ª cuota este mes / el mes siguiente (inicio después del 15)", () =>
   it("mes que paga la 1ª cuota", () => {
     expect(mesDeLaPrimeraCuota("2026-12-20", false)).toBe("2026-12");
     expect(mesDeLaPrimeraCuota("2026-12-20", true)).toBe("2027-01");
-    // Día 15: la marca no cuenta.
-    expect(mesDeLaPrimeraCuota("2026-12-15", true)).toBe("2026-12");
+    expect(mesDeLaPrimeraCuota("2026-12-15", true)).toBe("2027-01");
+    // Día 1: la marca no cuenta.
+    expect(mesDeLaPrimeraCuota("2026-12-01", true)).toBe("2026-12");
     expect(mesDeLaPrimeraCuota("2027-01-31", true)).toBe("2027-02");
     expect(mesDeLaPrimeraCuota("2027-02-28", true)).toBe("2027-03");
     expect(mesDeLaPrimeraCuota(null, true)).toBeNull();
@@ -195,9 +199,10 @@ describe("1ª cuota este mes / el mes siguiente (inicio después del 15)", () =>
     expect(cuota("2027-01", "2026-12-20", true, 0)).toBe(3290);
   });
 
-  it("día 15 con la marca puesta: se ignora (lo de siempre)", () => {
-    expect(cuota("2026-12", "2026-12-15", true)).toBe(0);
-    expect(cuota("2027-01", "2026-12-15", true)).toBe(3290);
+  it("día 1 con la marca puesta: se ignora (mes entero)", () => {
+    expect(cuota("2026-12", "2026-12-01", true)).toBe(0);
+    expect(cuota("2027-01", "2026-12-01", true)).toBe(3290);
+    expect(cuota("2026-12", "2026-12-01", true, 0)).toBe(3290);
   });
 
   it("fin de mes y febrero", () => {

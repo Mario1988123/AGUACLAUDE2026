@@ -1,5 +1,6 @@
 import { Card, CardContent } from "@/shared/ui/card";
 import { UMBRAL_RIESGO, UMBRAL_RIESGO_ALTO } from "./riesgo";
+import { inicioContractual } from "@/modules/invoices/primera-cuota";
 
 export interface CustomerKPIs {
   total_revenue_ytd: number;
@@ -251,7 +252,7 @@ export async function getCustomerKPIs(customerId: string): Promise<CustomerKPIs>
   try {
     const { data: rentals } = await admin
       .from("contracts")
-      .select("plan_type, status, signed_at, duration_months, service_start_date")
+      .select("plan_type, status, signed_at, duration_months, service_start_date, primera_cuota_mes_siguiente")
       .eq("customer_id", customerId)
       .in("plan_type", ["rental", "renting"])
       .in("status", ["signed", "active"])
@@ -263,12 +264,16 @@ export async function getCustomerKPIs(customerId: string): Promise<CustomerKPIs>
       signed_at: string | null;
       duration_months: number | null;
       service_start_date: string | null;
+      primera_cuota_mes_siguiente?: boolean | null;
     };
     let minLeft: number | null = null;
     const now = new Date();
     for (const r of ((rentals ?? []) as R[])) {
       if (!r.duration_months) continue;
-      const start = new Date(r.service_start_date ?? r.signed_at ?? new Date());
+      // Con «1ª cuota el mes siguiente», el contrato empieza el día 1 del mes siguiente.
+      const start = new Date(
+        inicioContractual(r.service_start_date, r.primera_cuota_mes_siguiente) ?? r.signed_at ?? new Date(),
+      );
       const end = new Date(start);
       end.setMonth(end.getMonth() + r.duration_months);
       // Diferencia en meses reales (no dividir por 30d — da off-by-one

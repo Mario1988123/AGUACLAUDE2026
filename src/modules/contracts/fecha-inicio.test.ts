@@ -10,40 +10,43 @@ import {
 } from "./fecha-inicio";
 
 describe("sugerenciaFechaInicio", () => {
-  it("día 3 de diciembre: proporcional de 29 días", () => {
+  it("día 3 de diciembre: a elegir, proporcional de 29 días o enero", () => {
     const s = sugerenciaFechaInicio("2026-12-03")!;
-    expect(s.modo).toBe("proporcional");
+    expect(s.modo).toBe("a_elegir");
     expect(s.diasCobrados).toBe(29);
     expect(s.diasDelMes).toBe(31);
-    expect(s.texto).toBe("Empieza el 3: se recomienda cobrar la parte proporcional de diciembre (29 días).");
+    expect(s.texto).toBe(
+      "Empieza el 3: se elige con el cliente cobrar la parte proporcional de diciembre (29 días) o empezar la cuota entera en enero de 2027.",
+    );
   });
 
-  it("el 15 aún es proporcional (corte incluido)", () => {
-    const s = sugerenciaFechaInicio("2026-11-15")!;
-    expect(s.modo).toBe("proporcional");
-    expect(s.diasCobrados).toBe(16);
-    expect(s.mesCuota).toBe(11);
+  it("sin umbral del 15: el 15 y el 16 se tratan igual", () => {
+    const a = sugerenciaFechaInicio("2026-11-15")!;
+    const b = sugerenciaFechaInicio("2026-11-16")!;
+    expect(a.modo).toBe("a_elegir");
+    expect(b.modo).toBe("a_elegir");
+    expect(a.diasCobrados).toBe(16);
+    expect(b.diasCobrados).toBe(15);
+    expect(b.mesCuota).toBe(12);
+    expect(b.texto).toBe(
+      "Empieza el 16: se elige con el cliente cobrar la parte proporcional de noviembre (15 días) o empezar la cuota entera en diciembre.",
+    );
   });
 
-  it("el 16 ya pasa al mes siguiente", () => {
-    const s = sugerenciaFechaInicio("2026-11-16")!;
-    expect(s.modo).toBe("mes_siguiente");
-    expect(s.diasCobrados).toBe(0);
-    expect(s.texto).toBe("Empieza el 16: se recomienda empezar la cuota en diciembre.");
-  });
-
-  it("el 20 de diciembre: la cuota empieza en enero del año siguiente", () => {
-    const s = sugerenciaFechaInicio("2026-12-20")!;
+  it("el 31: un solo día", () => {
+    const s = sugerenciaFechaInicio("2026-12-31")!;
+    expect(s.diasCobrados).toBe(1);
     expect(s.mesCuota).toBe(1);
     expect(s.anyoCuota).toBe(2027);
-    expect(s.texto).toBe("Empieza el 20: se recomienda empezar la cuota en enero de 2027.");
+    expect(s.texto).toContain("(1 día)");
   });
 
-  it("día 1: mes completo", () => {
+  it("día 1: mes entero, sin elección", () => {
     const s = sugerenciaFechaInicio("2027-02-01")!;
     expect(s.modo).toBe("mes_completo");
     expect(s.diasCobrados).toBe(28);
-    expect(s.texto).toBe("Empieza el 1: se recomienda cobrar febrero completo.");
+    expect(s.mesCuota).toBe(2);
+    expect(s.texto).toBe("Empieza el 1: se cobra febrero entero.");
   });
 
   it("febrero bisiesto cuenta 29 días", () => {

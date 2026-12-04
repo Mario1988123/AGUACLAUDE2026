@@ -13,6 +13,7 @@ import { cn } from "@/shared/lib/utils";
 import { fechaInicioLarga, leerFechaInicio, sugerenciaFechaInicio } from "./fecha-inicio";
 import { guardarFechaInicioContratoSafeAction } from "./fecha-inicio-actions";
 import {
+  diasDelMesCuota,
   mesDeFecha,
   mesSiguienteDe,
   primeraCuotaMesSiguienteAGuardar,
@@ -55,15 +56,31 @@ function nombreMesCuota(mes: string, anyoReferencia: string): string {
   return mes.slice(0, 4) === anyoReferencia ? nombre : `${nombre} de ${mes.slice(0, 4)}`;
 }
 
-/** «, en parte proporcional (del 20 al 31)» si el mes de inicio se prorratea; si no, "". */
-function textoParteProporcional(fecha: string | null): string {
+/** «1 de enero» o «1 de enero de 2027» si cambia de año respecto a `anyoReferencia`. */
+function dia1MesCuota(mes: string, anyoReferencia: string): string {
+  return `1 de ${nombreMesCuota(mes, anyoReferencia)}`;
+}
+
+/** Textos de las dos opciones (los mismos en la elección y en la ficha). */
+export function textosPrimeraCuota(fecha: string): { esteMes: string; mesSiguiente: string } | null {
+  if (!puedeElegirMesPrimeraCuota(fecha)) return null;
+  const mesInicio = mesDeFecha(fecha)!;
+  const anyo = mesInicio.slice(0, 4);
+  const mesSig = mesSiguienteDe(mesInicio);
+  const nInicio = nombreMesCuota(mesInicio, anyo);
+  // Desde diciembre de 2026 el mes de inicio se cobra en parte proporcional.
   const p = prorrateoMesInicio(fecha, false, 1);
-  return p ? `, en parte proporcional (del ${p.diaDesde} al ${p.diaHasta})` : "";
+  return {
+    esteMes: p
+      ? `Se cobra la parte proporcional de ${nInicio} (del ${p.diaDesde} al ${p.diaHasta}); desde ${nombreMesCuota(mesSig, anyo)}, la cuota entera.`
+      : `La primera cuota paga ${nInicio}; la siguiente, ${nombreMesCuota(mesSig, anyo)}.`,
+    mesSiguiente: `Los días hasta el ${diasDelMesCuota(mesInicio)} de ${nInicio} son de cortesía; la primera cuota entera es la de ${nombreMesCuota(mesSig, anyo)} y el contrato empieza el ${dia1MesCuota(mesSig, anyo)}.`,
+  };
 }
 
 /**
- * Elección de la 1ª cuota (Mario 2026-12-04): solo se pinta si el contrato
- * empieza después del día 15. Por defecto «este mes» (lo de siempre).
+ * Elección de la 1ª cuota (Mario 2026-12-04): se pinta siempre que el
+ * contrato NO empiece el día 1. Por defecto «este mes».
  */
 export function EleccionPrimeraCuota({
   id,
@@ -78,30 +95,24 @@ export function EleccionPrimeraCuota({
   onChange: (v: boolean) => void;
   disabled?: boolean;
 }) {
-  if (!puedeElegirMesPrimeraCuota(fecha)) return null;
+  const textos = fecha ? textosPrimeraCuota(fecha) : null;
+  if (!fecha || !textos) return null;
   const mesInicio = mesDeFecha(fecha)!;
   const anyo = mesInicio.slice(0, 4);
-  // Desde diciembre de 2026 el mes de inicio se cobra en parte proporcional.
-  const prorrateo = prorrateoMesInicio(fecha, false, 1);
   const opciones = [
-    {
-      valor: false,
-      titulo: `Este mes (${nombreMesCuota(mesInicio, anyo)})`,
-      detalle: prorrateo
-        ? `Se cobra la parte proporcional de ${nombreMesCuota(mesInicio, anyo)} (del ${prorrateo.diaDesde} al ${prorrateo.diaHasta}); desde ${nombreMesCuota(mesSiguienteDe(mesInicio), anyo)}, la cuota completa.`
-        : `La primera cuota paga ${nombreMesCuota(mesInicio, anyo)}; la siguiente, ${nombreMesCuota(mesSiguienteDe(mesInicio), anyo)}.`,
-    },
+    { valor: false, titulo: `Este mes (${nombreMesCuota(mesInicio, anyo)})`, detalle: textos.esteMes },
     {
       valor: true,
       titulo: `El mes siguiente (${nombreMesCuota(mesSiguienteDe(mesInicio), anyo)})`,
-      detalle: `${nombreMesCuota(mesInicio, anyo).replace(/^./, (c) => c.toUpperCase())} no se cobra; la primera cuota paga ${nombreMesCuota(mesSiguienteDe(mesInicio), anyo)}.`,
+      detalle: textos.mesSiguiente,
     },
   ];
   return (
     <fieldset className="space-y-2" aria-describedby={`${id}-ayuda`}>
       <legend className="text-sm font-semibold">¿De qué mes es la primera cuota?</legend>
       <p id={`${id}-ayuda`} className="text-xs text-muted-foreground">
-        Empieza después del día 15: elige con el cliente si la primera cuota es de este mes o del siguiente.
+        No empieza el día 1: elige con el cliente si se cobra la parte proporcional de este mes o si la cuota
+        empieza el mes siguiente.
       </p>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         {opciones.map((o) => {
@@ -150,9 +161,11 @@ export function CampoFechaInicio({
   /** Para igualar el alto de los campos de cada pantalla (en el asistente, 56 px). */
   claseInput?: string;
   disabled?: boolean;
-  /** Elección «1ª cuota este mes / el siguiente» (solo se ve si empieza después del 15). */
+  /** Elección «1ª cuota este mes / el siguiente» (solo se ve si no empieza el día 1). */
   primeraCuota?: { mesSiguiente: boolean; onChange: (v: boolean) => void };
 }) {
+  // Con la elección a la vista, la sugerencia sobra (diría lo mismo).
+  const conEleccion = !!primeraCuota && puedeElegirMesPrimeraCuota(valor);
   return (
     <div className="space-y-1.5">
       <input
@@ -164,9 +177,7 @@ export function CampoFechaInicio({
         aria-describedby={`${id}-sugerencia`}
         className={claseInput ?? CLASE_INPUT_FECHA}
       />
-      <div id={`${id}-sugerencia`}>
-        <SugerenciaFechaInicio fecha={valor} />
-      </div>
+      <div id={`${id}-sugerencia`}>{!conEleccion && <SugerenciaFechaInicio fecha={valor} />}</div>
       {primeraCuota && (
         <EleccionPrimeraCuota
           id={id}
@@ -221,6 +232,9 @@ export function FechaInicioContratoFicha({
       router.refresh();
     });
   }
+
+  const textosLectura =
+    primeraCuotaMesSiguiente !== undefined && inicial ? textosPrimeraCuota(inicial) : null;
 
   if (editando) {
     return (
@@ -289,18 +303,17 @@ export function FechaInicioContratoFicha({
           </button>
         )}
       </div>
-      <SugerenciaFechaInicio fecha={inicial} className="mt-1" />
-      {primeraCuotaMesSiguiente !== undefined && puedeElegirMesPrimeraCuota(inicial) && (
+      {textosLectura ? (
         <p className="mt-1 text-sm">
           <strong>Primera cuota:</strong>{" "}
-          {primeraCuotaMesSiguiente
-            ? `del mes siguiente (${nombreMesCuota(mesSiguienteDe(mesDeFecha(inicial)!), inicial.slice(0, 4))}); el mes de inicio no se cobra.`
-            : `de este mes (${nombreMesCuota(mesDeFecha(inicial)!, inicial.slice(0, 4))})${textoParteProporcional(inicial)}.`}{" "}
+          {primeraCuotaMesSiguiente ? textosLectura.mesSiguiente : textosLectura.esteMes}{" "}
           <span className="text-xs text-muted-foreground">Elegido al firmar.</span>
         </p>
+      ) : (
+        <SugerenciaFechaInicio fecha={inicial} className="mt-1" />
       )}
       <p className="mt-1 text-xs text-muted-foreground">
-        La pactó el comercial con el cliente. Es informativa: el CRM no factura con ella.
+        La pactó el comercial con el cliente. Decide desde cuándo se cobra la cuota; la factura la emite Tadossi fuera del CRM.
       </p>
     </div>
   );
@@ -333,7 +346,7 @@ export function FechaInicioClasico({
   const [mesSigGuardado, setMesSigGuardado] = useState(primeraCuotaMesSiguiente === true);
   const [mesSiguiente, setMesSiguiente] = useState(primeraCuotaMesSiguiente === true);
   const [pending, startTransition] = useTransition();
-  // Lo que se guardaría: la elección solo cuenta si empieza después del 15.
+  // Lo que se guardaría: la elección solo cuenta si no empieza el día 1.
   const mesSigEfectivo = primeraCuotaMesSiguienteAGuardar(valor, mesSiguiente);
   const cambiada =
     valor !== (guardada ?? "") ||

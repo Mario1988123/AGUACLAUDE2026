@@ -43,9 +43,9 @@ export async function guardarFechaInicioContratoSafeAction(
   fecha: string | null,
   opciones?: {
     /**
-     * Elección al firmar (Mario 2026-12-04): si empieza después del 15, la 1ª
-     * cuota es del mes siguiente. Se guarda solo si se pasa; con inicio del 1
-     * al 15 (o sin fecha) se guarda false.
+     * Elección al firmar (Mario 2026-12-04): si no empieza el día 1, la 1ª
+     * cuota puede ser del mes siguiente. Se guarda solo si se pasa; con inicio
+     * el día 1 (o sin fecha) se guarda false.
      */
     primeraCuotaMesSiguiente?: boolean;
   },

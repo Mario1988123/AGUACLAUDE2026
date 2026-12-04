@@ -39,6 +39,8 @@ import { FechaInicioContratoFicha } from "@/modules/contracts/fecha-inicio-ui";
 import { PrimeraCuotaContratoFicha } from "@/modules/contracts/primera-cuota-ficha";
 import {
   estadoCambioPrimeraCuota,
+  fechaLargaCuota,
+  inicioContractual,
   fechaInicioParaPrimeraCuota,
   mesDeFecha,
   mesSiguienteDe,
@@ -191,6 +193,12 @@ export default async function ContractDetailPage({
     conCuotaMensual &&
     !["draft", "pending_signature"].includes(contract.status) &&
     puedeElegirMesPrimeraCuota(fechaPrimeraCuota);
+  // Con «mes siguiente», el contrato (duración, permanencia, fin) empieza el
+  // día 1 del mes siguiente; la instalación sigue siendo la que fue.
+  const inicioContratoCalc =
+    hayColumnaPrimeraCuota && conCuotaMensual ? inicioContractual(fechaPrimeraCuota, primeraCuotaMesSiguiente) : null;
+  const inicioContratoDistinto =
+    inicioContratoCalc && inicioContratoCalc !== fechaPrimeraCuota?.slice(0, 10) ? inicioContratoCalc : null;
   let cambioPrimeraCuota: { puede: boolean; motivoBloqueo?: string } = { puede: false };
   if (mostrarPrimeraCuotaFirmado && session.company_id) {
     try {
@@ -458,6 +466,7 @@ export default async function ContractDetailPage({
             {contract.signed_at && ` · firmado ${new Date(contract.signed_at).toLocaleDateString("es-ES")}`}
             {contract.service_start_date &&
               ` · servicio desde ${new Date(contract.service_start_date).toLocaleDateString("es-ES")}`}
+            {inicioContratoDistinto && ` · contrato desde ${fechaLargaCuota(inicioContratoDistinto)}`}
           </p>
           {(fechaInicioContrato || (hayColumnaFechaInicio && puedeFechaInicio)) && (
             <div className="mt-2">
