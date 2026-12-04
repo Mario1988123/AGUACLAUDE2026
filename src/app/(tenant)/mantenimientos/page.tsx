@@ -15,6 +15,7 @@ import {
 import { PreprogrammedPanel } from "@/modules/maintenance/preprogrammed-panel";
 import { requireSession } from "@/shared/lib/auth/session";
 import { requireModuleAccess } from "@/shared/lib/auth/module-guard";
+import { puedeVerRutasMant } from "@/shared/lib/auth/role-scope";
 import {
   MaintenanceSmartAlerts,
   getMaintenanceAlerts,
@@ -158,6 +159,14 @@ export default async function MantenimientosPage({
                 className="inline-flex h-10 items-center gap-2 rounded-xl border-2 border-red-300 bg-red-50 px-4 text-sm font-semibold text-red-800 hover:bg-red-100"
               >
                 Empiezan a pagar →
+              </Link>
+            )}
+            {puedeVerRutasMant(session) && (
+              <Link
+                href={"/mantenimientos/rutas" as never}
+                className="inline-flex h-10 items-center gap-2 rounded-xl border-2 border-border bg-card px-4 text-sm font-semibold hover:bg-muted"
+              >
+                Planificar por zonas →
               </Link>
             )}
             <Link

@@ -1,7 +1,8 @@
 import Link from "next/link";
-import { Map, CalendarCheck, Users, Sparkles } from "lucide-react";
+import { Map, CalendarCheck, Users, Sparkles, Wrench } from "lucide-react";
 import { requireSession } from "@/shared/lib/auth/session";
-import { assertModuleActive } from "@/shared/lib/auth/module-guard";
+import { assertModuleActive, isModuleActive } from "@/shared/lib/auth/module-guard";
+import { puedeVerRutasMant } from "@/shared/lib/auth/role-scope";
 
 export const dynamic = "force-dynamic";
 
@@ -25,6 +26,7 @@ export default async function RutasHubPage() {
     isLeader ||
     session.roles.includes("sales_rep") ||
     session.roles.includes("telemarketer");
+  const verRutasMant = puedeVerRutasMant(session) && (await isModuleActive("maintenance"));
 
   const cards: Array<{
     href: string;
@@ -53,6 +55,13 @@ export default async function RutasHubPage() {
       icon: Sparkles,
       desc: "Leads y clientes próximos a tu posición — empaca el día sin gastar tiempo entre paradas.",
       show: isCommercial,
+    },
+    {
+      href: "/mantenimientos/rutas",
+      label: "Mantenimientos por zonas",
+      icon: Wrench,
+      desc: "Qué mantenimientos vencen y dónde: agrupados por zona o municipio, con asignación de técnico en lote.",
+      show: verRutasMant,
     },
   ];
 

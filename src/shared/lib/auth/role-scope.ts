@@ -301,6 +301,32 @@ export function esOficinaMant(session: SessionClaims): boolean {
 }
 
 /**
+ * Quién asigna o reasigna el técnico de un mantenimiento: admin y director
+ * técnico (y superadmin). Es la comprobación que tenía en línea
+ * `reassignMaintenanceAction`; la comparten la reasignación individual y la
+ * asignación en lote del planificador de rutas (2026-12-04).
+ */
+export function puedeAsignarTecnicoMant(session: SessionClaims): boolean {
+  return (
+    session.is_superadmin ||
+    session.roles.includes("company_admin") ||
+    session.roles.includes("technical_director")
+  );
+}
+
+/**
+ * Quién ve el planificador de rutas de mantenimiento: los que ya ven la cola
+ * de mantenimientos (diseño §8). Asignar sigue siendo `puedeAsignarTecnicoMant`.
+ */
+export function puedeVerRutasMant(session: SessionClaims): boolean {
+  return (
+    puedeAsignarTecnicoMant(session) ||
+    session.roles.includes("telemarketing_director") ||
+    session.roles.includes("commercial_director")
+  );
+}
+
+/**
  * Quién domicilia el pago inicial desde el asistente de venta: el comercial,
  * la administración y las direcciones (auditoría 2026-12-03, M3).
  */

@@ -6,7 +6,11 @@ import { after } from "next/server";
 import { createClient } from "@/shared/lib/supabase/server";
 import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { requireSession } from "@/shared/lib/auth/session";
-import { assertTrabajoAsignado, esOficinaMant } from "@/shared/lib/auth/role-scope";
+import {
+  assertTrabajoAsignado,
+  esOficinaMant,
+  puedeAsignarTecnicoMant,
+} from "@/shared/lib/auth/role-scope";
 import { fetchAllRows } from "@/shared/lib/supabase/fetch-all";
 import { maintenanceCreateSchema, completeMaintenanceSchema } from "./schemas";
 import { decrementStock } from "@/modules/warehouses/stock-decrement";
@@ -87,11 +91,7 @@ export async function reassignMaintenanceAction(
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
     const session = await requireSession();
-    if (
-      !session.is_superadmin &&
-      !session.roles.includes("company_admin") &&
-      !session.roles.includes("technical_director")
-    ) {
+    if (!puedeAsignarTecnicoMant(session)) {
       return { ok: false, error: "Solo admin o director técnico" };
     }
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
