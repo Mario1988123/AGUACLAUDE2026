@@ -948,6 +948,8 @@ export async function acceptFreeTrialAction(input: {
    * firmar) y hoy no es día 1. Por defecto, «este mes».
    */
   primera_cuota_mes_siguiente?: boolean;
+  /** Forma de pago de las cuotas (Mario 2026-12-04): obligatoria con cuota mensual. */
+  forma_pago_cuotas?: string | null;
 }): Promise<
   { ok: true; contract_id: string; customer_id: string }
   | { ok: false; error: string }
@@ -959,6 +961,16 @@ export async function acceptFreeTrialAction(input: {
     // decidir si se la queda no le toca.
     if (esSoloTecnico(session)) {
       return { ok: false, error: "La decisión de la prueba la gestiona la oficina" };
+    }
+    // Forma de pago de las cuotas (Mario 2026-12-04): se comprueba antes de
+    // tocar nada. Sin financiera al crear el contrato.
+    const { esFormaPagoCuotas, necesitaFormaPago } = await import("@/modules/contracts/forma-pago");
+    const formaPagoCuotas = esFormaPagoCuotas(input.forma_pago_cuotas) ? input.forma_pago_cuotas : null;
+    if (
+      necesitaFormaPago({ plan_type: input.plan_type ?? "renting", monthly_cents: input.monthly_cents ?? null }) &&
+      !formaPagoCuotas
+    ) {
+      return { ok: false, error: "Elige la forma de pago de las cuotas (domiciliación o transferencia)." };
     }
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const admin = createAdminClient() as any;
@@ -1255,6 +1267,9 @@ export async function acceptFreeTrialAction(input: {
           // Sin esto la venta quedaba sin comercial (auditoría 2026-11-26).
           assigned_user_id: comercialVenta,
           assigned_at: new Date().toISOString(),
+          ...(formaPagoCuotas && ["rental", "renting"].includes(planType)
+            ? { payment_method_recurring: formaPagoCuotas }
+            : {}),
           ...extra,
         })
         .select("id")

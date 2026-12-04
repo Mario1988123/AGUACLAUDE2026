@@ -11,6 +11,7 @@ import { resolveVisibleUserIds } from "@/shared/lib/auth/role-scope";
 import type { SessionClaims } from "@/shared/lib/auth/session";
 import { nombreDeCliente } from "@/modules/customers/riesgo";
 import {
+  esConceptoCobroManual,
   filaHistorial,
   ordenarHistorial,
   totalesHistorial,
@@ -23,7 +24,7 @@ import {
 type Admin = any;
 
 export const COLUMNAS_CUOTA =
-  "id, contract_id, concept, amount_cents, status, method, periodo, created_at, collected_at, validated_at, validated_by_user_id, pasada_tadossi_at, impagada_at, impagada_por, impago_motivo, cobrada_manual_metodo";
+  "id, contract_id, concept, amount_cents, status, method, periodo, created_at, collected_at, collected_by_user_id, validated_at, validated_by_user_id, pasada_tadossi_at, impagada_at, impagada_por, impago_motivo, cobrada_manual_metodo";
 
 /** Solo el admin de empresa (y el superadmin) marca impagos y cobros a mano. */
 export function puedeGestionarImpagos(session: Pick<SessionClaims, "is_superadmin" | "roles">): boolean {
@@ -89,13 +90,16 @@ export async function cargarHistorialCuotas(session: SessionClaims, contractId: 
     .order("created_at", { ascending: false })
     .limit(1000);
   if (error) throw new Error(`Historial de cuotas: ${error.message}`);
-  // Solo cuotas (mensuales y 1ª cuota); el resto (fianza, instalación) está
-  // en la tarjeta «Pagos». Un contrato tiene pocas filas: se filtra aquí.
-  const pagos = ((data ?? []) as CuotaParaHistorial[]).filter((p) => /^\s*(cuota mensual|1ª cuota)/i.test(p.concept ?? ""));
+  // Solo cuotas (mensuales y 1ª cuota) y cobros manuales; el resto (fianza,
+  // instalación) está en la tarjeta «Pagos». Un contrato tiene pocas filas:
+  // se filtra aquí.
+  const pagos = ((data ?? []) as CuotaParaHistorial[]).filter(
+    (p) => /^\s*(cuota mensual|1ª cuota)/i.test(p.concept ?? "") || esConceptoCobroManual(p.concept),
+  );
   const nombres = await nombresDeUsuarios(
     admin,
     session.company_id,
-    pagos.flatMap((p) => [p.validated_by_user_id ?? "", p.impagada_por ?? ""]),
+    pagos.flatMap((p) => [p.validated_by_user_id ?? "", p.collected_by_user_id ?? "", p.impagada_por ?? ""]),
   );
   const filas = ordenarHistorial(pagos.map((p) => filaHistorial(p, nombres)));
   return {
@@ -161,7 +165,7 @@ export async function listarCuotasImpagadas(
   const nombres = await nombresDeUsuarios(
     admin,
     companyId,
-    pagos.flatMap((p) => [p.validated_by_user_id ?? "", p.impagada_por ?? ""]),
+    pagos.flatMap((p) => [p.validated_by_user_id ?? "", p.collected_by_user_id ?? "", p.impagada_por ?? ""]),
   );
   return pagos.map((p) => {
     const c = contratos.get(p.contract_id);

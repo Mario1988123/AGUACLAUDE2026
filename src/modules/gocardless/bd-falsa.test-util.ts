@@ -39,6 +39,7 @@ export function bdFalsa(responder: (op: Op) => Respuesta) {
       neq: (c: string, v: unknown) => (op.filtros.push(["neq", c, v]), qb),
       in: (c: string, v: unknown) => (op.filtros.push(["in", c, v]), qb),
       is: (c: string, v: unknown) => (op.filtros.push(["is", c, v]), qb),
+      not: (c: string, o: string, v: unknown) => (op.filtros.push([`not.${o}`, c, v]), qb),
       order: () => qb,
       limit: () => qb,
       maybeSingle: () => Promise.resolve(resolver()),

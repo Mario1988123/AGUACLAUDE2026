@@ -210,7 +210,10 @@ export function HistorialCuotasLista({ filas, puedeGestionar }: { filas: FilaLis
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>Marcar como cobrada</DialogTitle>
-            <DialogDescription>{cobro ? `${titulo(cobro)} · ${eur(cobro.importe_cents)}` : ""}. ¿Cómo se ha cobrado?</DialogDescription>
+            <DialogDescription>
+              {cobro ? `${titulo(cobro)} · ${eur(cobro.importe_cents)}` : ""}. ¿Cómo se ha cobrado? En efectivo, tarjeta, bizum o
+              transferencia queda apuntado en la cartera como un cobro en mano.
+            </DialogDescription>
           </DialogHeader>
           <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Método de cobro">
             {METODOS_COBRO_MANUAL.map((m) => (

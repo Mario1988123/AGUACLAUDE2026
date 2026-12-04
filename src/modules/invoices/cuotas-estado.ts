@@ -20,6 +20,8 @@
  *  · status 'cancelled'                             → Anulada
  */
 
+import { camposApunteAlCobrar } from "@/modules/contracts/cobro-apunte";
+
 export type EstadoCuota =
   | "tadossi"
   | "cobrada"
@@ -156,25 +158,75 @@ export function transicionImpago(
 
 export function transicionCobro(
   p: CuotaGuardada,
-  args: { ahora: string; usuarioId: string; metodo: string },
+  args: {
+    ahora: string;
+    usuarioId: string;
+    metodo: string;
+    /** Cuándo se cobró de verdad (ISO); por defecto, ahora. */
+    fechaCobro?: string | null;
+    /**
+     * Se crea un apunte NUEVO en la cartera (Mario 2026-12-04): la cuota
+     * queda «cobrada, pendiente de validar», como un cobro en mano, y pasa a
+     * validada cuando se valida el apunte en /wallet (si se rechaza, vuelve).
+     */
+    apunteNuevo?: boolean;
+  },
 ): Transicion {
   const desde = estadoCuota(p);
   if (!esMetodoCobroManual(args.metodo)) return { ok: false, error: "Elige cómo se ha cobrado." };
   if (!puedeMarcarCobrada(desde)) {
     return { ok: false, error: `Una cuota ${ETIQUETA_ESTADO_CUOTA[desde].toLowerCase()} no se puede marcar como cobrada.` };
   }
+  const cobradaEn = args.fechaCobro || args.ahora;
   return {
     ok: true,
     desde,
-    update: {
-      status: "validated",
-      collected_at: args.ahora,
-      collected_by_user_id: args.usuarioId,
-      validated_at: args.ahora,
-      validated_by_user_id: args.usuarioId,
-      cobrada_manual_metodo: args.metodo,
-    },
+    update: args.apunteNuevo
+      ? {
+          status: "collected_pending_validation",
+          collected_at: cobradaEn,
+          collected_by_user_id: args.usuarioId,
+          validated_at: null,
+          validated_by_user_id: null,
+          cobrada_manual_metodo: args.metodo,
+        }
+      : {
+          status: "validated",
+          collected_at: cobradaEn,
+          collected_by_user_id: args.usuarioId,
+          validated_at: args.ahora,
+          validated_by_user_id: args.usuarioId,
+          cobrada_manual_metodo: args.metodo,
+        },
   };
+}
+
+// ---------------------------------------------------------------------------
+// Apunte de cartera al cobrar a mano (Mario 2026-12-04)
+// ---------------------------------------------------------------------------
+
+/** Métodos cobrados «en mano» que dejan apunte en la cartera. La domiciliación (nuevo cargo) no. */
+export const METODOS_CON_APUNTE = ["cash", "card", "bizum", "transfer"] as const;
+
+export function metodoLlevaApunte(metodo: string): boolean {
+  return (METODOS_CON_APUNTE as readonly string[]).includes(metodo);
+}
+
+/**
+ * Qué hacer con la cartera al marcar cobrada una cuota:
+ *  · «reutilizar»: tiene apunte pendiente o rechazado (contratos por
+ *    transferencia, con su factura): se valida ese mismo.
+ *  · «crear»: no tiene apunte vivo y el método es en mano → apunte nuevo,
+ *    igual que un cobro en mano (camposApunteAlCobrar).
+ *  · «ninguno»: domiciliación (lo cobra el banco) o el apunte ya tiene dinero.
+ */
+export function decidirApunteAlCobrar(
+  metodo: string,
+  apunte: { status: string } | null,
+): "reutilizar" | "crear" | "ninguno" {
+  if (apunte && (apunte.status === "pending" || apunte.status === "rejected")) return "reutilizar";
+  if (apunte && apunte.status !== "cancelled") return "ninguno";
+  return metodoLlevaApunte(metodo) ? "crear" : "ninguno";
 }
 
 // ---------------------------------------------------------------------------
@@ -204,6 +256,7 @@ export interface CuotaParaHistorial extends CuotaGuardada {
   validated_at?: string | null;
   validated_by_user_id?: string | null;
   collected_at?: string | null;
+  collected_by_user_id?: string | null;
   impagada_por?: string | null;
   impago_motivo?: string | null;
   cobrada_manual_metodo?: string | null;
@@ -232,8 +285,9 @@ export function filaHistorial(p: CuotaParaHistorial, nombres: ReadonlyMap<string
       break;
     case "cobrada":
     case "regularizada":
-      fecha = p.validated_at ?? p.collected_at ?? p.created_at;
-      quien = nombre(p.validated_by_user_id);
+      // Fecha del cobro (un cobro manual puede ser de días atrás).
+      fecha = p.collected_at ?? p.validated_at ?? p.created_at;
+      quien = nombre(p.validated_by_user_id ?? p.collected_by_user_id);
       metodo = p.cobrada_manual_metodo ?? p.method ?? null;
       break;
     case "impagada":
@@ -245,7 +299,8 @@ export function filaHistorial(p: CuotaParaHistorial, nombres: ReadonlyMap<string
   }
   return {
     id: p.id,
-    periodo: p.periodo ?? (/(\d{4}-\d{2})/.exec(p.concept)?.[1] ?? null),
+    // Un cobro manual no es la cuota de ningún mes (aunque su nota lleve una fecha).
+    periodo: p.periodo ?? (esConceptoCobroManual(p.concept) ? null : (/(\d{4}-\d{2})/.exec(p.concept)?.[1] ?? null)),
     concepto: p.concept,
     importe_cents: p.amount_cents,
     estado,
@@ -276,11 +331,167 @@ export function totalesHistorial(filas: ReadonlyArray<Pick<FilaHistorial, "estad
   return t;
 }
 
+// ---------------------------------------------------------------------------
+// Cobro manual desde el historial (Mario 2026-12-04)
+// ---------------------------------------------------------------------------
+
+/** Todo cobro manual suelto empieza así (lo usa el historial para listarlo). */
+export const PREFIJO_COBRO_MANUAL = "Cobro manual";
+
+export const MOTIVOS_COBRO_MANUAL = [
+  { valor: "regularizacion", etiqueta: "Regularización" },
+  { valor: "cuota_atrasada", etiqueta: "Cuota atrasada" },
+  { valor: "otro", etiqueta: "Otro" },
+] as const;
+
+export type MotivoCobroManual = (typeof MOTIVOS_COBRO_MANUAL)[number]["valor"];
+
+export function esConceptoCobroManual(concepto: string | null | undefined): boolean {
+  return (concepto ?? "").trim().toLowerCase().startsWith(PREFIJO_COBRO_MANUAL.toLowerCase());
+}
+
+/** «Cobro manual · Regularización · nota». */
+export function conceptoCobroManual(motivo: MotivoCobroManual, nota: string | null): string {
+  const etiqueta = MOTIVOS_COBRO_MANUAL.find((m) => m.valor === motivo)?.etiqueta ?? "Otro";
+  const partes = [PREFIJO_COBRO_MANUAL, etiqueta];
+  if (nota) partes.push(nota.slice(0, 120));
+  return partes.join(" · ");
+}
+
+/** Máximo de un cobro manual: 100.000 € (un error de teclado no se cuela). */
+export const MAX_COBRO_MANUAL_CENTS = 10_000_000;
+/** Cuántos días atrás puede ir la fecha de un cobro manual (2 años). */
+export const DIAS_ATRAS_COBRO_MANUAL = 730;
+
+export interface EntradaCobroManual {
+  importeCents: unknown;
+  /** AAAA-MM-DD (día del cobro, hora de Madrid). */
+  fecha: unknown;
+  metodo: unknown;
+  motivo: unknown;
+  nota?: unknown;
+}
+
+export type CobroManualValidado =
+  | {
+      ok: true;
+      importeCents: number;
+      fecha: string;
+      metodo: (typeof METODOS_CON_APUNTE)[number];
+      motivo: MotivoCobroManual;
+      nota: string | null;
+    }
+  | { ok: false; error: string };
+
+function diasEntre(a: string, b: string): number {
+  return Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86_400_000);
+}
+
+/** Valida lo que llega del formulario. `hoy` = AAAA-MM-DD en Madrid. */
+export function validarCobroManual(e: EntradaCobroManual, hoy: string): CobroManualValidado {
+  const importe = typeof e.importeCents === "number" ? e.importeCents : Number(e.importeCents);
+  if (!Number.isInteger(importe) || importe <= 0) return { ok: false, error: "Indica un importe mayor que cero." };
+  if (importe > MAX_COBRO_MANUAL_CENTS) return { ok: false, error: "El importe es demasiado alto (máximo 100.000 €)." };
+  const fecha = typeof e.fecha === "string" ? e.fecha.trim() : "";
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha) || Number.isNaN(Date.parse(`${fecha}T00:00:00Z`))) {
+    return { ok: false, error: "Indica la fecha del cobro." };
+  }
+  if (new Date(`${fecha}T00:00:00Z`).toISOString().slice(0, 10) !== fecha) {
+    return { ok: false, error: "La fecha del cobro no es válida." };
+  }
+  if (fecha > hoy) return { ok: false, error: "La fecha del cobro no puede ser futura." };
+  if (diasEntre(fecha, hoy) > DIAS_ATRAS_COBRO_MANUAL) {
+    return { ok: false, error: "La fecha del cobro es de hace más de dos años." };
+  }
+  const metodo = typeof e.metodo === "string" ? e.metodo : "";
+  if (!metodoLlevaApunte(metodo)) return { ok: false, error: "Elige cómo se ha cobrado." };
+  const motivo = MOTIVOS_COBRO_MANUAL.find((m) => m.valor === e.motivo)?.valor;
+  if (!motivo) return { ok: false, error: "Elige el concepto del cobro." };
+  const nota = limpiarMotivo(typeof e.nota === "string" ? e.nota : null);
+  if (motivo === "otro" && !nota) return { ok: false, error: "Con «Otro», escribe de qué es el cobro." };
+  return {
+    ok: true,
+    importeCents: importe,
+    fecha,
+    metodo: metodo as (typeof METODOS_CON_APUNTE)[number],
+    motivo,
+    nota,
+  };
+}
+
+/**
+ * Instante que se guarda como fecha del cobro: hoy → ahora; otro día → las
+ * 12:00 UTC de ese día (cae en el mismo día en Madrid, verano o invierno).
+ */
+export function instanteCobro(fecha: string, hoy: string, ahoraIso: string): string {
+  return fecha === hoy ? ahoraIso : `${fecha}T12:00:00.000Z`;
+}
+
+/**
+ * Filas de un cobro manual SUELTO (sin cuota): el pago del contrato (con la
+ * clave de idempotencia como id: dos clics = un insert) y su apunte de
+ * cartera, como un cobro en mano (efectivo → por liquidar; resto → cobrado,
+ * pendiente de validar en /wallet).
+ */
+export function filasCobroManual(a: {
+  clave: string;
+  companyId: string;
+  contractId: string;
+  customerId: string | null;
+  usuarioId: string;
+  /** Instante del cobro (instanteCobro). */
+  cuando: string;
+  importeCents: number;
+  metodo: string;
+  motivo: MotivoCobroManual;
+  nota: string | null;
+}): { pago: Record<string, unknown>; apunte: Record<string, unknown> } {
+  const concepto = conceptoCobroManual(a.motivo, a.nota);
+  return {
+    pago: {
+      id: a.clave,
+      company_id: a.companyId,
+      contract_id: a.contractId,
+      concept: concepto,
+      amount_cents: a.importeCents,
+      method: a.metodo,
+      moment: "intermediate",
+      status: "collected_pending_validation",
+      collected_at: a.cuando,
+      collected_by_user_id: a.usuarioId,
+      cobrada_manual_metodo: a.metodo,
+      notes: a.nota,
+    },
+    apunte: {
+      company_id: a.companyId,
+      contract_id: a.contractId,
+      contract_payment_id: a.clave,
+      customer_id: a.customerId,
+      concept: concepto,
+      amount_cents: a.importeCents,
+      ...camposApunteAlCobrar({ estadoPago: "pending", estadoApunte: null, metodo: a.metodo, usuarioId: a.usuarioId, ahora: a.cuando }),
+      notes: a.nota,
+    },
+  };
+}
+
+/** Al vincular el cobro a una cuota, el importe tiene que ser el de la cuota (sin cobros parciales). */
+export function errorVinculoCuota(cuota: { amount_cents: number; estado: EstadoCuota }, importeCents: number): string | null {
+  if (!puedeMarcarCobrada(cuota.estado)) {
+    return `Esa cuota está ${ETIQUETA_ESTADO_CUOTA[cuota.estado].toLowerCase()}: no se le puede aplicar un cobro.`;
+  }
+  if (cuota.amount_cents !== importeCents) {
+    return "El importe tiene que ser el de la cuota. Para un pago parcial, regístralo sin vincular.";
+  }
+  return null;
+}
+
 /** Ordena de más reciente a más antiguo por periodo (y fecha de alta). */
 export function ordenarHistorial<T extends { periodo: string | null; fecha: string | null }>(filas: T[]): T[] {
   return [...filas].sort((a, b) => {
-    const pa = a.periodo ?? "";
-    const pb = b.periodo ?? "";
+    // Sin mes (1ª cuota antigua, cobro manual): el mes de su fecha.
+    const pa = a.periodo ?? (a.fecha ?? "").slice(0, 7);
+    const pb = b.periodo ?? (b.fecha ?? "").slice(0, 7);
     if (pa !== pb) return pa < pb ? 1 : -1;
     return (b.fecha ?? "").localeCompare(a.fecha ?? "");
   });

@@ -953,6 +953,23 @@ export async function markContractSigned(id: string) {
       "El contrato no tiene productos. Añade al menos un equipo antes de firmar.",
     );
   }
+  // Forma de pago de las cuotas obligatoria (Mario 2026-12-04): todo contrato
+  // con cuota mensual sale firmado con domiciliación o transferencia.
+  {
+    const { data: fp, error: fpErr } = await admin
+      .from("contracts")
+      .select("plan_type, monthly_cents, financier_id, payment_method_recurring")
+      .eq("id", id)
+      .eq("company_id", session.company_id)
+      .maybeSingle();
+    if (fpErr) throw new Error(fpErr.message);
+    const { faltaFormaPago } = await import("./forma-pago");
+    if (fp && faltaFormaPago(fp as Parameters<typeof faltaFormaPago>[0])) {
+      throw new Error(
+        "Falta la forma de pago de las cuotas (domiciliación o transferencia). Elígela antes de firmar.",
+      );
+    }
+  }
   // Firma en persona: cliente y comercial tienen que haber firmado en la
   // pantalla (Mario 2026-11-26). La firma a distancia no pasa por aquí.
   {

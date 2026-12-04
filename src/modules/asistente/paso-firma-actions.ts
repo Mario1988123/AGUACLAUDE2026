@@ -16,13 +16,13 @@ import { toActionError } from "@/shared/lib/actions/safe-error";
 import { asistenteActivo } from "./ajustes-servidor";
 import { CONTRATO_FIRMABLE, type entradaPreferencia, type RolFirma, type TipoConsentimiento } from "./paso-firma";
 
-async function comprobarAcceso(): Promise<{ ok: true; companyId: string } | { ok: false; error: string }> {
+async function comprobarAcceso(): Promise<{ ok: true; companyId: string; usuarioId: string } | { ok: false; error: string }> {
   const session = await requireSession();
   if (!session.company_id) return { ok: false, error: "Usuario sin empresa" };
   if (!(await asistenteActivo(createAdminClient(), session.company_id))) {
     return { ok: false, error: "El asistente no está activo en tu empresa" };
   }
-  return { ok: true, companyId: session.company_id };
+  return { ok: true, companyId: session.company_id, usuarioId: session.user_id };
 }
 
 export type ResultadoGenerar =
@@ -108,6 +108,8 @@ export type EntradaFirmar = {
   }>;
   /** Los de `consentimientosAFirmar`. */
   consentimientos: Array<{ kind: TipoConsentimiento; granted: boolean }>;
+  /** Forma de pago de las cuotas elegida en el paso (Mario 2026-12-04); solo se guarda si el contrato no la tiene. */
+  formaPago?: string | null;
 };
 
 export type ResultadoFirmar =
@@ -161,6 +163,33 @@ export async function firmarContratoAsistenteAction(e: EntradaFirmar): Promise<R
       const r = await saveContractSignatureSafeAction(f);
       if (!r.ok) return { ok: false, fase: "firmas", error: r.error, firmasGuardadas: guardadas };
       guardadas.push(f.signer_role);
+    }
+
+    // 2 bis) Forma de pago de las cuotas: se guarda antes de la comprobación
+    // previa, que la exige en los contratos con cuota mensual.
+    if (e.formaPago) {
+      const { esFormaPagoCuotas } = await import("@/modules/contracts/forma-pago");
+      if (!esFormaPagoCuotas(e.formaPago)) {
+        return { ok: false, fase: "comprobacion", error: "Forma de pago no válida.", firmasGuardadas: guardadas };
+      }
+      try {
+        const { fijarFormaPagoNucleo } = await import("@/modules/contracts/forma-pago-servidor");
+        await fijarFormaPagoNucleo({
+          admin: createAdminClient(),
+          companyId: acceso.companyId,
+          contractId: e.contractId,
+          forma: e.formaPago,
+          usuarioId: acceso.usuarioId,
+          permitirCambio: false,
+        });
+      } catch (err) {
+        return {
+          ok: false,
+          fase: "comprobacion",
+          error: err instanceof Error ? err.message : "No se pudo guardar la forma de pago.",
+          firmasGuardadas: guardadas,
+        };
+      }
     }
 
     // 3) Comprobación previa: la misma que el modal de firma (bloquea si hay blockers).

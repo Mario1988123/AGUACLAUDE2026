@@ -712,6 +712,11 @@ export function AltaAsistente({
                   : undefined,
               }}
               reparto={{ valor: t4.reparto, onChange: t4.setReparto }}
+              formaPago={
+                t4.pideFormaPago
+                  ? { valor: t4.formaPago, onChange: t4.setFormaPago, error: t4.errorFormaPago }
+                  : undefined
+              }
             />
           )}
         </>

@@ -1,5 +1,7 @@
 "use client";
 
+import { etiquetaFormaPago, type FormaPagoCuotas } from "./forma-pago";
+import { FormaPagoContrato } from "./forma-pago-ui";
 import { useState } from "react";
 import { Sparkles, X, ArrowLeft, ArrowRight, CheckCircle2, Coins, PenLine, Calendar, FileText } from "lucide-react";
 import { Button } from "@/shared/ui/button";
@@ -68,6 +70,7 @@ export function ContractCompleteWizard({
   canEdit,
   canEditCollectedPayments = false,
   fechaInicio,
+  formaPago,
 }: {
   contractId: string;
   payments: PaymentRow[];
@@ -84,6 +87,8 @@ export function ContractCompleteWizard({
   preview: PreviewBag;
   canEdit: boolean;
   canEditCollectedPayments?: boolean;
+  /** Forma de pago de las cuotas (Mario 2026-12-04); undefined = el contrato no tiene cuota mensual. */
+  formaPago?: { actual: FormaPagoCuotas | null; editable: boolean };
   /** Opcional y aditivo: sin él, el asistente se comporta como siempre. */
   fechaInicio?: {
     inicial: string | null;
@@ -257,6 +262,13 @@ export function ContractCompleteWizard({
                     initialDates={initialPreference.dates}
                     canEdit={canEdit}
                   />
+                  {formaPago && (
+                    <FormaPagoContrato
+                      contractId={contractId}
+                      actual={formaPago.actual}
+                      editable={formaPago.editable}
+                    />
+                  )}
                   {fechaInicio && (
                     <FechaInicioClasico
                       contractId={contractId}
@@ -315,6 +327,16 @@ export function ContractCompleteWizard({
                       )}
                     </div>
                   </div>
+                  {formaPago && (
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-border p-3 text-sm">
+                      <span>Forma de pago de las cuotas</span>
+                      {formaPago.actual ? (
+                        <Badge variant="success">{etiquetaFormaPago(formaPago.actual)}</Badge>
+                      ) : (
+                        <Badge variant="warning">Falta (paso 2)</Badge>
+                      )}
+                    </div>
+                  )}
                   <Button onClick={() => setShowPreview(true)} className="w-full" variant="outline">
                     <FileText className="h-4 w-4" /> Ver contrato completo
                   </Button>

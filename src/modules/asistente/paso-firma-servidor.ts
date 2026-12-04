@@ -1,5 +1,6 @@
 import "server-only";
 
+import { esFormaPagoCuotas, faltaFormaPago, necesitaFormaPago, type FormaPagoCuotas } from "@/modules/contracts/forma-pago";
 import { listBankAccounts } from "@/modules/customers/bank-accounts/actions";
 import { listContractSignatures } from "@/modules/contracts/signatures-actions";
 import type { SessionClaims } from "@/shared/lib/auth/session";
@@ -63,6 +64,13 @@ export type DatosPaso4 = {
    * del 15): solo alquiler o renting (los que tienen cuota mensual).
    */
   ofrecePrimeraCuota?: boolean;
+  /**
+   * Forma de pago de las cuotas (Mario 2026-12-04): se pide al firmar si el
+   * plan tiene cuota mensual y el contrato aún no la tiene. `formaPagoActual`
+   * es la que ya tiene el contrato (null si falta o no hay contrato).
+   */
+  pideFormaPago?: boolean;
+  formaPagoActual?: FormaPagoCuotas | null;
 };
 
 /**
@@ -207,7 +215,7 @@ export async function leerDatosPaso4(
       ? db
           .from("contracts")
           .select(
-            "id, reference_code, status, signed_at, plan_type, preferred_install_time_slot, preferred_install_time_notes, preferred_install_days_of_week, preferred_install_dates",
+            "id, reference_code, status, signed_at, plan_type, monthly_cents, financier_id, payment_method_recurring, preferred_install_time_slot, preferred_install_time_notes, preferred_install_days_of_week, preferred_install_dates",
           )
           .eq("id", contratoId)
           .eq("company_id", companyId)
@@ -239,6 +247,9 @@ export async function leerDatosPaso4(
     status: string;
     signed_at: string | null;
     plan_type: string | null;
+    monthly_cents: number | null;
+    financier_id: string | null;
+    payment_method_recurring: string | null;
     preferred_install_time_slot: string | null;
     preferred_install_time_notes: string | null;
     preferred_install_days_of_week: number[] | null;
@@ -329,5 +340,10 @@ export async function leerDatosPaso4(
     ofrecePrimeraCuota: ["rental", "renting"].includes(
       String(contrato?.plan_type ?? propuesta?.chosen_plan_type ?? "cash"),
     ),
+    // Solo si falta: una ya puesta no se toca desde aquí (la cambia administración).
+    pideFormaPago: c
+      ? faltaFormaPago(c)
+      : necesitaFormaPago({ plan_type: String(propuesta?.chosen_plan_type ?? "cash") }),
+    formaPagoActual: c && esFormaPagoCuotas(c.payment_method_recurring) ? c.payment_method_recurring : null,
   };
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import type { FormaPagoCuotas } from "@/modules/contracts/forma-pago";
 import { useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { aceptarYGenerarContratoAsistenteAction, firmarContratoAsistenteAction } from "./paso-firma-actions";
 import { guardarDisponibilidadContratoSafeAction } from "@/modules/contracts/disponibilidad-actions";
@@ -120,6 +121,9 @@ export function usePasoFirma({
   // Fase 14 (17.2): una instalación por dirección o una sola. Solo se guarda
   // con el interruptor y equipos en dos o más direcciones.
   const [reparto, setRepartoBase] = useState<RepartoInstalacion>(() => repartoDesdeContrato(firma?.contrato?.reparto));
+  // Forma de pago de las cuotas (Mario 2026-12-04): obligatoria si el plan
+  // tiene cuota mensual; se guarda al firmar, antes de la comprobación previa.
+  const [formaPago, setFormaPagoBase] = useState<FormaPagoCuotas | null>(firma?.formaPagoActual ?? null);
 
   // Datos nuevos del servidor (cada vez que la página vuelve al paso 4).
   if (firma && firma !== datos) {
@@ -141,6 +145,7 @@ export function usePasoFirma({
       setPrimeraCuotaMesSiguienteBase(firma.contrato?.primeraCuotaMesSiguiente === true);
       setMesSigGuardado(firma.contrato?.primeraCuotaMesSiguiente === true);
       setRepartoBase(repartoDesdeContrato(firma.contrato?.reparto));
+      setFormaPagoBase(firma.formaPagoActual ?? null);
       setIntentado(false);
       setConfirmando(false);
       setError(null);
@@ -159,6 +164,10 @@ export function usePasoFirma({
   const setPrimeraCuotaMesSiguiente = (v: boolean) => {
     setConfirmando(false);
     setPrimeraCuotaMesSiguienteBase(v);
+  };
+  const setFormaPago = (f: FormaPagoCuotas) => {
+    setConfirmando(false);
+    setFormaPagoBase(f);
   };
   const setReparto = (r: RepartoInstalacion) => {
     setConfirmando(false);
@@ -183,7 +192,15 @@ export function usePasoFirma({
   // Sin indicar no es error; indicada, tiene que estar bien (horas en orden…).
   const errorDisp = validarDisponibilidad(disponibilidad);
   const errorFecha = leerFechaInicio(fechaInicio) ? null : "la fecha de inicio (elige un día válido)";
-  const faltas = datos && fase === "por_firmar" ? queFaltaPaso4(estado, guardadas, datos.preFirma) : [];
+  const pideFormaPago = datos?.pideFormaPago === true;
+  const errorFormaPago = pideFormaPago && !formaPago ? "Elige cómo pagará las cuotas" : null;
+  const faltas =
+    datos && fase === "por_firmar"
+      ? [
+          ...queFaltaPaso4(estado, guardadas, datos.preFirma),
+          ...(pideFormaPago ? [{ clave: "forma_pago", texto: "Forma de pago de las cuotas", hecho: !!formaPago }] : []),
+        ]
+      : [];
 
   function enfocarId(domId: string) {
     const el = document.getElementById(domId);
@@ -211,6 +228,11 @@ export function usePasoFirma({
     if (errorFecha) {
       setConfirmando(false);
       enfocarId("pf-fecha_inicio");
+      return false;
+    }
+    if (errorFormaPago) {
+      setConfirmando(false);
+      enfocarId("pf-forma_pago");
       return false;
     }
     if (errorDisp) {
@@ -328,6 +350,7 @@ export function usePasoFirma({
         preferencia: pref,
         firmas,
         consentimientos: consentimientosAFirmar(estado.consentimientos),
+        formaPago: pideFormaPago ? formaPago : null,
       });
       if (!r.ok) {
         // Lo que sí se guardó queda como firmado: reintentar no lo repite.
@@ -401,6 +424,10 @@ export function usePasoFirma({
     setPrimeraCuotaMesSiguiente,
     reparto,
     setReparto,
+    pideFormaPago,
+    formaPago,
+    setFormaPago,
+    errorFormaPago: intentado ? errorFormaPago : null,
     guardando,
     error,
     firmar,

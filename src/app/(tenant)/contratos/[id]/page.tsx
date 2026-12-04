@@ -63,6 +63,9 @@ import { getSepaMandateByContract } from "@/modules/sepa/mandate-actions";
 import { SendRemoteSignButton } from "@/modules/contracts/remote-sign-button";
 import { ReintegrarFianzaSlot } from "@/modules/contracts/reintegrar-fianza-slot";
 import { HistorialCuotasCard } from "@/modules/contracts/historial-cuotas-card";
+import { avisarFaltaFormaPago, esFormaPagoCuotas, necesitaFormaPago, puedeFijarFormaPago } from "@/modules/contracts/forma-pago";
+import { FormaPagoContrato } from "@/modules/contracts/forma-pago-ui";
+import { esSoloTecnico } from "@/shared/lib/auth/role-scope";
 
 export const dynamic = "force-dynamic";
 
@@ -183,6 +186,19 @@ export default async function ContractDetailPage({
     ["rental", "renting"].includes(contract.plan_type) && ((contract as { monthly_cents?: number | null }).monthly_cents ?? 0) > 0;
   const primeraCuotaMesSiguiente =
     (contract as { primera_cuota_mes_siguiente?: unknown }).primera_cuota_mes_siguiente === true;
+  // Forma de pago de las cuotas (Mario 2026-12-04): obligatoria con cuota mensual.
+  const contratoFormaPago = contract as unknown as {
+    plan_type: string;
+    monthly_cents?: number | null;
+    financier_id?: string | null;
+    payment_method_recurring?: string | null;
+    status: string;
+  };
+  const formaPagoActual = esFormaPagoCuotas(contratoFormaPago.payment_method_recurring)
+    ? contratoFormaPago.payment_method_recurring
+    : null;
+  const formaPagoNecesaria = necesitaFormaPago(contratoFormaPago);
+  const avisoFormaPago = avisarFaltaFormaPago(contratoFormaPago);
   // Ya firmado (Mario 2026-12-04): se ve de qué mes es la 1ª cuota y la
   // administración puede cambiarla mientras el mes de inicio y el siguiente
   // no tengan cuota generada (estadoCambioPrimeraCuota).
@@ -486,6 +502,19 @@ export default async function ContractDetailPage({
               />
             </div>
           )}
+          {avisoFormaPago && (
+            <div className="mt-2 max-w-xl">
+              <FormaPagoContrato
+                contractId={contract.id}
+                actual={null}
+                editable={puedeFijarFormaPago({
+                  actual: null,
+                  esAdminODirector: canEditClauses,
+                  puedeEditarContrato: !esSoloTecnico(session),
+                })}
+              />
+            </div>
+          )}
           {mostrarPrimeraCuotaFirmado && fechaPrimeraCuota && (
             <PrimeraCuotaContratoFicha
               contractId={contract.id}
@@ -519,6 +548,18 @@ export default async function ContractDetailPage({
             defaultCustomerTaxId={customerSnap.tax_id ?? null}
             canEdit={canEditClauses || ["draft", "pending_data", "pending_signature"].includes(contract.status)}
             canEditCollectedPayments={canEditCollectedPayments}
+            formaPago={
+              formaPagoNecesaria
+                ? {
+                    actual: formaPagoActual,
+                    editable: puedeFijarFormaPago({
+                      actual: formaPagoActual,
+                      esAdminODirector: canEditClauses,
+                      puedeEditarContrato: !esSoloTecnico(session),
+                    }),
+                  }
+                : undefined
+            }
             fechaInicio={
               hayColumnaFechaInicio
                 ? {

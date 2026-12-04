@@ -107,7 +107,9 @@ describe("paridad evaluarPreFirma ↔ getContractPreSignReadiness", () => {
   for (const c of CASOS) {
     it(c.nombre, async () => {
       filas = {
-        contrato: { customer_id: "cli", plan_type: c.plan },
+        // La forma de pago de las cuotas va aparte en el asistente (como las
+        // firmas dibujadas): aquí, ya puesta.
+        contrato: { customer_id: "cli", plan_type: c.plan, payment_method_recurring: "direct_debit" },
         cliente: {
           id: "cli",
           party_kind: c.party_kind,
@@ -146,4 +148,43 @@ describe("paridad evaluarPreFirma ↔ getContractPreSignReadiness", () => {
       expect(puro.warnings).toEqual(clasico!.warnings);
     });
   }
+});
+
+describe("forma de pago de las cuotas (Mario 2026-12-04)", () => {
+  it("alquiler sin forma de pago: bloquea la firma; contado no", async () => {
+    const cliente = {
+      id: "cli",
+      party_kind: "individual",
+      is_autonomo: false,
+      legal_name: null,
+      trade_name: null,
+      first_name: "X",
+      last_name: null,
+      email: "a@b.es",
+      phone_primary: "+34 612345678",
+      phone_secondary: null,
+      tax_id: "12345678Z",
+      notes: null,
+    };
+    const resto = {
+      cliente,
+      direccion: { id: "d", street_type: "calle", street: "Mar", postal_code: "07150", city: "Andratx" },
+      banco: { id: "b", iban: "ES0000000000000000000000", account_holder_name: null, is_validated: true },
+      fotos: 1,
+    };
+    filas = { ...resto, contrato: { customer_id: "cli", plan_type: "rental", monthly_cents: 3290, payment_method_recurring: null } };
+    const sin = await getContractPreSignReadiness("contrato");
+    expect(sin!.blockers).toContain("Forma de pago de las cuotas");
+    expect(sin!.forma_pago).toEqual({ necesaria: true, actual: null });
+
+    filas = { ...resto, contrato: { customer_id: "cli", plan_type: "rental", monthly_cents: 3290, payment_method_recurring: "transfer" } };
+    const con = await getContractPreSignReadiness("contrato");
+    expect(con!.blockers).not.toContain("Forma de pago de las cuotas");
+    expect(con!.forma_pago).toEqual({ necesaria: true, actual: "transfer" });
+
+    filas = { ...resto, contrato: { customer_id: "cli", plan_type: "cash", payment_method_recurring: null } };
+    const contado = await getContractPreSignReadiness("contrato");
+    expect(contado!.forma_pago.necesaria).toBe(false);
+    expect(contado!.blockers).not.toContain("Forma de pago de las cuotas");
+  });
 });

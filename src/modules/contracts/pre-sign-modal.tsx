@@ -43,6 +43,7 @@ import { upsertAddressSafeAction } from "@/modules/addresses/actions";
 import { createBankAccountSafeAction } from "@/modules/customers/bank-accounts/actions";
 import { uploadContractPhotoAction } from "./photo-actions";
 import { markContractSignedSafeAction } from "./actions";
+import { FormaPagoContrato } from "./forma-pago-ui";
 import { recordCustomerConsentSafe } from "@/modules/customers/consents-actions";
 
 interface Props {
@@ -419,6 +420,14 @@ export function PreSignContractModal({ contractId, onClose }: Props) {
                   />
                 </div>
 
+                {readiness.forma_pago?.necesaria && !readiness.forma_pago.actual && (
+                  <FormaPagoContrato
+                    contractId={contractId}
+                    actual={null}
+                    editable
+                    onGuardada={() => void reload()}
+                  />
+                )}
                 {readiness.blockers.length > 0 && (
                   <div className="rounded-xl border-2 border-destructive bg-destructive/5 p-3">
                     <p className="flex items-center gap-1.5 text-sm font-bold text-destructive">

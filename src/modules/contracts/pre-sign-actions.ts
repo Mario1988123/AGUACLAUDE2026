@@ -60,6 +60,8 @@ export interface PreSignReadiness {
     iban_validated: boolean;
     has_id_photo: boolean;
   };
+  /** Forma de pago de las cuotas (Mario 2026-12-04): obligatoria con cuota mensual. */
+  forma_pago: { necesaria: boolean; actual: "direct_debit" | "transfer" | null };
   blockers: string[];
   warnings: string[];
 }
@@ -82,12 +84,15 @@ export async function getContractPreSignReadiness(
 
   const { data: contractRow } = await supabase
     .from("contracts")
-    .select("customer_id, plan_type")
+    .select("customer_id, plan_type, monthly_cents, financier_id, payment_method_recurring")
     .eq("id", contractId)
     .maybeSingle();
   const cr = contractRow as {
     customer_id: string | null;
     plan_type: "cash" | "rental" | "renting" | null;
+    monthly_cents: number | null;
+    financier_id: string | null;
+    payment_method_recurring: string | null;
   } | null;
   const customerId = cr?.customer_id;
   const planType = cr?.plan_type ?? null;
@@ -252,6 +257,12 @@ export async function getContractPreSignReadiness(
     blockers.push("IBAN del cliente (puede ser ES00 pendiente)");
   }
 
+  // Forma de pago de las cuotas (Mario 2026-12-04).
+  const { necesitaFormaPago, esFormaPagoCuotas, TEXTO_FALTA_FORMA_PAGO } = await import("./forma-pago");
+  const formaNecesaria = cr ? necesitaFormaPago(cr) : false;
+  const formaActual = cr && esFormaPagoCuotas(cr.payment_method_recurring) ? cr.payment_method_recurring : null;
+  if (formaNecesaria && !formaActual) blockers.push(TEXTO_FALTA_FORMA_PAGO);
+
   // Firma en persona: las dos firmas dibujadas (Mario 2026-11-26).
   {
     const { firmasQueFaltan } = await import("./firmas-dibujadas");
@@ -272,6 +283,7 @@ export async function getContractPreSignReadiness(
     primary_bank: b,
     has_id_photo: (photoCount ?? 0) > 0,
     checks,
+    forma_pago: { necesaria: formaNecesaria, actual: formaActual },
     blockers,
     warnings,
   };

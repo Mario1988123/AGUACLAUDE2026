@@ -28,6 +28,8 @@ import { REPARTO_POR_DEFECTO, pideReparto, type RepartoInstalacion } from "./dir
 import { DisponibilidadEditor } from "@/modules/free-trials/disponibilidad-editor";
 import type { Disponibilidad } from "@/modules/free-trials/disponibilidad";
 import { CampoFechaInicio } from "@/modules/contracts/fecha-inicio-ui";
+import { EleccionFormaPago } from "@/modules/contracts/forma-pago-ui";
+import type { FormaPagoCuotas } from "@/modules/contracts/forma-pago";
 import {
   DIAS,
   FRANJAS,
@@ -402,6 +404,7 @@ export function PasoFirma({
   disponibilidad,
   fechaInicio,
   reparto: repartoControlado,
+  formaPago,
 }: {
   datos: DatosPaso4;
   estado: EstadoFirma;
@@ -436,6 +439,8 @@ export function PasoFirma({
   };
   /** Fase 14 (17.2): elección controlada por el hook (se guarda al firmar). */
   reparto?: { valor: RepartoInstalacion; onChange: (r: RepartoInstalacion) => void };
+  /** Forma de pago de las cuotas (Mario 2026-12-04): solo si hay que pedirla. */
+  formaPago?: { valor: FormaPagoCuotas | null; onChange: (f: FormaPagoCuotas) => void; error: string | null };
 }) {
   const p = datos.propuesta;
   // Fase 14 (17.2): elección de instalaciones con equipos en varias
@@ -610,6 +615,18 @@ export function PasoFirma({
           {datos.cuenta?.titular && <Dato etiqueta="Titular">{datos.cuenta.titular}</Dato>}
         </dl>
         {errIban && <p className="mt-1 text-sm font-medium text-destructive">Falta: {errIban}</p>}
+        {formaPago && (
+          <div className="mt-4">
+            <p className="mb-2 text-[15px] font-semibold text-foreground">Forma de pago de las cuotas</p>
+            <EleccionFormaPago
+              id="pf-forma_pago"
+              valor={formaPago.valor}
+              onChange={formaPago.onChange}
+              disabled={fase === "firmado"}
+              error={formaPago.error}
+            />
+          </div>
+        )}
         {datos.contrato && datos.contrato.pagos.length > 0 ? (
           <ul className="mt-3 space-y-1 text-[15px]">
             {datos.contrato.pagos.map((x) => (

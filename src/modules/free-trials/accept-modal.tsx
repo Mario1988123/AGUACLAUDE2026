@@ -1,5 +1,7 @@
 "use client";
 
+import { EleccionFormaPago } from "@/modules/contracts/forma-pago-ui";
+import type { FormaPagoCuotas } from "@/modules/contracts/forma-pago";
 import { useEffect, useMemo, useState, useTransition, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { Check, Banknote, CalendarClock, Wrench, CheckCheck, Repeat2, Repeat } from "lucide-react";
@@ -74,6 +76,8 @@ export function AcceptFreeTrialButton({
   // 1ª cuota «este mes / el siguiente» si hoy no es día 1 (Mario
   // 2026-12-04). Con el equipo de la prueba el contrato empieza al firmar.
   const [primeraCuotaMesSiguiente, setPrimeraCuotaMesSiguiente] = useState(false);
+  // Forma de pago de las cuotas (Mario 2026-12-04): obligatoria en alquiler y renting.
+  const [formaPago, setFormaPago] = useState<FormaPagoCuotas | null>(null);
   const hoy = useMemo(() => madridDateKey(new Date()), []);
   const [maintenanceIncluded, setMaintenanceIncluded] = useState(true);
   const [maintPeriodicity, setMaintPeriodicity] = useState<number>(12);
@@ -166,6 +170,11 @@ export function AcceptFreeTrialButton({
       notify.warning("Indica la cuota mensual");
       return;
     }
+    if (plan !== "cash" && !formaPago) {
+      notify.warning("Elige la forma de pago de las cuotas");
+      document.getElementById("aceptar-prueba-forma-pago")?.focus();
+      return;
+    }
     if (!installationIncluded && (!installationCents || installationCents <= 0)) {
       notify.warning("Indica el coste de instalación o márcala como incluida");
       return;
@@ -181,6 +190,7 @@ export function AcceptFreeTrialButton({
         installation_cents: installationIncluded ? null : installationCents,
         charge_first_payment_now: plan === "rental" ? chargeFirstNow : false,
         primera_cuota_mes_siguiente: plan !== "cash" && !cambia ? primeraCuotaMesSiguiente : false,
+        forma_pago_cuotas: plan === "cash" ? null : formaPago,
         maintenance_included: maintenanceIncluded,
         maintenance_periodicity_months: maintenanceIncluded ? maintPeriodicity : null,
         maintenance_months_included: maintenanceIncluded ? maintMonthsIncluded : null,
@@ -340,6 +350,15 @@ export function AcceptFreeTrialButton({
                       <MoneyInput valueCents={depositCents} onChangeCents={setDepositCents} />
                     </Field>
                   )}
+                  <div className="space-y-1">
+                    <p className="text-sm font-medium">Forma de pago de las cuotas</p>
+                    <EleccionFormaPago
+                      id="aceptar-prueba-forma-pago"
+                      valor={formaPago}
+                      onChange={setFormaPago}
+                      disabled={pending}
+                    />
+                  </div>
                   {plan === "rental" && (
                     <label className="flex items-center gap-2 text-sm">
                       <input
