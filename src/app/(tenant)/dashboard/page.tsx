@@ -1,4 +1,5 @@
 import { requireSession } from "@/shared/lib/auth/session";
+import { TarjetaAvisosInicio } from "@/modules/notifications/peticion-avisos";
 import Link from "next/link";
 import { Gift } from "lucide-react";
 import { alcanceEmbudo } from "@/modules/embudo/datos";
@@ -374,6 +375,10 @@ async function renderDashboard({
           />
         )}
       </div>
+
+      {/* C2 (2026-12-04): tarjeta suave para activar los avisos push. Solo
+          sale si este dispositivo los admite y aún no están activos. */}
+      <TarjetaAvisosInicio />
 
       {/* Guía de configuración inicial. Solo nivel 1 (admin) — los pasos
           son configuración de empresa, no operativa. */}

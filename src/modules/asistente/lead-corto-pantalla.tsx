@@ -21,6 +21,7 @@ import { BotonTipo, CLASE_CAMPO, Campo } from "./campos";
 import { ColumnaDerecha, QueFalta, TarjetaAsistente } from "./columna-derecha";
 import { PieAccion } from "./pie-accion";
 import { crearLeadAsistenteAction } from "./lead-corto-actions";
+import { pedirAvisosEnBuenMomento } from "@/modules/notifications/peticion-avisos";
 import {
   esErrorDuplicado,
   validarLeadCorto,
@@ -144,6 +145,8 @@ export function LeadCortoPantalla({
       setGuardadoA(new Date());
       // La URL apunta al lead: recargar o volver atrás no lo duplica.
       window.history.replaceState(null, "", `?lead_id=${r.lead_id}`);
+      // Buen momento para ofrecer los avisos (C2).
+      pedirAvisosEnBuenMomento("Lead guardado.");
     } catch (e) {
       setErrorServidor({
         texto: e instanceof Error ? e.message : "No se pudo conectar con el servidor.",

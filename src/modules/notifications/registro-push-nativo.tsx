@@ -24,9 +24,10 @@ import {
  *  · Fuera de la app, o en una versión de la app sin push, no hace NADA.
  *  · Si el permiso ya está dado: registra el dispositivo y manda el token al
  *    servidor (al iniciar sesión y en cada arranque).
- *  · Si aún no se ha preguntado: enseña un aviso PROPIO que explica para qué
- *    son los avisos; el permiso del sistema solo sale si el usuario pulsa
- *    «Activar avisos».
+ *  · Si aún no se ha preguntado: NO pregunta al entrar (C2, 2026-12-04). La
+ *    petición «en buen momento» es de <PeticionAvisosPush /> y de la tarjeta
+ *    del inicio (peticion-avisos.tsx): enseñan un aviso PROPIO y el permiso
+ *    del sistema solo sale si el usuario pulsa «Activar avisos».
  *  · Al tocar una notificación navega a la `url` que trae.
  *  · Si llega con la app abierta, la enseña como aviso dentro de la app.
  *
@@ -45,10 +46,7 @@ const CANAL_ANDROID = "avisos";
  *  movil/capacitor.config.ts). La 1.0.0 no la lleva: en Android esa versión no
  *  tiene Firebase y llamar a register() la cierra de golpe. */
 const MARCA_PUSH = "HMPush/";
-const CLAVE_POSPUESTO = "hm_push_aviso_pospuesto";
 const CLAVE_DESACTIVADO = "hm_push_desactivado";
-const DIAS_POSPUESTO = 7;
-const ESPERA_AVISO_MS = 2500;
 
 interface PuenteCapacitor {
   isNativePlatform?: () => boolean;
@@ -141,7 +139,7 @@ function rutaSegura(valor: unknown): string {
 // Estado compartido (un único registro por carga de página)
 // ---------------------------------------------------------------------------
 
-type Permiso = "desconocido" | "preguntar" | "concedido" | "denegado";
+export type Permiso = "desconocido" | "preguntar" | "concedido" | "denegado";
 
 interface EstadoPush {
   permiso: Permiso;
@@ -170,7 +168,7 @@ function suscribir(aviso: () => void): () => void {
   };
 }
 
-function useEstadoPush(): EstadoPush {
+export function useEstadoPush(): EstadoPush {
   return useSyncExternalStore(
     suscribir,
     () => estado,
@@ -265,7 +263,7 @@ async function registrarDispositivo(): Promise<void> {
 }
 
 /** Pide el permiso al sistema y, si lo dan, registra el dispositivo. */
-async function activarPush(): Promise<Permiso> {
+export async function activarPush(): Promise<Permiso> {
   ponerOyentes();
   escribirLocal(CLAVE_DESACTIVADO, null);
   const permiso = aPermiso(await llamar("requestPermissions"));
@@ -292,9 +290,6 @@ async function desactivarPush(): Promise<void> {
 
 export function RegistroPushNativo({ userId }: { userId: string }) {
   const router = useRouter();
-  const { permiso } = useEstadoPush();
-  const [avisoVisible, setAvisoVisible] = useState(false);
-  const [pendiente, startTransition] = useTransition();
 
   // Navegación al tocar una notificación: por el router de Next (sin recargar).
   useEffect(() => {
@@ -314,7 +309,8 @@ export function RegistroPushNativo({ userId }: { userId: string }) {
   }, [router]);
 
   // Arranque e inicio de sesión: comprobar el permiso y, si está dado,
-  // registrar el dispositivo y mandar el token.
+  // registrar el dispositivo y mandar el token. Si aún no se ha preguntado,
+  // aquí NO se pregunta: lo hace <PeticionAvisosPush /> en un buen momento.
   useEffect(() => {
     if (!userId || !appAdmitePush()) return;
     usuarioActual = userId;
@@ -324,97 +320,25 @@ export function RegistroPushNativo({ userId }: { userId: string }) {
     enviarAlServidor();
 
     let cancelado = false;
-    let temporizador: ReturnType<typeof setTimeout> | undefined;
     llamar("checkPermissions")
       .then((resultado) => {
         if (cancelado) return;
         const actual = aPermiso(resultado);
         cambiar({ permiso: actual });
-        if (actual === "concedido") {
-          if (leerLocal(CLAVE_DESACTIVADO) !== "1") {
-            registrarDispositivo().catch((e) =>
-              console.warn("[push] no se pudo registrar el dispositivo:", e),
-            );
-          }
-          return;
+        if (actual === "concedido" && leerLocal(CLAVE_DESACTIVADO) !== "1") {
+          registrarDispositivo().catch((e) =>
+            console.warn("[push] no se pudo registrar el dispositivo:", e),
+          );
         }
-        if (actual !== "preguntar") return;
-        const pospuesto = Number(leerLocal(CLAVE_POSPUESTO) ?? 0);
-        if (pospuesto && Date.now() - pospuesto < DIAS_POSPUESTO * 86_400_000) return;
-        // Nunca nada más abrir: se deja que el usuario vea antes su pantalla.
-        temporizador = setTimeout(() => {
-          if (!cancelado) setAvisoVisible(true);
-        }, ESPERA_AVISO_MS);
       })
       .catch((e) => console.warn("[push] no se pudo consultar el permiso:", e));
 
     return () => {
       cancelado = true;
-      if (temporizador) clearTimeout(temporizador);
     };
   }, [userId]);
 
-  if (!avisoVisible || permiso !== "preguntar") return null;
-
-  function ahoraNo() {
-    escribirLocal(CLAVE_POSPUESTO, String(Date.now()));
-    setAvisoVisible(false);
-  }
-
-  function activar() {
-    startTransition(async () => {
-      try {
-        const resultado = await activarPush();
-        setAvisoVisible(false);
-        if (resultado === "concedido") {
-          notify.success("Avisos activados en este móvil");
-        } else {
-          // Dijo que no en el aviso del sistema: no se insiste.
-          escribirLocal(CLAVE_POSPUESTO, String(Date.now()));
-        }
-      } catch (e) {
-        setAvisoVisible(false);
-        console.warn("[push] no se pudieron activar los avisos:", e);
-        notify.warning(
-          "No se pudieron activar los avisos",
-          "Inténtalo más tarde desde Mi perfil.",
-        );
-      }
-    });
-  }
-
-  return (
-    <div
-      role="dialog"
-      aria-labelledby="aviso-push-titulo"
-      aria-describedby="aviso-push-texto"
-      className="fixed inset-x-3 z-50 mx-auto max-w-md rounded-2xl border bg-card p-4 text-card-foreground shadow-lg"
-      style={{ bottom: "calc(var(--safe-bottom, 0px) + 5.5rem)" }}
-    >
-      <div className="flex items-start gap-3">
-        <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
-          <Bell className="h-5 w-5" aria-hidden />
-        </span>
-        <div className="min-w-0">
-          <p id="aviso-push-titulo" className="text-sm font-semibold">
-            ¿Te avisamos en este móvil?
-          </p>
-          <p id="aviso-push-texto" className="mt-1 text-sm text-muted-foreground">
-            Solo cuando tengas que hacer algo: una instalación o una cita que te asignan, una
-            incidencia, un cambio en tu agenda. Sin publicidad, y lo puedes quitar en Mi perfil.
-          </p>
-        </div>
-      </div>
-      <div className="mt-3 flex justify-end gap-2">
-        <Button variant="ghost" size="sm" onClick={ahoraNo} disabled={pendiente}>
-          Ahora no
-        </Button>
-        <Button size="sm" onClick={activar} disabled={pendiente}>
-          {pendiente ? "Activando…" : "Activar avisos"}
-        </Button>
-      </div>
-    </div>
-  );
+  return null;
 }
 
 // ---------------------------------------------------------------------------

@@ -9,6 +9,7 @@ import { Label } from "@/shared/ui/label";
 import { notify } from "@/shared/hooks/use-toast";
 import { AVISO_IBAN_EN_NOTAS, contieneIban } from "@/shared/lib/validations/datos-sensibles";
 import { createLeadAction } from "./actions";
+import { pedirAvisosEnBuenMomento } from "@/modules/notifications/peticion-avisos";
 import { LEAD_POTENTIAL } from "./schemas";
 import { leerValorOrigen, type OrigenPropio } from "./origen-valor";
 import { SelectorOrigenLead } from "./selector-origen";
@@ -262,7 +263,11 @@ export function LeadCreateForm({ origenesPropios = [] }: { origenesPropios?: Ori
       } catch (err) {
         if (err && typeof err === "object" && "digest" in err) {
           const d = String((err as { digest?: unknown }).digest);
-          if (d.startsWith("NEXT_REDIRECT")) throw err;
+          if (d.startsWith("NEXT_REDIRECT")) {
+            // Lead creado: buen momento para ofrecer los avisos (C2).
+            pedirAvisosEnBuenMomento("Lead creado.");
+            throw err;
+          }
         }
         notify.error("No se pudo crear", err instanceof Error ? err.message : String(err));
       }

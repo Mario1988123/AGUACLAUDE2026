@@ -10,6 +10,7 @@ import { notify } from "@/shared/hooks/use-toast";
 import { createProposalSafeAction, updateProposalSafeAction } from "./actions";
 import { PERIODICITY_OPTIONS, PLAN_TYPE_LABEL } from "./schemas";
 import type { ProductForProposal } from "@/modules/products/actions";
+import { BuscadorProducto } from "@/modules/products/buscador-producto";
 import {
   cuotaRentingParaDuracion,
   duracionAlquilerAlPrimerEquipo,
@@ -733,17 +734,43 @@ function ItemEditor({
         </div>
       )}
       <div className="flex items-start gap-3">
-        <select
-          value={item.product_id}
-          onChange={(e) => onChange({ product_id: e.target.value })}
-          className="h-11 min-w-0 flex-1 rounded-md border border-input bg-background px-3 text-base"
-        >
-          {productOptions.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
+        {complementProducts ? (
+          // Complemento: lista corta (solo los compatibles con su principal).
+          <select
+            value={item.product_id}
+            onChange={(e) => onChange({ product_id: e.target.value })}
+            className="h-11 min-w-0 flex-1 rounded-md border border-input bg-background px-3 text-base"
+          >
+            {productOptions.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        ) : (
+          // C3 (2026-12-04): búsqueda en servidor en vez del desplegable con
+          // el catálogo entero. Solo devuelve productos con plan de esta
+          // modalidad (y duración en renting) y sin variantes, como la lista
+          // de antes; el precio se pone igual que al elegir en el desplegable.
+          <BuscadorProducto
+            className="flex-1"
+            valor={product ? { id: product.id, nombre: product.name } : null}
+            filtros={{
+              plan: { tipo: planType, duracion: planType === "renting" ? duration : null },
+              sinVariantes: true,
+            }}
+            onElegir={(p) => {
+              if (!availableProducts.some((x) => x.id === p.id)) {
+                notify.warning(
+                  "Ese producto no está en la lista de esta propuesta",
+                  "Si lo acabas de crear o de tarifar, recarga la página.",
+                );
+                return;
+              }
+              onChange({ product_id: p.id });
+            }}
+          />
+        )}
         <Button variant="ghost" size="icon" onClick={onRemove} type="button">
           <Trash2 className="h-4 w-4 text-destructive" />
         </Button>

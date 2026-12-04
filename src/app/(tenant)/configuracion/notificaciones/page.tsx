@@ -6,6 +6,8 @@ import { BackButton } from "@/shared/components/back-button";
 import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { avisosStockApagados } from "@/modules/notifications/avisos-desactivados";
 import { AvisosStockSwitch } from "@/modules/config/notificaciones/avisos-stock-switch";
+import { listarAvisosDelEquipo } from "@/modules/notifications/dispositivos-equipo";
+import { TablaAvisosEquipo } from "@/modules/notifications/avisos-equipo-tabla";
 
 export const dynamic = "force-dynamic";
 
@@ -31,6 +33,14 @@ export default async function ConfigNotificacionesPage() {
   const stockApagado = session.company_id
     ? await avisosStockApagados(createAdminClient(), session.company_id)
     : false;
+  // C2 (2026-12-04): quién del equipo recibe avisos push. Siempre de la
+  // empresa de la sesión (el superadmin sin empresa no ve esta lista).
+  const equipoAvisos = session.company_id
+    ? await listarAvisosDelEquipo(session.company_id).catch((e) => {
+        console.error("[config/notificaciones] avisos del equipo:", e instanceof Error ? e.message : e);
+        return null;
+      })
+    : null;
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap sm:flex-nowrap items-start justify-between gap-3">
@@ -50,6 +60,22 @@ export default async function ConfigNotificacionesPage() {
           </CardHeader>
           <CardContent className="space-y-2">
             <AvisosStockSwitch activoInicial={!stockApagado} />
+          </CardContent>
+        </Card>
+      )}
+      {session.company_id && (
+        <Card id="avisos-equipo">
+          <CardHeader>
+            <CardTitle className="text-base">Avisos push del equipo</CardTitle>
+          </CardHeader>
+          <CardContent>
+            {equipoAvisos ? (
+              <TablaAvisosEquipo filas={equipoAvisos} />
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                No se ha podido cargar la lista. Recarga la página en un momento.
+              </p>
+            )}
           </CardContent>
         </Card>
       )}
@@ -103,8 +129,9 @@ export default async function ConfigNotificacionesPage() {
             <strong>/configuracion/mailing</strong>.
           </p>
           <p>
-            <strong>push</strong> → notificación push del navegador. Disponible
-            con la PWA activa (actualmente desactivada por configuración).
+            <strong>push</strong> → aviso en el móvil (app de iOS y Android) o en
+            el navegador. Cada persona lo activa en su dispositivo; arriba ves
+            quién lo tiene.
           </p>
         </CardContent>
       </Card>

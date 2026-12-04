@@ -23,7 +23,7 @@ const SECTIONS = [
   { href: "/configuracion/financieras", label: "Financieras", icon: "Landmark", desc: "Renting y financiación, coeficientes por plazo" },
   { href: "/configuracion/gastos", label: "Gastos comerciales", icon: "Receipt", desc: "Dietas, kilometraje, OCR Mindee, límites IRPF" },
   { href: "/configuracion/calculadora-ahorro", label: "Calculadora ahorro", icon: "Calculator", desc: "Marcas de agua, scraper precios, parámetros eco" },
-  { href: "/configuracion/notificaciones", label: "Notificaciones", icon: "Bell", desc: "Opt-in por evento y canal" },
+  { href: "/configuracion/notificaciones", label: "Notificaciones", icon: "Bell", desc: "Eventos, canales y quién del equipo recibe avisos push" },
   { href: "/configuracion/dashboard", label: "Dashboard", icon: "LayoutDashboard", desc: "KPIs por rol y período" },
   { href: "/configuracion/productos", label: "Productos", icon: "Package", desc: "Categorías y atributos" },
   { href: "/configuracion/pdf", label: "Fichas PDF", icon: "FileText", desc: "Plantilla de ficha técnica (Estándar / IAGUA) y colores" },

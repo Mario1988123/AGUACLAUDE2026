@@ -7,6 +7,7 @@ import { Check, Hand, MapPin, Shuffle, UserRound } from "lucide-react";
 import { Button } from "@/shared/ui/button";
 import { notify } from "@/shared/hooks/use-toast";
 import { quedarmeLeadAction, repartirBolsaAction } from "./bolsa-actions";
+import { pedirAvisosEnBuenMomento } from "@/modules/notifications/peticion-avisos";
 import type { LeadBolsa } from "./bolsa-logica";
 
 interface Props {
@@ -88,6 +89,8 @@ export function BolsaPanel({ leads, comerciales, puedeRepartir, puedeQuedarse }:
       }
       setCogidos((prev) => new Set(prev).add(id));
       notify.success("Es tuyo", "Ya lo tienes en tu cartera de leads.");
+      // Buen momento para ofrecer los avisos (C2).
+      pedirAvisosEnBuenMomento("Ese lead ya es tuyo.");
       router.refresh();
     });
   }

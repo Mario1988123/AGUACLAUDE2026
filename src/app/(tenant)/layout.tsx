@@ -30,6 +30,7 @@ import { getStepsForRoles } from "@/modules/onboarding/steps";
 import { OnboardingTour } from "@/modules/onboarding/onboarding-tour";
 import { ShiftReminders } from "@/modules/time-tracking/shift-reminders";
 import { RegistroPushNativo } from "@/modules/notifications/registro-push-nativo";
+import { PeticionAvisosPush } from "@/modules/notifications/peticion-avisos";
 import { RegistroAcceso } from "@/modules/auth/registro-acceso";
 import { AvisoPruebasPorAgendar } from "@/modules/free-trials/aviso-agendar";
 import { idPruebaDeRuta, puedeAgendarPrueba } from "@/modules/free-trials/permisos";
@@ -281,6 +282,8 @@ export default async function TenantLayout({ children }: { children: React.React
       <ShiftReminders enabled={activeModuleKeys.includes("time_tracking")} />
       {/* Push nativo: solo actua dentro de la app con la marca HMPush/1 */}
       <RegistroPushNativo userId={session.user_id} />
+      {/* Permiso de avisos «en buen momento» (nativo y web), nunca al entrar */}
+      <PeticionAvisosPush />
       <RegistroAcceso />
       {/* Pruebas gratuitas sin agendar: ventana que hay que cerrar (2026-11-26) */}
       {activeModuleKeys.includes("free_trials") && puedeAgendarPrueba(session) && (

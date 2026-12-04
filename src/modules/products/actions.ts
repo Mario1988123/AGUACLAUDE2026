@@ -14,6 +14,7 @@ import {
 import { parseOrFriendly } from "@/shared/lib/zod-friendly";
 import type { CategoryItem, ProductDetail, ProductListItem, ProductKind } from "./types";
 import { toActionError } from "@/shared/lib/actions/safe-error";
+import { fetchAllRows } from "@/shared/lib/supabase/fetch-all";
 import type { InfoComplemento } from "@/shared/lib/packs/complemento";
 
 export async function listProducts(filters?: {
@@ -153,14 +154,21 @@ export async function listProductsForProposal(): Promise<ProductForProposal[]> {
   const session = await requireSession();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const supabase = (await createClient()) as any;
-  const { data: products } = await supabase
-    .from("products")
-    .select("id, name, main_image_url")
-    .is("deleted_at", null)
-    .eq("is_active", true)
-    .order("name");
   type P = { id: string; name: string; main_image_url: string | null };
-  let list = (products ?? []) as P[];
+  // C3 (2026-12-04): paginado. Antes un solo select cortaba en 1000 filas
+  // (max_rows de PostgREST) y, con más productos, desaparecían en silencio.
+  let list = await fetchAllRows<P>(
+    (from, to) => {
+      let q = supabase
+        .from("products")
+        .select("id, name, main_image_url")
+        .is("deleted_at", null)
+        .eq("is_active", true);
+      if (session.company_id) q = q.eq("company_id", session.company_id);
+      return q.order("name").order("id").range(from, to);
+    },
+    { label: "propuesta-productos" },
+  );
   // Se vende la GAMA (decisión de Mario 12-11): las variantes no se ofrecen
   // en propuestas; se fijan al instalar o identificar.
   if (session.company_id && list.length > 0) {
@@ -176,21 +184,37 @@ export async function listProductsForProposal(): Promise<ProductForProposal[]> {
     "product_id, plan_type, duration_months, permanence_months, monthly_price_cents, total_price_cents, monthly_price_individual_cents, monthly_price_business_cents, total_price_individual_cents, total_price_business_cents, min_authorized_cents, absolute_min_cents";
   const LEGACY_COLS =
     "product_id, plan_type, duration_months, permanence_months, monthly_price_cents, total_price_cents, min_authorized_cents, absolute_min_cents";
-  let plansRes = await supabase
+  // Varios planes por producto: este tope llegaba ANTES que el de productos.
+  // Se pide por tandas de ids (URL corta) y cada tanda paginada.
+  async function cargarPlanes(cols: string) {
+    const filas: unknown[] = [];
+    for (let i = 0; i < ids.length; i += 150) {
+      const tanda = ids.slice(i, i + 150);
+      const parte = await fetchAllRows<unknown>(
+        (from, to) =>
+          supabase
+            .from("product_pricing_plans")
+            .select(`id, ${cols}`)
+            .in("product_id", tanda)
+            .eq("is_active", true)
+            .order("id")
+            .range(from, to),
+        { label: "propuesta-planes" },
+      );
+      filas.push(...parte);
+    }
+    return filas;
+  }
+  // fetchAllRows no lanza: se prueba antes si existen las columnas duales.
+  const sonda = await supabase
     .from("product_pricing_plans")
     .select(FULL_COLS)
-    .in("product_id", ids)
-    .eq("is_active", true);
-  if (
-    plansRes.error &&
-    /(does not exist|schema cache|Could not find)/i.test(plansRes.error.message ?? "")
-  ) {
-    plansRes = await supabase
-      .from("product_pricing_plans")
-      .select(LEGACY_COLS)
-      .in("product_id", ids)
-      .eq("is_active", true);
-  }
+    .in("product_id", ids.slice(0, 1))
+    .limit(1);
+  const columnasLegacy =
+    Boolean(sonda.error) &&
+    /(does not exist|schema cache|Could not find)/i.test(sonda.error?.message ?? "");
+  const planesBrutos = await cargarPlanes(columnasLegacy ? LEGACY_COLS : FULL_COLS);
   type PlRaw = {
     product_id: string;
     plan_type: "cash" | "rental" | "renting";
@@ -207,7 +231,7 @@ export async function listProductsForProposal(): Promise<ProductForProposal[]> {
   };
   type Pl = ProductForProposal["plans"][number] & { product_id: string };
   const plansByProduct = new Map<string, Pl[]>();
-  for (const raw of (plansRes.data ?? []) as PlRaw[]) {
+  for (const raw of planesBrutos as PlRaw[]) {
     const pl: Pl = {
       product_id: raw.product_id,
       plan_type: raw.plan_type,
