@@ -7,6 +7,7 @@ import { cn } from "@/shared/lib/utils";
 import { pickPrice } from "@/modules/proposals/pick-price";
 import { planCoincide, type DestinatarioPrecio, type PlanPropuesta } from "@/modules/proposals/linea-por-defecto";
 import { TarjetaAsistente } from "./columna-derecha";
+import { PrecioEditable } from "./precio-editable";
 import { CLASE_CAMPO } from "./campos";
 import type { RefsPaso2 } from "./use-paso-tarifas";
 import { SelectorDireccionLinea } from "./direcciones-entrega-ui";
@@ -18,6 +19,7 @@ import {
   TEXTO_LECTURA,
   anadirModeloAlEstado,
   cambiarDuracion,
+  cambiarPrecio,
   cambiarUnidades,
   duracionAlElegir,
   duracionesRenting,
@@ -348,15 +350,22 @@ export function PasoTarifas({
                 const iva = plan ? etiquetaIva(prod, plan, estado.duracion, destinatario) : null;
                 return (
                   <li key={`${l.product_id}-${i}`} className="py-3 first:pt-0">
-                    <div className="flex items-start justify-between gap-3">
-                      <p className="min-w-0 break-words text-base font-medium text-foreground">{l.nombre}</p>
-                      <p className="shrink-0 text-base font-semibold tabular-nums text-foreground">
-                        {importe(l.unit_price_cents * l.quantity, plan)}
-                      </p>
-                    </div>
-                    <p className="text-sm tabular-nums text-muted-foreground">
-                      {importe(l.unit_price_cents, plan)} por unidad{iva ? ` · ${iva}` : ""}
-                    </p>
+                    <PrecioEditable
+                      cents={l.unit_price_cents}
+                      nombre={l.nombre}
+                      sufijo={plan && plan !== "cash" ? "/mes" : ""}
+                      onCambiar={(c) => setLineas((ls) => cambiarPrecio(ls, i, c))}
+                    >
+                      <span className="flex items-start justify-between gap-3">
+                        <span className="min-w-0 break-words text-base font-medium text-foreground">{l.nombre}</span>
+                        <span className="shrink-0 text-base font-semibold tabular-nums text-foreground underline decoration-dotted underline-offset-4">
+                          {importe(l.unit_price_cents * l.quantity, plan)}
+                        </span>
+                      </span>
+                      <span className="block text-sm tabular-nums text-muted-foreground">
+                        {importe(l.unit_price_cents, plan)} por unidad{iva ? ` · ${iva}` : ""}
+                      </span>
+                    </PrecioEditable>
                     <div className="mt-2 flex items-center gap-2">
                       <button
                         type="button"

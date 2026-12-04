@@ -248,6 +248,24 @@ export function cambiarUnidades(lineas: LineaTarifa[], i: number, n: number): Li
   return lineas.map((l, idx) => (idx === i ? { ...l, quantity: q } : l));
 }
 
+/**
+ * Precio por unidad cambiado a mano (2026-12-04). Si cae bajo el mínimo
+ * autorizado, el servidor deja la propuesta esperando aprobación.
+ */
+export function cambiarPrecio(lineas: LineaTarifa[], i: number, cents: number): LineaTarifa[] {
+  const c = Math.max(0, Math.round(cents));
+  return lineas.map((l, idx) => (idx === i ? { ...l, unit_price_cents: c } : l));
+}
+
+/** «49,90», «49.90», «1.234,5» o «49 €» → céntimos; null si no es un importe válido. */
+export function centimosDesdeTexto(texto: string): number | null {
+  let t = texto.replace(/[€\s]/g, "");
+  if (!t) return null;
+  if (t.includes(",")) t = t.replace(/\./g, "").replace(",", ".");
+  if (!/^\d+(\.\d{1,2})?$/.test(t)) return null;
+  return Math.round(Number(t) * 100);
+}
+
 export function quitarLinea(lineas: LineaTarifa[], i: number): LineaTarifa[] {
   return lineas.filter((_, idx) => idx !== i);
 }

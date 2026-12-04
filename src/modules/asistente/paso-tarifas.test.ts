@@ -392,3 +392,27 @@ describe("fase 14: dirección por línea (lo clásico no cambia)", () => {
     expect(lineasDesdeItems([{ ...fila, installation_address_id: null }])[0]!.installation_address_id).toBeNull();
   });
 });
+
+describe("precio cambiado a mano", () => {
+  it("lee importes en formato español", async () => {
+    const { centimosDesdeTexto } = await import("./paso-tarifas");
+    expect(centimosDesdeTexto("49,90")).toBe(4990);
+    expect(centimosDesdeTexto("49.90")).toBe(4990);
+    expect(centimosDesdeTexto("1.234,5")).toBe(123450);
+    expect(centimosDesdeTexto("49 €")).toBe(4900);
+    expect(centimosDesdeTexto("")).toBeNull();
+    expect(centimosDesdeTexto("abc")).toBeNull();
+    expect(centimosDesdeTexto("4,999")).toBeNull();
+  });
+
+  it("cambia solo la línea indicada", async () => {
+    const { cambiarPrecio } = await import("./paso-tarifas");
+    const ls = [
+      { product_id: "a", quantity: 1, unit_price_cents: 100 },
+      { product_id: "b", quantity: 2, unit_price_cents: 200 },
+    ] as never[];
+    const r = cambiarPrecio(ls, 1, 1550) as Array<{ unit_price_cents: number }>;
+    expect(r[0]!.unit_price_cents).toBe(100);
+    expect(r[1]!.unit_price_cents).toBe(1550);
+  });
+});
