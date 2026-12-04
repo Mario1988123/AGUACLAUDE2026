@@ -89,3 +89,20 @@ export function camposApunteAlCobrar(input: {
     collected_at: input.ahora,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Cobros de técnico/comercial SIN validar (Mario 2026-12-04)
+// ---------------------------------------------------------------------------
+
+/** Estados de un apunte con dinero cobrado por alguien y aún sin validar. */
+export const ESTADOS_APUNTE_SIN_VALIDAR = ["collected", "pending_settlement"] as const;
+
+/** Primer apunte cobrado y pendiente de validar (null si no hay). */
+export function apunteSinValidar<T extends { status: string }>(apuntes: T[]): T | null {
+  return apuntes.find((w) => (ESTADOS_APUNTE_SIN_VALIDAR as readonly string[]).includes(w.status)) ?? null;
+}
+
+/** Mensaje que bloquea marcar cobrada / vincular un cobro manual. */
+export function errorCobroSinValidar(persona: string | null): string {
+  return `Hay un cobro de ${persona || "un técnico o comercial"} pendiente de validar en la cartera; valídalo primero.`;
+}

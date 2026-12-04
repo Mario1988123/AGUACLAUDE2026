@@ -123,6 +123,9 @@ export async function reconcileContractPaymentsForCompany(
   // Pase 1+2+3: por cada wallet, decidir acción.
   for (const w of ws) {
     if (!w.contract_id) continue;
+    // Cobros de la financiera (renting): no son de ningún pago del contrato;
+    // si se emparejaran por importe darían por cobrada una cuota o fianza.
+    if (w.method === "financing" && !w.contract_payment_id) continue;
     try {
       let cpId = w.contract_payment_id;
 

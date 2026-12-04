@@ -73,8 +73,7 @@ export async function HistorialCuotasCard({ session, contractId }: { session: Se
                 <CobroFinancieraBoton
                   contractId={contractId}
                   financiera={historial.financiera.nombre}
-                  esperadoCents={historial.financiera.esperado_cents}
-                  reservaCents={historial.financiera.reserva_cents}
+                  desglose={historial.financiera.desglose}
                 />
               ) : (
                 <p className="rounded-xl bg-muted/50 p-3 text-sm text-muted-foreground">

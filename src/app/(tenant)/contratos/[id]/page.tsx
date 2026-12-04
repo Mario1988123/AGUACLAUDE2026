@@ -1157,6 +1157,8 @@ export default async function ContractDetailPage({
               currentFinancierTermMonths={
                 contractAny.financier_term_months ?? null
               }
+              firmado={!!contract.signed_at}
+              paymentState={contractAny.payment_state ?? "pending"}
               financiers={financiersForAssign.map((f) => ({
                 id: f.id,
                 name: f.name,

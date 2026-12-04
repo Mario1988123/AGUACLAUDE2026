@@ -28,7 +28,7 @@ import {
   transicionCobro,
   type EstadoCuota,
 } from "@/modules/invoices/cuotas-estado";
-import { camposApunteValidadoPorAdmin } from "./cobro-apunte";
+import { apunteSinValidar, camposApunteValidadoPorAdmin, errorCobroSinValidar, ESTADOS_APUNTE_SIN_VALIDAR } from "./cobro-apunte";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = any;
@@ -83,6 +83,47 @@ export async function aplicarCambio(admin: Admin, companyId: string, p: PagoLeid
   }
 }
 
+/**
+ * Cobro de técnico/comercial de esta cuota aún sin validar en la cartera
+ * (Mario 2026-12-04): el apunte enlazado o cualquiera vivo del mismo pago en
+ * «cobrado» o «pendiente de liquidar». Devuelve quién lo cobró (nombre) o
+ * null si no hay ninguno.
+ */
+export async function buscarCobroSinValidar(
+  admin: Admin,
+  companyId: string,
+  p: Pick<PagoLeido, "id" | "wallet_entry_id">,
+): Promise<{ id: string; persona: string | null } | null> {
+  type W = { id: string; status: string; collected_by_user_id: string | null };
+  const apuntes: W[] = [];
+  const leer = async (col: "id" | "contract_payment_id", valor: string) => {
+    const { data, error } = await admin
+      .from("wallet_entries")
+      .select("id, status, collected_by_user_id")
+      .eq("company_id", companyId)
+      .eq(col, valor)
+      .in("status", [...ESTADOS_APUNTE_SIN_VALIDAR]);
+    if (error) throw new Error(error.message);
+    apuntes.push(...((Array.isArray(data) ? data : data ? [data] : []) as W[]));
+  };
+  if (p.wallet_entry_id) await leer("id", p.wallet_entry_id);
+  await leer("contract_payment_id", p.id);
+  const w = apunteSinValidar(apuntes);
+  if (!w) return null;
+  let persona: string | null = null;
+  if (w.collected_by_user_id) {
+    const { data } = await admin
+      .from("user_profiles")
+      .select("full_name, display_name")
+      .eq("company_id", companyId)
+      .eq("user_id", w.collected_by_user_id)
+      .maybeSingle();
+    const u = data as { full_name: string | null; display_name: string | null } | null;
+    persona = u?.display_name || u?.full_name || null;
+  }
+  return { id: w.id, persona };
+}
+
 export type ResultadoCobroCuota =
   | { ok: true; desde: EstadoCuota; walletEntryId: string | null; apunte: "reutilizar" | "crear" | "ninguno" }
   | { ok: false; error: string };
@@ -100,6 +141,11 @@ export async function cobrarCuotaNucleo(a: {
   nota?: string | null;
 }): Promise<ResultadoCobroCuota> {
   const { admin, companyId, usuarioId, p, metodo, ahora } = a;
+
+  // Un técnico o comercial ya cobró esta cuota y está pendiente de validar:
+  // se valida en /wallet (así no hay dos cobros de la misma cuota).
+  const sinValidar = await buscarCobroSinValidar(admin, companyId, p);
+  if (sinValidar) return { ok: false, error: errorCobroSinValidar(sinValidar.persona) };
 
   type Apunte = { id: string; status: string; invoice_id: string | null; amount_cents: number; concept: string };
   let apunte: Apunte | null = null;
@@ -177,9 +223,8 @@ export async function cobrarCuotaNucleo(a: {
 
   // Apunte vivo de este mismo pago (enlace roto de un intento anterior): se
   // reutiliza en vez de duplicarlo. Los cancelados y rechazados no cuentan.
-  // [decide] Si está «pendiente» (sin dinero) se valida aquí; si ya está
-  // cobrado por un técnico o comercial (collected / pending_settlement) se
-  // deja como está: ese dinero lo valida o liquida la oficina en /wallet.
+  // Si está «pendiente» (sin dinero) se valida aquí. Uno cobrado por un
+  // técnico o comercial sin validar ya se ha bloqueado arriba.
   const { data: vivos, error: eVivos } = await admin
     .from("wallet_entries")
     .select("id, status")

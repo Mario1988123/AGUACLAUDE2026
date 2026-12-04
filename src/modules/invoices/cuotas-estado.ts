@@ -235,6 +235,11 @@ export interface FilaHistorial {
   quien: string | null;
   motivo: string | null;
   metodo: string | null;
+  /**
+   * Quién la cobró en mano si hay un apunte de cartera de esta cuota aún sin
+   * validar (Mario 2026-12-04): bloquea «Marcar cobrada» y el cobro manual.
+   */
+  cobro_sin_validar?: string | null;
 }
 
 export interface CuotaParaHistorial extends CuotaGuardada {

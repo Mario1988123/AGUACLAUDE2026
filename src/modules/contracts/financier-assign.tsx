@@ -49,6 +49,10 @@ interface Props {
   currentFinancierTermMonths: number | null;
   /** Financieras disponibles. */
   financiers: FinancierForAssign[];
+  /** Contrato firmado: la financiera ya asignada es fija (Mario 2026-12-04). */
+  firmado?: boolean;
+  /** contracts.payment_state: si no es 'pending', el cobro ya está registrado. */
+  paymentState?: string | null;
 }
 
 export function ContractFinancierAssign({
@@ -62,7 +66,13 @@ export function ContractFinancierAssign({
   currentFinancierPaymentCents,
   currentFinancierTermMonths,
   financiers,
+  firmado = false,
+  paymentState = "pending",
 }: Props) {
+  // Firmado con financiera: no se quita ni se cambia (el servidor también lo
+  // impide). Con el cobro ya registrado, nada se toca.
+  const financieraFija = firmado && !!currentFinancierId;
+  const cobroRegistrado = !!currentFinancierId && (paymentState ?? "pending") !== "pending";
   const [financierId, setFinancierId] = useState<string>(currentFinancierId ?? "");
   const [termMonths, setTermMonths] = useState<number | null>(
     currentFinancierTermMonths ?? durationMonths ?? null,
@@ -258,7 +268,8 @@ export function ContractFinancierAssign({
           <select
             value={financierId}
             onChange={(e) => setFinancierId(e.target.value)}
-            className="h-11 w-full rounded-xl border border-input bg-card px-3 text-base md:text-sm"
+            disabled={financieraFija || cobroRegistrado}
+            className="h-11 w-full rounded-xl border border-input bg-card px-3 text-base disabled:opacity-70 md:text-sm"
           >
             <option value="">— elige una —</option>
             {availableFinanciers.map((f) => (
@@ -430,18 +441,27 @@ export function ContractFinancierAssign({
         </div>
       )}
 
+      {(financieraFija || cobroRegistrado) && (
+        <p className="rounded-xl bg-muted/50 p-3 text-sm text-muted-foreground">
+          {cobroRegistrado
+            ? "El cobro de la financiera ya está registrado: sus datos ya no se pueden cambiar."
+            : "Contrato firmado: la financiera es fija y no se puede quitar ni cambiar. Puedes corregir el capital o el plazo hasta registrar su cobro."}
+        </p>
+      )}
+
       <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-3">
-        {currentFinancierId && (
+        {currentFinancierId && !financieraFija && !cobroRegistrado && (
           <Button
             variant="outline"
             size="sm"
+            className="min-h-11"
             onClick={clear}
             disabled={pending}
           >
             Retirar financiera
           </Button>
         )}
-        <Button onClick={submit} disabled={pending} variant="success" size="sm">
+        <Button onClick={submit} disabled={pending || cobroRegistrado} variant="success" size="sm" className="min-h-11">
           {pending
             ? "Guardando…"
             : currentFinancierId

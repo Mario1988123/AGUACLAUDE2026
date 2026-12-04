@@ -20,13 +20,14 @@ import {
   type TotalesHistorial,
 } from "@/modules/invoices/cuotas-estado";
 import { cuotaLaCobraLaFinanciera } from "./forma-pago";
-import { filaCobroFinanciera } from "./cobro-financiera";
+import { desgloseFinanciera, filaCobroFinanciera, type DesgloseFinanciera } from "./cobro-financiera";
+import { cargarConfigFinancieras } from "./cobro-financiera-servidor";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = any;
 
 export const COLUMNAS_CUOTA =
-  "id, contract_id, concept, amount_cents, status, method, periodo, created_at, collected_at, collected_by_user_id, validated_at, validated_by_user_id, pasada_tadossi_at, impagada_at, impagada_por, impago_motivo, cobrada_manual_metodo";
+  "id, contract_id, concept, amount_cents, status, method, periodo, created_at, collected_at, collected_by_user_id, validated_at, validated_by_user_id, pasada_tadossi_at, impagada_at, impagada_por, impago_motivo, cobrada_manual_metodo, wallet_entry_id";
 
 /** Solo el admin de empresa (y el superadmin) marca impagos y cobros a mano. */
 export function puedeGestionarImpagos(session: Pick<SessionClaims, "is_superadmin" | "roles">): boolean {
@@ -58,6 +59,8 @@ export interface FinancieraHistorial {
   estado: string;
   esperado_cents: number | null;
   reserva_cents: number | null;
+  /** Capital, intereses, reserva y neto esperado con su configuración. */
+  desglose: DesgloseFinanciera;
 }
 
 export interface HistorialCuotas {
@@ -78,7 +81,7 @@ export async function cargarHistorialCuotas(session: SessionClaims, contractId: 
   const { data: c } = await admin
     .from("contracts")
     .select(
-      "id, company_id, created_by, assigned_user_id, payment_method_recurring, plan_type, signed_at, financier_id, payment_state, financier_paid_at, financier_paid_amount_cents, financier_payment_cents, financier_reserve_cents",
+      "id, company_id, created_by, assigned_user_id, payment_method_recurring, plan_type, signed_at, financier_id, payment_state, financier_paid_at, financier_paid_amount_cents, financier_payment_cents, financier_reserve_cents, financier_term_months, financier_coefficient, financier_residual_cents, financier_paid_diff_reason, monthly_cents, duration_months",
     )
     .eq("id", contractId)
     .eq("company_id", session.company_id)
@@ -96,6 +99,12 @@ export async function cargarHistorialCuotas(session: SessionClaims, contractId: 
     financier_paid_amount_cents: number | null;
     financier_payment_cents: number | null;
     financier_reserve_cents: number | null;
+    financier_term_months: number | null;
+    financier_coefficient: number | string | null;
+    financier_residual_cents: number | null;
+    financier_paid_diff_reason: string | null;
+    monthly_cents: number | null;
+    duration_months: number | null;
   } | null;
   if (!contrato) return null;
   const visibles = await resolveVisibleUserIds(session);
@@ -128,20 +137,43 @@ export async function cargarHistorialCuotas(session: SessionClaims, contractId: 
   );
   const filasPagos = pagos.map((p) => filaHistorial(p, nombres));
 
+  // Cuotas con un cobro de técnico/comercial aún sin validar en la cartera
+  // (Mario 2026-12-04): no se pueden marcar cobradas ni vincular a un cobro
+  // manual hasta validarlo en /wallet.
+  if (pagos.length > 0) {
+    const { ESTADOS_APUNTE_SIN_VALIDAR } = await import("./cobro-apunte");
+    const { data: sinValidar } = await admin
+      .from("wallet_entries")
+      .select("id, contract_payment_id, collected_by_user_id")
+      .eq("company_id", session.company_id)
+      .eq("contract_id", contractId)
+      .in("status", [...ESTADOS_APUNTE_SIN_VALIDAR]);
+    const apuntes = (sinValidar ?? []) as Array<{ id: string; contract_payment_id: string | null; collected_by_user_id: string | null }>;
+    if (apuntes.length > 0) {
+      const quien = await nombresDeUsuarios(admin, session.company_id, apuntes.map((w) => w.collected_by_user_id ?? ""));
+      const porPago = new Map<string, string>();
+      const porApunte = new Map(apuntes.map((w) => [w.id, w]));
+      for (const p of pagos as Array<CuotaParaHistorial & { wallet_entry_id?: string | null }>) {
+        const w =
+          apuntes.find((x) => x.contract_payment_id === p.id) ??
+          (p.wallet_entry_id ? porApunte.get(p.wallet_entry_id) : undefined);
+        if (w) porPago.set(p.id, (w.collected_by_user_id && quien.get(w.collected_by_user_id)) || "un técnico o comercial");
+      }
+      for (const f of filasPagos) {
+        const persona = porPago.get(f.id);
+        if (persona) f.cobro_sin_validar = persona;
+      }
+    }
+  }
+
   // Renting con financiera: lo que ha pagado la financiera (contracts.
   // financier_paid_*), como una fila más ya cobrada.
   let financiera: FinancieraHistorial | null = null;
   if (cuotaLaCobraLaFinanciera(contrato)) {
-    let nombreFin: string | null = null;
-    if (contrato.financier_id) {
-      const { data: f } = await admin
-        .from("financiers")
-        .select("name")
-        .eq("id", contrato.financier_id)
-        .eq("company_id", session.company_id)
-        .maybeSingle();
-      nombreFin = (f as { name: string | null } | null)?.name ?? null;
-    }
+    const config = contrato.financier_id
+      ? (await cargarConfigFinancieras(admin, session.company_id, [contrato.financier_id])).get(contrato.financier_id) ?? null
+      : null;
+    const nombreFin = config?.nombre ?? null;
     financiera = {
       nombre: nombreFin,
       asignada: !!contrato.financier_id,
@@ -149,6 +181,7 @@ export async function cargarHistorialCuotas(session: SessionClaims, contractId: 
       estado: contrato.payment_state ?? "pending",
       esperado_cents: contrato.financier_payment_cents,
       reserva_cents: contrato.financier_reserve_cents,
+      desglose: desgloseFinanciera(contrato, config),
     };
     if (contrato.financier_paid_at) {
       // Quién lo registró: el último evento del cobro de la financiera.

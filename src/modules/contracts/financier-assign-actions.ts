@@ -6,6 +6,36 @@ import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { requireSession } from "@/shared/lib/auth/session";
 import { parseOrFriendly } from "@/shared/lib/zod-friendly";
 import { reconcileSalesRecordsForCompany } from "@/modules/sales/reconcile";
+import { toActionError } from "@/shared/lib/actions/safe-error";
+import { errorCambioFinanciera } from "./cobro-financiera";
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Admin = any;
+
+/**
+ * La financiera de un renting FIRMADO es fija (Mario 2026-12-04): no se puede
+ * quitar ni cambiar por otra. Devuelve el error o, si se puede, el
+ * financier_id leído para condicionar el update a él (dos pestañas).
+ */
+async function comprobarFinancieraFija(
+  admin: Admin,
+  companyId: string,
+  contractId: string,
+  nuevaFinancieraId: string | null,
+): Promise<{ ok: true; actual: string | null } | { ok: false; error: string }> {
+  const { data, error } = await admin
+    .from("contracts")
+    .select("id, signed_at, financier_id, payment_state")
+    .eq("id", contractId)
+    .eq("company_id", companyId)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  const c = data as { signed_at: string | null; financier_id: string | null; payment_state: string | null } | null;
+  if (!c) return { ok: false, error: "Contrato no encontrado o no pertenece a tu empresa" };
+  const err = errorCambioFinanciera(c, nuevaFinancieraId);
+  if (err) return { ok: false, error: err };
+  return { ok: true, actual: c.financier_id };
+}
 
 async function ensureAdminOrLevel2() {
   const session = await requireSession();
@@ -72,6 +102,8 @@ export async function assignFinancierToContractAction(
     const parsed = parseOrFriendly(assignSchema, input, "Asignación financiera");
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const admin = createAdminClient() as any;
+    const fija = await comprobarFinancieraFija(admin, session.company_id, parsed.contract_id, parsed.financier_id);
+    if (!fija.ok) return fija;
     const payload: Record<string, unknown> = {
       financier_id: parsed.financier_id,
       financier_payment_cents: parsed.financier_payment_cents,
@@ -82,15 +114,19 @@ export async function assignFinancierToContractAction(
     };
     // SEGURIDAD: admin client salta RLS → filtrar por company_id para no
     // sobrescribir la financiera de un contrato de otra empresa.
-    const r = await admin
+    let q = admin
       .from("contracts")
       .update(payload)
       .eq("id", parsed.contract_id)
       .eq("company_id", session.company_id)
-      .select("id");
+      // Solo mientras su cobro siga pendiente (después ya no se toca).
+      .eq("payment_state", "pending");
+    // Guarda: la financiera sigue siendo la leída (otra pestaña).
+    q = fija.actual ? q.eq("financier_id", fija.actual) : q.is("financier_id", null);
+    const r = await q.select("id");
     if (r.error) return { ok: false, error: r.error.message };
     if (!r.data?.length)
-      return { ok: false, error: "Contrato no encontrado o no pertenece a tu empresa" };
+      return { ok: false, error: "El contrato ha cambiado mientras tanto (o su cobro ya está registrado). Recarga la página." };
 
     // Mario 2026-12-04: un renting con financiera asignada tiene como forma
     // de pago de las cuotas «Financiera» (la cobra ella; el cron no la
@@ -139,10 +175,7 @@ export async function assignFinancierToContractAction(
     revalidatePath("/objetivos");
     return { ok: true };
   } catch (err) {
-    return {
-      ok: false,
-      error: err instanceof Error ? err.message : "Error desconocido",
-    };
+    return { ok: false, error: toActionError(err) };
   }
 }
 
@@ -162,8 +195,10 @@ export async function clearFinancierFromContractAction(
     if (!session.company_id) return { ok: false, error: "Sin empresa" };
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const admin = createAdminClient() as any;
+    const fija = await comprobarFinancieraFija(admin, session.company_id, contractId, null);
+    if (!fija.ok) return fija;
     // SEGURIDAD: admin client salta RLS → filtrar por company_id.
-    const r = await admin
+    let q = admin
       .from("contracts")
       .update({
         financier_id: null,
@@ -175,10 +210,13 @@ export async function clearFinancierFromContractAction(
       })
       .eq("id", contractId)
       .eq("company_id", session.company_id)
-      .select("id");
+      .eq("payment_state", "pending");
+    // Guarda: sigue sin firmar o sin financiera (una firma a la vez no la quita).
+    q = q.is("signed_at", null);
+    const r = await q.select("id");
     if (r.error) return { ok: false, error: r.error.message };
     if (!r.data?.length)
-      return { ok: false, error: "Contrato no encontrado o no pertenece a tu empresa" };
+      return { ok: false, error: "No se puede quitar: el contrato ya está firmado o ha cambiado. Recarga la página." };
 
     await admin.from("events").insert({
       company_id: session.company_id,
@@ -198,9 +236,6 @@ export async function clearFinancierFromContractAction(
     revalidatePath("/objetivos");
     return { ok: true };
   } catch (err) {
-    return {
-      ok: false,
-      error: err instanceof Error ? err.message : "Error desconocido",
-    };
+    return { ok: false, error: toActionError(err) };
   }
 }

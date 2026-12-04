@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { listFinancierPaymentsPending } from "@/modules/wallet/financier-payments-actions";
 import { FinancierPaymentsPanel } from "@/modules/wallet/financier-payments-panel";
 import { BackButton } from "@/shared/components/back-button";
+import { puedeGestionarImpagos } from "@/modules/contracts/cuotas-historial-servidor";
 
 export const dynamic = "force-dynamic";
 
@@ -25,12 +26,14 @@ export default async function WalletFinancierasPage() {
           <p className="text-sm text-muted-foreground">
             Contratos renting / financiación firmados pendientes de cobrar a
             la financiera. Cada financiera tarda lo suyo, no hay plazo fijo —
-            confirma aquí el ingreso cuando llegue.
+            registra aquí el ingreso cuando llegue: se compara con el neto esperado
+            según la configuración de la financiera y queda apuntado en la
+            cartera.
           </p>
         </div>
         <BackButton href="/wallet" />
       </div>
-      <FinancierPaymentsPanel initial={items} />
+      <FinancierPaymentsPanel initial={items} puedeRegistrar={puedeGestionarImpagos(session)} />
     </div>
   );
 }

@@ -330,15 +330,20 @@ export async function registrarCobroManualAction(input: {
 /**
  * «Registrar cobro de la financiera» (Mario 2026-12-04): lo que la financiera
  * paga a la empresa en un renting. Solo admin de empresa. Queda en el
- * historial de pagos como «Cobrado por financiera» (ya validado), con evento
- * en `events`. Dos clics = uno (registrarCobroFinancieraNucleo).
+ * historial de pagos como «Cobrado por financiera» y en la cartera como
+ * apunte validado por el importe real; si no coincide con el neto esperado
+ * (configuración de la financiera) hace falta motivo. Evento en `events`.
+ * Dos clics = uno (registrarCobroFinancieraNucleo). Es el ÚNICO camino: el
+ * panel Cartera › Financieras usa esta misma acción.
  */
 export async function registrarCobroFinancieraAction(input: {
   contractId: string;
   importeCents: number;
   fecha: string;
   reservaPendiente?: boolean;
-}): Promise<{ ok: true; repetido: boolean } | { ok: false; error: string }> {
+  motivoDiferencia?: string | null;
+  origen?: "historial_pagos" | "panel_financieras";
+}): Promise<{ ok: true; repetido: boolean; aviso: string | null } | { ok: false; error: string }> {
   try {
     const { session, companyId } = await sesionAdmin();
     const { validarCobroFinanciera } = await import("./cobro-financiera");
@@ -357,11 +362,14 @@ export async function registrarCobroFinancieraAction(input: {
       fecha: v.fecha,
       cuando: instanteCobro(v.fecha, hoy, new Date().toISOString()),
       reservaPendiente: v.reservaPendiente,
+      motivoDiferencia: v.motivoDiferencia,
+      origen: input?.origen === "panel_financieras" ? "panel_financieras" : "historial_pagos",
     });
     if (!r.ok) return r;
     revalidar(contractId);
     revalidatePath("/wallet/financieras");
-    return r;
+    revalidatePath("/wallet");
+    return { ok: true, repetido: r.repetido, aviso: r.aviso };
   } catch (e) {
     return { ok: false, error: toActionError(e) };
   }

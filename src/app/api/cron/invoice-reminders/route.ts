@@ -419,17 +419,27 @@ export async function GET(req: NextRequest) {
   } catch (e) {
     tracker.error("fin-permanencia", e);
   }
+  // Fin del renting (Mario 2026-12-04): los mantenimientos incluidos se
+  // empiezan a cobrar al terminar de pagarse; aviso a la oficina 60 días antes.
+  let finRenting: Record<string, number> | null = null;
+  try {
+    const { aplicarFinRenting } = await import("@/modules/contracts/fin-renting-servidor");
+    finRenting = { ...(await aplicarFinRenting(admin, EN)) };
+  } catch (e) {
+    tracker.error("fin-renting", e);
+  }
 
   await tracker.finish({
     summary: {
       invoice_reminders: remindersStats,
       impagos_en_mano: impagosEnMano,
       fin_permanencia: finPermanencia,
+      fin_renting: finRenting,
     },
   });
   return NextResponse.json({
     ok: tracker.errors.length === 0,
-    stats: { ...remindersStats, impagos_en_mano: impagosEnMano, fin_permanencia: finPermanencia },
+    stats: { ...remindersStats, impagos_en_mano: impagosEnMano, fin_permanencia: finPermanencia, fin_renting: finRenting },
     ranAt: new Date().toISOString(),
   });
 }

@@ -142,7 +142,8 @@ describe("cobrarCuotaNucleo (Mario 2026-12-04)", () => {
     const { db, ops } = bd((op) => (op.tipo === "update" ? { data: [{ id: "cp1" }] } : undefined));
     const r = await cobrarCuotaNucleo({ admin: db, companyId: "e1", usuarioId: "lara", p: IMPAGADA, metodo: "direct_debit", ahora: AHORA });
     expect(r).toMatchObject({ ok: true, apunte: "ninguno" });
-    expect(ops.some((o) => o.tabla === "wallet_entries")).toBe(false);
+    // Solo se mira si hay un cobro sin validar; ni se crea ni se toca apunte.
+    expect(ops.some((o) => o.tabla === "wallet_entries" && o.tipo !== "select")).toBe(false);
   });
 
   it("una cuota pasada por Tadossi no se cobra a mano", async () => {
@@ -156,6 +157,44 @@ describe("cobrarCuotaNucleo (Mario 2026-12-04)", () => {
       ahora: AHORA,
     });
     expect(r.ok).toBe(false);
+    expect(ops.some((o) => o.tipo !== "select")).toBe(false);
+  });
+
+  it("cobro de un técnico sin validar en la cartera → bloquea con su nombre, sin tocar la cuota ni crear apunte", async () => {
+    const { db, ops } = bd((op) => {
+      if (op.tabla === "wallet_entries" && op.tipo === "select" && filtro(op, "eq", "contract_payment_id") === "cp1")
+        return { data: [{ id: "wt", status: "collected", collected_by_user_id: "fer" }] };
+      if (op.tabla === "user_profiles") return { data: { full_name: "Fernando", display_name: "Fer" } };
+      return undefined;
+    });
+    const r = await cobrarCuotaNucleo({ admin: db, companyId: "e1", usuarioId: "lara", p: IMPAGADA, metodo: "transfer", ahora: AHORA });
+    expect(r).toEqual({
+      ok: false,
+      error: "Hay un cobro de Fer pendiente de validar en la cartera; valídalo primero.",
+    });
+    expect(ops.some((o) => o.tipo !== "select")).toBe(false);
+    const busca = ops.find((o) => o.tabla === "wallet_entries" && filtro(o, "eq", "contract_payment_id") === "cp1")!;
+    expect(filtro(busca, "eq", "company_id")).toBe("e1");
+    expect(filtro(busca, "in", "status")).toEqual(["collected", "pending_settlement"]);
+    expect(filtro(ops.find((o) => o.tabla === "user_profiles")!, "eq", "company_id")).toBe("e1");
+  });
+
+  it("el apunte enlazado está pendiente de liquidar (efectivo de un comercial) → también bloquea", async () => {
+    const { db, ops } = bd((op) => {
+      if (op.tabla === "wallet_entries" && op.tipo === "select" && filtro(op, "eq", "id") === "wc")
+        return { data: [{ id: "wc", status: "pending_settlement", collected_by_user_id: null }] };
+      if (op.tabla === "wallet_entries" && op.tipo === "select") return { data: [] };
+      return undefined;
+    });
+    const r = await cobrarCuotaNucleo({
+      admin: db,
+      companyId: "e1",
+      usuarioId: "lara",
+      p: { ...IMPAGADA, wallet_entry_id: "wc" },
+      metodo: "cash",
+      ahora: AHORA,
+    });
+    expect(r).toMatchObject({ ok: false, error: expect.stringMatching(/un técnico o comercial pendiente de validar/) });
     expect(ops.some((o) => o.tipo !== "select")).toBe(false);
   });
 });

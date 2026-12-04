@@ -9,8 +9,8 @@ import { Label } from "@/shared/ui/label";
 import { Badge } from "@/shared/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/shared/ui/card";
 import { notify } from "@/shared/hooks/use-toast";
+import { CobroFinancieraBoton } from "@/modules/contracts/cobro-financiera-dialog";
 import {
-  confirmFinancierPaymentAction,
   confirmReserveReleaseAction,
   type FinancierPaymentRow,
 } from "./financier-payments-actions";
@@ -25,10 +25,13 @@ function eur(cents: number | null | undefined) {
 
 export function FinancierPaymentsPanel({
   initial,
+  puedeRegistrar,
 }: {
   initial: FinancierPaymentRow[];
+  /** Solo la administración registra cobros (nacen validados). */
+  puedeRegistrar: boolean;
 }) {
-  const [items] = useState(initial);
+  const items = initial;
   const pending = items.filter((i) => i.payment_state === "pending");
   const reservePending = items.filter((i) => i.payment_state === "reserve_pending");
 
@@ -53,7 +56,7 @@ export function FinancierPaymentsPanel({
           </h2>
           <div className="space-y-2">
             {pending.map((p) => (
-              <PaymentRow key={p.contract_id} row={p} mode="confirm" />
+              <PaymentRow key={p.contract_id} row={p} mode="confirm" puedeRegistrar={puedeRegistrar} />
             ))}
           </div>
         </section>
@@ -66,7 +69,7 @@ export function FinancierPaymentsPanel({
           </h2>
           <div className="space-y-2">
             {reservePending.map((p) => (
-              <PaymentRow key={p.contract_id} row={p} mode="release_reserve" />
+              <PaymentRow key={p.contract_id} row={p} mode="release_reserve" puedeRegistrar={puedeRegistrar} />
             ))}
           </div>
         </section>
@@ -78,26 +81,20 @@ export function FinancierPaymentsPanel({
 function PaymentRow({
   row,
   mode,
+  puedeRegistrar,
 }: {
   row: FinancierPaymentRow;
   mode: "confirm" | "release_reserve";
+  puedeRegistrar: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [paidAt, setPaidAt] = useState(() =>
     new Date().toISOString().slice(0, 10),
   );
-  const [amount, setAmount] = useState(() => {
-    if (mode === "confirm") {
-      const expected = row.expected_payment_cents ?? 0;
-      const reserve = row.expected_reserve_cents ?? 0;
-      // Si hay reserva retenida, lo que entra al inicio es expected - reserve
-      const netNow = Math.max(expected - reserve, 0);
-      return (netNow / 100).toFixed(2);
-    }
-    return ((row.expected_reserve_cents ?? 0) / 100).toFixed(2);
-  });
-  const [hasReserveStill, setHasReserveStill] = useState(
-    mode === "confirm" && (row.expected_reserve_cents ?? 0) > 0,
+  // Solo para liberar la reserva: el cobro principal va por el diálogo
+  // común (CobroFinancieraBoton), el mismo del historial de pagos.
+  const [amount, setAmount] = useState(() =>
+    (((row.expected_reserve_cents ?? row.desglose.reservaCents) || 0) / 100).toFixed(2),
   );
   const [pending, startTransition] = useTransition();
 
@@ -108,24 +105,16 @@ function PaymentRow({
       return;
     }
     startTransition(async () => {
-      const r =
-        mode === "confirm"
-          ? await confirmFinancierPaymentAction({
-              contract_id: row.contract_id,
-              paid_at: new Date(`${paidAt}T12:00:00`).toISOString(),
-              paid_amount_cents: cents,
-              has_reserve_pending: hasReserveStill,
-            })
-          : await confirmReserveReleaseAction({
-              contract_id: row.contract_id,
-              paid_at: new Date(`${paidAt}T12:00:00`).toISOString(),
-              paid_amount_cents: cents,
-            });
+      const r = await confirmReserveReleaseAction({
+        contract_id: row.contract_id,
+        paid_at: new Date(`${paidAt}T12:00:00`).toISOString(),
+        paid_amount_cents: cents,
+      });
       if (!r.ok) {
         notify.error("No se pudo confirmar", r.error);
         return;
       }
-      notify.success(mode === "confirm" ? "Pago confirmado" : "Reserva liberada");
+      notify.success("Reserva liberada", "Apuntada en la cartera");
       location.reload();
     });
   }
@@ -151,19 +140,31 @@ function PaymentRow({
               </Badge>
             )}
           </div>
-          <Button
-            size="sm"
-            variant={open ? "outline" : "success"}
-            onClick={() => setOpen((o) => !o)}
-            className="gap-1"
-          >
-            <CheckCircle2 className="h-4 w-4" />
-            {open
-              ? "Cancelar"
-              : mode === "confirm"
-                ? "Confirmar pago"
-                : "Liberar reserva"}
-          </Button>
+          {!puedeRegistrar ? (
+            <span className="text-xs font-normal text-muted-foreground">Lo registra la administración</span>
+          ) : mode === "confirm" ? (
+            row.firmado ? (
+              <CobroFinancieraBoton
+                contractId={row.contract_id}
+                financiera={row.financier_name}
+                desglose={row.desglose}
+                origen="panel_financieras"
+                className="min-h-11 gap-2"
+              />
+            ) : (
+              <span className="text-xs font-normal text-muted-foreground">Sin firmar todavía</span>
+            )
+          ) : (
+            <Button
+              size="sm"
+              variant={open ? "outline" : "success"}
+              onClick={() => setOpen((o) => !o)}
+              className="min-h-11 gap-1"
+            >
+              <CheckCircle2 className="h-4 w-4" />
+              {open ? "Cancelar" : "Liberar reserva"}
+            </Button>
+          )}
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-3">
@@ -177,11 +178,27 @@ function PaymentRow({
               : "—"}
           </div>
           <div>
-            <span className="text-muted-foreground">Capital esperado:</span>{" "}
+            <span className="text-muted-foreground">Capital:</span>{" "}
             <strong className="tabular-nums">
-              {eur(row.expected_payment_cents)}
+              {eur(row.desglose.capitalCents ?? row.expected_payment_cents)}
             </strong>
           </div>
+          {mode === "confirm" && (
+            <div>
+              <span className="text-muted-foreground">Neto esperado:</span>{" "}
+              <strong className="tabular-nums">
+                {row.desglose.capitalCents != null
+                  ? eur(row.desglose.reservaCents > 0 ? row.desglose.netoConReservaCents : row.desglose.netoSinReservaCents)
+                  : "sin datos"}
+              </strong>
+            </div>
+          )}
+          {mode === "release_reserve" && (
+            <div>
+              <span className="text-muted-foreground">Cobrado:</span>{" "}
+              <strong className="tabular-nums">{eur(row.financier_paid_amount_cents)}</strong>
+            </div>
+          )}
           {row.expected_reserve_cents != null && (
             <div>
               <span className="text-muted-foreground">Reserva:</span>{" "}
@@ -192,7 +209,7 @@ function PaymentRow({
           )}
         </div>
 
-        {open && (
+        {open && mode === "release_reserve" && (
           <div className="rounded-xl border-2 border-primary/40 bg-primary/5 p-3 space-y-3">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
@@ -201,6 +218,7 @@ function PaymentRow({
                   type="date"
                   value={paidAt}
                   onChange={(e) => setPaidAt(e.target.value)}
+                  className="min-h-11"
                 />
               </div>
               <div className="space-y-1.5">
@@ -210,30 +228,16 @@ function PaymentRow({
                   step="0.01"
                   value={amount}
                   onChange={(e) => setAmount(e.target.value)}
+                  className="min-h-11"
                 />
               </div>
             </div>
-            {mode === "confirm" && (row.expected_reserve_cents ?? 0) > 0 && (
-              <label className="flex items-start gap-2 text-xs">
-                <input
-                  type="checkbox"
-                  checked={hasReserveStill}
-                  onChange={(e) => setHasReserveStill(e.target.checked)}
-                  className="mt-0.5"
-                />
-                <span>
-                  Queda <strong>reserva pendiente</strong> (
-                  {eur(row.expected_reserve_cents)}) — el contrato pasará a
-                  «Reserva pendiente» hasta que la financiera la libere.
-                </span>
-              </label>
-            )}
             <div className="flex justify-end">
               <Button
                 onClick={submit}
                 disabled={pending}
                 variant="success"
-                className="gap-2"
+                className="min-h-11 gap-2"
               >
                 <CheckCircle2 className="h-4 w-4" />
                 {pending ? "Guardando..." : "Confirmar"}

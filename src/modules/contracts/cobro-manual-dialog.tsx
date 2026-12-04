@@ -1,8 +1,10 @@
 "use client";
 
 import { useMemo, useState, useTransition } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Plus } from "lucide-react";
+import { errorCobroSinValidar } from "./cobro-apunte";
 import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
 import { Label } from "@/shared/ui/label";
@@ -88,6 +90,10 @@ export function CobroManualBoton({ contractId, filas }: { contractId: string; fi
   }
 
   function guardar() {
+    if (cuota?.cobro_sin_validar) {
+      setError(errorCobroSinValidar(cuota.cobro_sin_validar));
+      return;
+    }
     const datos = { importeCents: cuota ? cuota.importe_cents : importe, fecha, metodo, motivo, nota };
     const v = validarCobroManual(datos, hoy);
     if (!v.ok) {
@@ -151,10 +157,20 @@ export function CobroManualBoton({ contractId, filas }: { contractId: string; fi
                   {cuotas.map((c) => (
                     <option key={c.id} value={c.id}>
                       {nombreCuota(c)} · {eur(c.importe_cents)} · {c.estado === "impagada" ? "impagada" : "pendiente"}
+                      {c.cobro_sin_validar ? " · cobro sin validar" : ""}
                     </option>
                   ))}
                 </select>
-                {cuota && <p className="text-xs text-muted-foreground">La cuota pasará a cobrada con este cobro.</p>}
+                {cuota && cuota.cobro_sin_validar ? (
+                  <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+                    {errorCobroSinValidar(cuota.cobro_sin_validar)}{" "}
+                    <Link href={"/wallet" as never} className="inline-flex min-h-11 items-center font-semibold underline underline-offset-2">
+                      Ir a la cartera
+                    </Link>
+                  </p>
+                ) : cuota ? (
+                  <p className="text-xs text-muted-foreground">La cuota pasará a cobrada con este cobro.</p>
+                ) : null}
               </div>
             )}
 
@@ -250,7 +266,7 @@ export function CobroManualBoton({ contractId, filas }: { contractId: string; fi
             <Button type="button" variant="outline" className="min-h-11" disabled={pendiente} onClick={() => setAbierto(false)}>
               Cancelar
             </Button>
-            <Button type="button" className="min-h-11" disabled={pendiente} onClick={guardar}>
+            <Button type="button" className="min-h-11" disabled={pendiente || !!cuota?.cobro_sin_validar} onClick={guardar}>
               {pendiente ? "Guardando…" : "Registrar cobro"}
             </Button>
           </div>

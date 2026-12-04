@@ -21,6 +21,7 @@ import {
   type FilaHistorial,
 } from "@/modules/invoices/cuotas-estado";
 import { marcarCuotaCobradaAction, marcarCuotaImpagadaAction } from "./cuotas-impago-actions";
+import { errorCobroSinValidar } from "./cobro-apunte";
 
 export type FilaLista = FilaHistorial & {
   /** En la lista de impagos de la empresa. */
@@ -110,7 +111,8 @@ export function HistorialCuotasLista({ filas, puedeGestionar }: { filas: FilaLis
         {filas.map((f) => {
           const esMensual = !!f.periodo && !/^1ª cuota/i.test(f.concepto);
           const verImpago = puedeGestionar && esMensual && puedeMarcarImpagada(f.estado);
-          const verCobro = puedeGestionar && esMensual && puedeMarcarCobrada(f.estado);
+          const bloqueoCartera = puedeGestionar && esMensual && puedeMarcarCobrada(f.estado) ? f.cobro_sin_validar ?? null : null;
+          const verCobro = puedeGestionar && esMensual && puedeMarcarCobrada(f.estado) && !bloqueoCartera;
           const detalle = [
             f.fecha ? fecha(f.fecha) : null,
             f.quien,
@@ -142,6 +144,14 @@ export function HistorialCuotasLista({ filas, puedeGestionar }: { filas: FilaLis
                   <Badge variant={VARIANTE[f.estado]}>{ETIQUETA_ESTADO_CUOTA[f.estado]}</Badge>
                 </div>
               </div>
+              {bloqueoCartera && (
+                <p className="mt-2 rounded-xl bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+                  {errorCobroSinValidar(bloqueoCartera)}{" "}
+                  <Link href={"/wallet" as never} className="inline-flex min-h-11 items-center font-semibold underline underline-offset-2">
+                    Ir a la cartera
+                  </Link>
+                </p>
+              )}
               {(verImpago || verCobro) && (
                 <div className="mt-2 flex flex-wrap gap-2">
                   {verCobro && (

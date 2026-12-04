@@ -42,6 +42,7 @@ export function bdFalsa(responder: (op: Op) => Respuesta) {
       not: (c: string, o: string, v: unknown) => (op.filtros.push([`not.${o}`, c, v]), qb),
       order: () => qb,
       limit: () => qb,
+      range: () => qb,
       maybeSingle: () => Promise.resolve(resolver()),
       single: () => Promise.resolve(resolver()),
       then: (ok: (v: unknown) => unknown, ko?: (e: unknown) => unknown) => Promise.resolve(resolver()).then(ok, ko),
