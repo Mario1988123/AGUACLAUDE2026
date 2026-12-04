@@ -7,6 +7,7 @@ import { Input } from "@/shared/ui/input";
 import { Label } from "@/shared/ui/label";
 import { notify } from "@/shared/hooks/use-toast";
 import { createCompanySafeAction } from "./actions";
+import { PLANTILLAS_ALTA, type PlantillaAlta } from "./plantilla-sector";
 
 /** Convierte cualquier nombre en un slug válido [a-z0-9-]+, máx 50.
  *  Quita acentos, baja a minúsculas, sustituye no-alfanuméricos por
@@ -32,6 +33,7 @@ export function NewCompanyForm() {
   const [slug, setSlug] = useState("");
   // Si el usuario edita el slug a mano, paramos el auto-derive.
   const [slugTouched, setSlugTouched] = useState(false);
+  const [plantilla, setPlantilla] = useState<PlantillaAlta>("agua");
 
   function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -129,6 +131,39 @@ export function NewCompanyForm() {
           <Label htmlFor="primary_color">Color principal</Label>
           <Input id="primary_color" name="primary_color" type="color" defaultValue="#2563eb" />
         </div>
+      </fieldset>
+
+      <fieldset className="space-y-3">
+        <legend className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+          Plantilla
+        </legend>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {PLANTILLAS_ALTA.map((p) => (
+            <label
+              key={p.valor}
+              className={`flex min-h-11 cursor-pointer gap-3 rounded-lg border p-3 transition-colors ${
+                plantilla === p.valor ? "border-primary bg-primary/5" : "hover:bg-muted/40"
+              }`}
+            >
+              <input
+                type="radio"
+                name="plantilla"
+                value={p.valor}
+                checked={plantilla === p.valor}
+                onChange={() => setPlantilla(p.valor)}
+                className="mt-1 h-5 w-5 shrink-0 accent-primary"
+              />
+              <span className="min-w-0">
+                <span className="block text-sm font-semibold">{p.etiqueta}</span>
+                <span className="block text-xs text-muted-foreground">{p.detalle}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Los equipos no se copian solos: después, el administrador de la empresa los importa uno a
+          uno desde Productos → Nuevo → «¿Está en el catálogo del fabricante?», buscando por referencia.
+        </p>
       </fieldset>
 
       <fieldset className="grid grid-cols-1 gap-4 sm:grid-cols-3">

@@ -18,6 +18,8 @@ import { CompanyGmapsPanel } from "@/modules/superadmin/companies/gmaps-panel";
 import { CompanyEmailProviderPanel } from "@/modules/superadmin/companies/email-provider-panel";
 import { usuariosParaEntrar, type UsuarioEntrable } from "@/modules/superadmin/entrar-como";
 import { BotonEntrarComo } from "@/modules/superadmin/entrar-como-ui";
+import { leerActivacionEmpresa } from "@/modules/onboarding/activacion-datos";
+import { BarraPrimerosPasos, ListaPrimerosPasos } from "@/modules/onboarding/activacion-lista";
 
 export const dynamic = "force-dynamic";
 
@@ -155,6 +157,8 @@ export default async function EmpresaDetallePage({ params }: PageProps) {
   const companyAdmin = await getCompanyAdmin(id);
   const entrables = await usuariosParaEntrar(id).catch(() => [] as UsuarioEntrable[]);
   const metrica = (await getCompaniesMetrics([id]).catch(() => new Map())).get(id);
+  // H4 (2026-12-04): primeros pasos con uso real (consultas limit 1 por empresa).
+  const activacion = await leerActivacionEmpresa(id).catch(() => null);
   const [modulesRes, companyModulesRes, usersRes, ajustesRes] = await Promise.all([
     supabase
       .from("modules_catalog")
@@ -297,6 +301,20 @@ export default async function EmpresaDetallePage({ params }: PageProps) {
           </dl>
         </CardContent>
       </Card>
+
+      {activacion ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>
+              Primeros pasos (uso real) · {activacion.hechos} de {activacion.total}
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <BarraPrimerosPasos resumen={activacion} />
+            <ListaPrimerosPasos pasos={activacion.pasos} conEnlaces={false} />
+          </CardContent>
+        </Card>
+      ) : null}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Card>

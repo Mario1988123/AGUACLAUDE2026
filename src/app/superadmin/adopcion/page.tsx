@@ -3,6 +3,9 @@ import { notFound } from "next/navigation";
 import { requireSession } from "@/shared/lib/auth/session";
 import { leerPanelAdopcion } from "@/modules/adopcion/datos";
 import { ListaErrores, TablaCrons, TarjetaAdopcionEmpresa } from "@/modules/adopcion/panel-ui";
+import { leerActivacionEmpresa } from "@/modules/onboarding/activacion-datos";
+import { BarraPrimerosPasos } from "@/modules/onboarding/activacion-lista";
+import { fechaCorta, type ResumenActivacion } from "@/modules/onboarding/activacion-logica";
 
 export const dynamic = "force-dynamic";
 
@@ -16,6 +19,14 @@ export default async function AdopcionPage() {
   if (!session.is_superadmin) notFound();
   const panel = await leerPanelAdopcion();
   const ahora = new Date(panel.generadoEn);
+  // H4 (2026-12-04): primeros pasos con uso real por empresa (8 consultas
+  // limit 1 cada una, filtradas por company_id).
+  const activaciones = await Promise.all(
+    panel.empresas.map(async (e) => ({
+      empresa: e,
+      resumen: (await leerActivacionEmpresa(e.id).catch(() => null)) as ResumenActivacion | null,
+    })),
+  );
   const cronsMal = panel.crons.filter((c) => c.estado !== "ok" && c.estado !== "sin_datos").length;
 
   return (
@@ -36,6 +47,47 @@ export default async function AdopcionPage() {
         <div className="grid gap-4 lg:grid-cols-2">
           {panel.empresas.map((e) => (
             <TarjetaAdopcionEmpresa key={e.id} empresa={e} semanas={panel.semanas} ahora={ahora} />
+          ))}
+        </div>
+      </section>
+
+      <section className="space-y-3" aria-labelledby="titulo-activacion">
+        <h2 id="titulo-activacion" className="text-xl font-bold">
+          Primeros pasos (uso real)
+        </h2>
+        <p className="text-sm text-muted-foreground">
+          Lo que cada empresa ya ha hecho de verdad dentro del CRM, no lo que tiene configurado.
+        </p>
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {activaciones.map(({ empresa, resumen }) => (
+            <div key={empresa.id} className="min-w-0 space-y-2 rounded-xl border bg-card p-4">
+              <div className="flex items-baseline justify-between gap-2">
+                <Link
+                  href={`/superadmin/empresas/${empresa.id}` as never}
+                  className="min-w-0 truncate font-semibold hover:underline"
+                >
+                  {empresa.nombre}
+                </Link>
+                <span className="shrink-0 text-sm tabular-nums text-muted-foreground">
+                  {resumen ? `${resumen.hechos} de ${resumen.total}` : "—"}
+                </span>
+              </div>
+              {resumen ? (
+                <>
+                  <BarraPrimerosPasos resumen={resumen} />
+                  <ul className="space-y-0.5 text-xs">
+                    {resumen.pasos.map((p) => (
+                      <li key={p.clave} className={p.hecho ? "text-foreground" : "text-muted-foreground"}>
+                        {p.hecho ? "✓" : p.sinDatos ? "?" : "·"} {p.etiqueta}
+                        {p.hecho && p.fecha ? ` · ${fechaCorta(p.fecha)}` : ""}
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              ) : (
+                <p className="text-xs text-muted-foreground">No se ha podido leer.</p>
+              )}
+            </div>
           ))}
         </div>
       </section>

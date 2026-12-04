@@ -10,6 +10,7 @@ import { parseOrFriendly } from "@/shared/lib/zod-friendly";
 import { generateTempPassword } from "@/shared/lib/auth/temp-password";
 import type { CompanyDetail, CompanyListItem } from "./types";
 import { toActionError } from "@/shared/lib/actions/safe-error";
+import { aplicarCategoriasPlantilla, leerPlantilla, modulosAActivar } from "./plantilla-sector";
 
 async function ensureSuperadmin() {
   const session = await requireSession();
@@ -156,9 +157,13 @@ export async function createCompanySafeAction(
 }
 
 export async function createCompanyAction(formData: FormData) {
-  await ensureSuperadmin();
+  const sessionAlta = await ensureSuperadmin();
 
   const raw = Object.fromEntries(formData.entries()) as Record<string, string>;
+  // H3: la plantilla NO va al schema (companyUpdateSchema = partial del de
+  // alta y acabaría en el UPDATE de companies, que no tiene esa columna).
+  const plantilla = leerPlantilla(raw.plantilla);
+  delete raw.plantilla;
   // Normalizamos slug en server por si viene "OSMO FILTER S.L." o vacío.
   // Si llega vacío, lo derivamos del name. Antes Zod throwaba con mensaje
   // opaco "Solo minúsculas, números y guiones" como digest 3731663788.
@@ -241,15 +246,19 @@ export async function createCompanyAction(formData: FormData) {
     default_active: boolean;
     is_core: boolean;
   }[];
-  const toActivate = modules.filter((m) => m.is_core || m.default_active);
+  // H3 (2026-12-04): con la plantilla «agua» solo los recomendados (+ core);
+  // «En blanco» = como antes (core + default_active). Upsert sin pisar: la
+  // empresa es nueva, pero así repetirlo no duplica ni cambia nada.
+  const toActivate = modulosAActivar(modules, plantilla);
   if (toActivate.length > 0) {
-    await supabase.from("company_modules").insert(
-      toActivate.map((m) => ({
+    await supabase.from("company_modules").upsert(
+      toActivate.map((key) => ({
         company_id: companyId,
-        module_key: m.key,
+        module_key: key,
         is_active: true,
         settings: {},
       })),
+      { onConflict: "company_id,module_key", ignoreDuplicates: true },
     );
   }
 
@@ -266,13 +275,34 @@ export async function createCompanyAction(formData: FormData) {
     }
   }
 
+  // H3: categorías estándar del sector (solo plantilla «agua»). Fail-soft: la
+  // empresa ya está creada; si algo falla se apunta y se puede hacer a mano
+  // desde Configuración → Productos (clonar del catálogo global).
+  let resultadoPlantilla: Awaited<ReturnType<typeof aplicarCategoriasPlantilla>> | null = null;
+  if (plantilla === "agua") {
+    try {
+      resultadoPlantilla = await aplicarCategoriasPlantilla(createAdminClient(), companyId, sessionAlta.user_id);
+      if (resultadoPlantilla.avisos.length > 0) {
+        console.error("[createCompany] plantilla:", resultadoPlantilla.avisos.join(" | "));
+      }
+    } catch (e) {
+      console.error("[createCompany] plantilla:", e instanceof Error ? e.message : e);
+    }
+  }
+
   // Audit log
   try {
     const { logSuperadminAction } = await import("@/modules/superadmin/audit-actions");
     await logSuperadminAction({
       action: "company.created",
       affected_company_id: companyId,
-      payload: { name: parsed.name, slug: parsed.slug },
+      payload: {
+        name: parsed.name,
+        slug: parsed.slug,
+        plantilla,
+        modulos: toActivate.length,
+        categorias: resultadoPlantilla?.categoriasCreadas ?? 0,
+      },
     });
   } catch { /* fail-soft */ }
 

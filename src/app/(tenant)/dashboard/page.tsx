@@ -51,6 +51,9 @@ import { getMonthlyEvolution } from "@/modules/dashboard/evolution-actions";
 import { EvolutionChart } from "@/modules/dashboard/evolution-chart";
 import { ConfigProgressCard } from "@/modules/onboarding/config-progress-card";
 import { getOnboardingSummary } from "@/modules/onboarding/state-actions";
+import { TarjetaPrimerosPasos } from "@/modules/onboarding/activacion-tarjeta";
+import { activacionOcultada, leerActivacionEmpresa } from "@/modules/onboarding/activacion-datos";
+import { mostrarTarjetaActivacion } from "@/modules/onboarding/activacion-logica";
 import {
   RetiradasPendientesCard,
   getRetiradasPendientes,
@@ -396,6 +399,23 @@ async function renderDashboard({
           }))}
         />
       )}
+
+      {/* H4 (2026-12-04): «Primeros pasos» medidos con USO real (primer lead,
+          primera prueba, contrato firmado, mantenimiento cerrado con el
+          parte…). Solo admin; se puede ocultar cuando está completa. */}
+      {isLevel1 && session.company_id
+        ? await (async () => {
+            try {
+              const [resumen, oculta] = await Promise.all([
+                leerActivacionEmpresa(session.company_id!),
+                activacionOcultada(session.company_id!),
+              ]);
+              return mostrarTarjetaActivacion(resumen, oculta) ? <TarjetaPrimerosPasos resumen={resumen} /> : null;
+            } catch {
+              return null;
+            }
+          })()
+        : null}
 
       {/* «Necesitamos tu ayuda» (2026-11-25): preguntas de datos a la admin,
           activadas con un aviso y calculadas en vivo. */}
