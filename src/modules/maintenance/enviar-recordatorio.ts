@@ -24,6 +24,8 @@ export async function sendMaintenanceReminder(
     customer_id: string;
     scheduled_at: string;
     technician_user_id: string | null;
+    /** Dirección de la visita (o de su equipo); sin ella, la principal. */
+    direccion_id?: string | null;
   },
   templateKey: "maintenance_confirm_request" | "maintenance_day_before",
 ): Promise<ResultadoRecordatorio> {
@@ -68,13 +70,15 @@ export async function sendMaintenanceReminder(
     .eq("company_id", job.company_id)
     .maybeSingle();
 
-  // Dirección principal
-  const { data: addr } = await admin
+  // Dirección de la visita; si no tiene, la principal del cliente.
+  const qDir = admin
     .from("addresses")
     .select("street_type, street, street_number, postal_code, city")
-    .eq("customer_id", job.customer_id)
-    .eq("is_primary", true)
-    .maybeSingle();
+    .eq("customer_id", job.customer_id);
+  const { data: addr } = await (job.direccion_id
+    ? qDir.eq("id", job.direccion_id)
+    : qDir.eq("is_primary", true)
+  ).maybeSingle();
   const a = addr as
     | {
         street_type: string | null;

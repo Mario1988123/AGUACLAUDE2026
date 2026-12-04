@@ -10,6 +10,7 @@ import {
 } from "@/modules/scheduling/availability";
 import { toActionError } from "@/shared/lib/actions/safe-error";
 import { horaEnPuntoMadrid } from "@/modules/scheduling/fechas-madrid";
+import { visitasHermanas } from "./grupo-confirmacion-servidor";
 
 /** Resuelve el input del motor de fechas ofrecibles desde el token de mantenimiento. */
 async function engineInputForMaintenanceToken(
@@ -334,16 +335,26 @@ export async function customerConfirmAction(
     customer_called_at: nowIso,
   };
   if (!advanced) confirmUpdates.status = "scheduled";
+  // Las demás máquinas de esa dirección ese día se confirman con el mismo
+  // enlace (una sola confirmación por dirección y día, Mario 04-12-2026).
+  const hermanas = await visitasHermanas(admin, r.jobId);
   await admin
     .from("maintenance_jobs")
     .update(confirmUpdates)
     .eq("id", r.jobId);
+  if (hermanas.length > 0) {
+    await admin
+      .from("maintenance_jobs")
+      .update({ confirmed_at: nowIso, customer_called_at: nowIso, status: "scheduled" })
+      .in("id", hermanas)
+      .eq("company_id", r.companyId);
+  }
   await admin.from("events").insert({
     company_id: r.companyId,
     subject_type: "maintenance",
     subject_id: r.jobId,
     kind: "maintenance.customer_confirmed",
-    payload: { via: "public_link" },
+    payload: { via: "public_link", tambien: hermanas },
   });
   return {
     ok: true,
@@ -397,6 +408,8 @@ export async function customerRescheduleAction(
   const r = await consumeToken(token, "rescheduled");
   if (!r.ok) return { ok: false, message: r.error };
   const nowIso = new Date().toISOString();
+  // Se mueven juntas las máquinas de esa dirección ese día (04-12-2026).
+  const hermanas = await visitasHermanas(admin, r.jobId);
   // Cliente eligió día → preprogrammed con nueva fecha, admin tendrá
   // que validar técnico/disponibilidad. NO pasa a scheduled directamente.
   await admin
@@ -407,12 +420,21 @@ export async function customerRescheduleAction(
       customer_called_at: nowIso,
     })
     .eq("id", r.jobId);
+  if (hermanas.length > 0) {
+    await admin
+      .from("maintenance_jobs")
+      .update({ status: "preprogrammed", scheduled_at: dt.toISOString(), customer_called_at: nowIso })
+      .in("id", hermanas)
+      .eq("company_id", r.companyId);
+  }
   // Que la agenda también la mueva (superauditoría 2026-12-03, I3).
   {
     const { sincronizarCitaMantenimiento } = await import("./sincronizar-cita");
-    await sincronizarCitaMantenimiento(admin, r.companyId, r.jobId, {
-      scheduledAt: dt.toISOString(),
-    });
+    for (const id of [r.jobId, ...hermanas]) {
+      await sincronizarCitaMantenimiento(admin, r.companyId, id, {
+        scheduledAt: dt.toISOString(),
+      });
+    }
   }
   await admin.from("events").insert({
     company_id: r.companyId,
@@ -462,13 +484,16 @@ export async function customerPostponeAction(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const admin = createAdminClient() as any;
   const nowIso = new Date().toISOString();
+  // Las demás máquinas de esa dirección ese día también (04-12-2026).
+  const hermanas = await visitasHermanas(admin, r.jobId);
   await admin
     .from("maintenance_jobs")
     .update({
       status: "needs_callback",
       customer_called_at: nowIso,
     })
-    .eq("id", r.jobId);
+    .in("id", [r.jobId, ...hermanas])
+    .eq("company_id", r.companyId);
   await admin.from("events").insert({
     company_id: r.companyId,
     subject_type: "maintenance",

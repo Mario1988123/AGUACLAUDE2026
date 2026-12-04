@@ -10,6 +10,8 @@ import { listInstallers } from "@/modules/agenda/actions";
 import { sincronizarCitaMantenimiento } from "@/modules/maintenance/sincronizar-cita";
 import { claveDiaMadrid } from "@/modules/scheduling/fechas-madrid";
 import { sendMaintenanceReminder } from "@/modules/maintenance/enviar-recordatorio";
+import { agruparParaConfirmacion } from "@/modules/maintenance/grupo-confirmacion";
+import { conDireccionResuelta } from "@/modules/maintenance/grupo-confirmacion-servidor";
 import {
   ESTADOS_ASIGNABLES,
   MAX_SELECCION_LOTE,
@@ -334,7 +336,9 @@ export async function enviarCorreoConfirmacionEnLoteAction(input: {
     const admin = createAdminClient() as any;
     const { data: filas, error: errLeer } = await admin
       .from("maintenance_jobs")
-      .select("id, company_id, customer_id, status, scheduled_at, technician_user_id, customer_reminder_sent_at")
+      .select(
+        "id, company_id, customer_id, status, scheduled_at, technician_user_id, customer_reminder_sent_at, address_id, customer_equipment_id",
+      )
       .eq("company_id", companyId)
       .in("id", ids);
     if (errLeer) throw new Error(errLeer.message);
@@ -346,15 +350,29 @@ export async function enviarCorreoConfirmacionEnLoteAction(input: {
       scheduled_at: string | null;
       technician_user_id: string | null;
       customer_reminder_sent_at: string | null;
+      address_id: string | null;
+      customer_equipment_id: string | null;
     }[];
     const { aplicables, omitidas } = clasificarParaCorreo(ids, leidas, Date.now());
     const porId = new Map(leidas.map((f) => [f.id, f]));
     let enviados = 0;
+    // Una sola petición por cliente, dirección y día (Mario, 04-12-2026):
+    // se manda la de la visita más temprana y se marcan todas las del grupo.
+    const resueltas = await conDireccionResuelta(
+      admin,
+      aplicables.map((id) => porId.get(id)!).filter((j) => j.scheduled_at) as Array<
+        (typeof leidas)[number] & { scheduled_at: string }
+      >,
+    );
+    const grupos = agruparParaConfirmacion(resueltas);
+    const idsDelGrupo = new Map(grupos.map((g) => [g.representante.id, g.ids]));
+    const representantes = grupos.map((g) => g.representante);
 
-    for (let i = 0; i < aplicables.length; i += CONCURRENCIA_CORREO) {
+    for (let i = 0; i < representantes.length; i += CONCURRENCIA_CORREO) {
       await Promise.all(
-        aplicables.slice(i, i + CONCURRENCIA_CORREO).map(async (id) => {
-          const j = porId.get(id)!;
+        representantes.slice(i, i + CONCURRENCIA_CORREO).map(async (j) => {
+          const id = j.id;
+          const delGrupo = idsDelGrupo.get(id) ?? [id];
           try {
             const r = await sendMaintenanceReminder(
               admin,
@@ -364,31 +382,34 @@ export async function enviarCorreoConfirmacionEnLoteAction(input: {
                 customer_id: j.customer_id,
                 scheduled_at: j.scheduled_at!,
                 technician_user_id: j.technician_user_id,
+                direccion_id: j.direccion_id,
               },
               "maintenance_confirm_request",
             );
             if (!r.ok) {
-              omitidas.push({ id, motivo: r.motivo });
+              for (const x of delGrupo) omitidas.push({ id: x, motivo: r.motivo });
               return;
             }
-            enviados++;
+            enviados += delGrupo.length;
             const ahora = new Date().toISOString();
             await admin
               .from("maintenance_jobs")
               .update({ customer_reminder_sent_at: ahora })
-              .eq("id", id)
+              .in("id", delGrupo)
               .eq("company_id", companyId);
-            await admin.from("events").insert({
-              company_id: companyId,
-              subject_type: "maintenance",
-              subject_id: id,
-              kind: "maintenance.confirm_request_sent",
-              payload: { lote: true, origen: "rutas_mantenimiento" },
-              actor_user_id: session.user_id,
-            });
+            await admin.from("events").insert(
+              delGrupo.map((x) => ({
+                company_id: companyId,
+                subject_type: "maintenance",
+                subject_id: x,
+                kind: "maintenance.confirm_request_sent",
+                payload: { lote: true, origen: "rutas_mantenimiento", correo_de: id },
+                actor_user_id: session.user_id,
+              })),
+            );
           } catch (e) {
             console.error("[rutas-mant] correo de confirmación:", e);
-            omitidas.push({ id, motivo: "fallo_envio" });
+            for (const x of delGrupo) omitidas.push({ id: x, motivo: "fallo_envio" });
           }
         }),
       );

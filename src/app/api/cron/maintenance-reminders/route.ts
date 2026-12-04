@@ -3,6 +3,8 @@ import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { verifyCronAuth } from "@/shared/lib/auth/cron";
 import { companiesWithModuleDisabled } from "@/shared/lib/auth/module-guard";
 import { sendMaintenanceReminder } from "@/modules/maintenance/enviar-recordatorio";
+import { agruparParaConfirmacion } from "@/modules/maintenance/grupo-confirmacion";
+import { conDireccionResuelta } from "@/modules/maintenance/grupo-confirmacion-servidor";
 import { startCronRun } from "@/shared/lib/cron/telemetry";
 import { notifyByRoles } from "@/modules/notifications/notifier";
 import {
@@ -94,25 +96,33 @@ export async function GET(req: NextRequest) {
     const to = new Date(Date.now() + 15 * 86400_000);
     const { data: jobs } = await admin
       .from("maintenance_jobs")
-      .select("id, company_id, customer_id, scheduled_at, technician_user_id")
+      .select("id, company_id, customer_id, scheduled_at, technician_user_id, address_id, customer_equipment_id")
       .eq("status", "scheduled")
       .is("customer_reminder_sent_at", null)
       .gte("scheduled_at", from.toISOString())
       .lte("scheduled_at", to.toISOString())
       .in("company_id", EN)
       .limit(200);
-    for (const j of (jobs ?? []) as Array<{
+    // Una sola petición por cliente, dirección y día (Mario, 04-12-2026).
+    const candidatas: Array<{
       id: string;
       company_id: string;
       customer_id: string;
       scheduled_at: string;
       technician_user_id: string | null;
-    }>) {
+      address_id: string | null;
+      customer_equipment_id: string | null;
+    }> = [];
+    for (const j of (jobs ?? []) as typeof candidatas) {
       if (maintenanceDisabled.has(j.company_id)) continue;
       if (destinoRecordatorio(j) === "oficina_sin_tecnico") {
         sinTecnico.push(j);
         continue;
       }
+      candidatas.push(j);
+    }
+    const resueltas = await conDireccionResuelta(admin, candidatas);
+    for (const { representante: j, ids } of agruparParaConfirmacion(resueltas)) {
       const sent = await sendMaintenanceReminder(
         admin,
         j,
@@ -122,7 +132,7 @@ export async function GET(req: NextRequest) {
         await admin
           .from("maintenance_jobs")
           .update({ customer_reminder_sent_at: new Date().toISOString() })
-          .eq("id", j.id);
+          .in("id", ids);
         stats.confirm_request++;
       } else {
         stats.errors++;
@@ -139,7 +149,7 @@ export async function GET(req: NextRequest) {
     const { desde, hasta } = rangoDiaMadridUtc(manana);
     const { data: jobs, error: errJobs } = await admin
       .from("maintenance_jobs")
-      .select("id, company_id, customer_id, scheduled_at, technician_user_id")
+      .select("id, company_id, customer_id, scheduled_at, technician_user_id, address_id, customer_equipment_id")
       .eq("status", "scheduled")
       .is("customer_day_before_sent_at", null)
       .gte("scheduled_at", desde)
@@ -147,18 +157,26 @@ export async function GET(req: NextRequest) {
       .in("company_id", EN)
       .limit(500);
     if (errJobs) throw new Error(errJobs.message);
-    for (const j of (jobs ?? []) as Array<{
+    // Una sola petición por cliente, dirección y día (Mario, 04-12-2026).
+    const candidatas: Array<{
       id: string;
       company_id: string;
       customer_id: string;
       scheduled_at: string;
       technician_user_id: string | null;
-    }>) {
+      address_id: string | null;
+      customer_equipment_id: string | null;
+    }> = [];
+    for (const j of (jobs ?? []) as typeof candidatas) {
       if (maintenanceDisabled.has(j.company_id)) continue;
       if (destinoRecordatorio(j) === "oficina_sin_tecnico") {
         sinTecnico.push(j);
         continue;
       }
+      candidatas.push(j);
+    }
+    const resueltas = await conDireccionResuelta(admin, candidatas);
+    for (const { representante: j, ids } of agruparParaConfirmacion(resueltas)) {
       const sent = await sendMaintenanceReminder(
         admin,
         j,
@@ -168,7 +186,7 @@ export async function GET(req: NextRequest) {
         await admin
           .from("maintenance_jobs")
           .update({ customer_day_before_sent_at: new Date().toISOString() })
-          .eq("id", j.id);
+          .in("id", ids);
         stats.day_before++;
       } else {
         stats.errors++;
