@@ -77,6 +77,14 @@ export function CustomerContractsCard({ contracts }: { contracts: Row[] }) {
           <Badge variant={STATUS_VARIANT[c.status] ?? "default"}>
             {STATUS_LABEL[c.status] ?? c.status}
           </Badge>
+          {(c.plan_type === "rental" || c.plan_type === "renting") && (c.monthly_cents ?? 0) > 0 && (
+            <Link
+              href={`/contratos/${c.id}#historial-cuotas` as never}
+              className="inline-flex min-h-11 w-full items-center justify-center rounded-xl border border-border px-3 text-sm font-semibold text-primary hover:bg-muted sm:w-auto"
+            >
+              Historial de pagos
+            </Link>
+          )}
         </li>
       ))}
     </ul>

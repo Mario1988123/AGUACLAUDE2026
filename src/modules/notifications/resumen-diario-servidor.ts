@@ -285,7 +285,7 @@ async function resumenEmpresa(admin: Admin, companyId: string, ahora: Date) {
     }).length;
   }
   if (hayOficina) {
-    const [impagos, porValidar, porAprobar] = await Promise.all([
+    const [impagos, porValidar, porAprobar, cuotasImpagadas] = await Promise.all([
       cargarImpagosEnMano(admin, [companyId], ahora),
       contarFilas(
         "resumen:por-validar",
@@ -304,8 +304,20 @@ async function resumenEmpresa(admin: Admin, companyId: string, ahora: Date) {
           .eq("status", "pending_approval")
           .is("deleted_at", null),
       ),
+      // Cuotas marcadas como impagadas y sin cobrar (Mario 2026-12-04). Sin
+      // la migración 20261204230000 no hay columna: 0, sin tumbar el resumen.
+      contarFilas(
+        "resumen:cuotas-impagadas",
+        admin
+          .from("contract_payments")
+          .select("id", { count: "exact", head: true })
+          .eq("company_id", companyId)
+          .not("impagada_at", "is", null)
+          .in("status", ["rejected", "pending"]),
+      ).catch(() => 0),
     ]);
     empresa.cobrosEnManoVencidos = impagos.length;
+    empresa.cuotasImpagadas = cuotasImpagadas;
     empresa.cobrosPorValidar = porValidar;
     empresa.propuestasPorAprobar = porAprobar;
   }

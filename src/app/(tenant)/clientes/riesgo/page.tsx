@@ -45,7 +45,7 @@ export default async function ClientesEnRiesgoPage({
         {esOficina && <FiltroComercial comerciales={comerciales} actual={sp.comercial ?? ""} />}
       </div>
       <p className="max-w-3xl text-sm text-muted-foreground">
-        Retirada pedida, cobros en mano vencidos, quejas e incidencias abiertas, mantenimientos vencidos sin hacer
+        Retirada pedida, cobros en mano vencidos, cuotas impagadas, quejas e incidencias abiertas, mantenimientos vencidos sin hacer
         y permanencias que terminan en 60 días o menos.
       </p>
       <ListaClientesRiesgo filas={filas} mostrarComercial={esOficina} />

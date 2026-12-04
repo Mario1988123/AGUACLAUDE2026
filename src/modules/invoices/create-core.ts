@@ -21,6 +21,7 @@ import {
   type ProrrateoMesInicio,
 } from "./primera-cuota";
 import { cuotaMesYaGestionada } from "./cuotas-logica";
+import { cuotaSePasaPorTadossi } from "./cuotas-estado";
 
 export { splitMonthlyFee } from "./importes";
 
@@ -463,6 +464,42 @@ export async function createContractMonthlyInvoice(args: {
   descripcionLinea?: string;
 }): Promise<{ id: string; full_reference: string; total_cents: number }> {
   const { admin, companyId, monthLabel } = args;
+  const { c, fiscal, linea } = await prepararLineaCuota(args);
+
+  const created = await createInvoiceCore({
+    admin,
+    companyId,
+    actorUserId: args.actorUserId ?? null,
+    fiscal,
+    input: {
+      customer_id: c.customer_id,
+      contract_id: c.id,
+      kind: "invoice",
+      due_date: args.dueDate ?? null,
+      billing_period: monthLabel,
+      notes: `Mensualidad ${monthLabel} contrato ${c.reference_code ?? c.id.slice(0, 8)}`,
+      lines: [linea],
+    },
+  });
+  // Lo cobrado = lo facturado, siempre: se devuelve el total REAL guardado.
+  return { id: created.id, full_reference: created.full_reference, total_cents: created.total_cents };
+}
+
+/**
+ * Línea de la cuota mensual con el IVA según el cliente con el que se firmó.
+ * La usan la factura del cron y la cuota domiciliada (Tadossi), que no lleva
+ * factura del CRM pero tiene que cobrar EXACTAMENTE lo mismo.
+ */
+async function prepararLineaCuota(args: {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  admin: any;
+  companyId: string;
+  contract: { id: string; monthly_cents: number };
+  monthLabel: string;
+  fiscal?: FiscalSettings;
+  descripcionLinea?: string;
+}): Promise<{ c: ContratoCuota; fiscal: FiscalSettings; linea: InvoiceLine }> {
+  const { admin, companyId, monthLabel } = args;
   const fiscal = args.fiscal ?? (await loadFiscalSettings(admin, companyId));
   const iva = fiscal.invoice_default_iva;
 
@@ -480,35 +517,20 @@ export async function createContractMonthlyInvoice(args: {
   const destinatario = await destinatarioFirmado(admin, companyId, c);
   const ivaIncluido = !esEmpresaOAutonomo(destinatario);
   const split = splitMonthlyFee(monthly, iva, destinatario);
-
-  const created = await createInvoiceCore({
-    admin,
-    companyId,
-    actorUserId: args.actorUserId ?? null,
+  return {
+    c,
     fiscal,
-    input: {
-      customer_id: c.customer_id,
-      contract_id: c.id,
-      kind: "invoice",
-      due_date: args.dueDate ?? null,
-      billing_period: monthLabel,
-      notes: `Mensualidad ${monthLabel} contrato ${c.reference_code ?? c.id.slice(0, 8)}`,
-      lines: [
-        {
-          description: args.descripcionLinea ?? `Cuota mensual · ${monthLabel}`,
-          quantity: 1,
-          // Particular: se pasa la cuota con IVA dentro y la línea se
-          // desglosa respetando el total (100,00 € = 82,64 + 17,36).
-          unit_price_cents: ivaIncluido ? monthly : split.base_cents,
-          iva_incluido: ivaIncluido,
-          discount_percent: 0,
-          tax_rate_percent: iva,
-        },
-      ],
-    },
-  });
-  // Lo cobrado = lo facturado, siempre: se devuelve el total REAL guardado.
-  return { id: created.id, full_reference: created.full_reference, total_cents: created.total_cents };
+    linea: {
+      description: args.descripcionLinea ?? `Cuota mensual · ${monthLabel}`,
+      quantity: 1,
+      // Particular: se pasa la cuota con IVA dentro y la línea se
+      // desglosa respetando el total (100,00 € = 82,64 + 17,36).
+      unit_price_cents: ivaIncluido ? monthly : split.base_cents,
+      iva_incluido: ivaIncluido,
+      discount_percent: 0,
+      tax_rate_percent: iva,
+    } as InvoiceLine,
+  };
 }
 
 /**
@@ -559,7 +581,16 @@ async function cuotaTrasPrimeraCuota(
 }
 
 export type ResultadoCuotaMensual =
-  | { estado: "creada"; invoice_id: string; contract_payment_id: string; wallet_entry_id: string; total_cents: number }
+  | {
+      estado: "creada";
+      /** null en una cuota domiciliada: el recibo lo emite Tadossi, no el CRM. */
+      invoice_id: string | null;
+      contract_payment_id: string;
+      wallet_entry_id: string | null;
+      total_cents: number;
+      /** Dada por cobrada al generarse («Pasada por Tadossi»). */
+      tadossi: boolean;
+    }
   | { estado: "ya_existia" }
   | { estado: "omitida"; motivo: string };
 
@@ -589,6 +620,8 @@ export async function registrarCuotaMensualContrato(args: {
   dueDate?: string | null;
   fiscal?: FiscalSettings;
   actorUserId?: string | null;
+  /** Instante de la generación (tests). */
+  ahora?: Date;
 }): Promise<ResultadoCuotaMensual> {
   const { admin, companyId, contract, monthLabel } = args;
   if (!/^\d{4}-\d{2}$/.test(monthLabel)) throw new Error(`Periodo no válido: ${monthLabel}`);
@@ -633,6 +666,63 @@ export async function registrarCuotaMensualContrato(args: {
   }
   const { sufijo, linea } = textosCuotaMes({ monthLabel, prorrateo, pendiente, bruto });
   const descripcionLinea = linea ?? undefined;
+
+  // Contrato domiciliado (Mario 2026-12-04): Tadossi emite el recibo fuera
+  // del CRM y la cuota se da por cobrada el día que se genera. Sin factura
+  // del CRM (sería una segunda factura del mismo mes) ni apunte de cartera
+  // (el dinero no pasa por nadie de la empresa). La oficina la marca como
+  // impagada si el banco la devuelve (cuotas-impago-actions.ts).
+  const metodoRecurrente = await leerMetodoRecurrente(admin, companyId, contract.id);
+  if (cuotaSePasaPorTadossi({ metodoRecurrente, mes: monthLabel })) {
+    let total: number;
+    try {
+      const { linea: lineaCuota } = await prepararLineaCuota({
+        admin,
+        companyId,
+        contract: { id: contract.id, monthly_cents: pendiente },
+        monthLabel,
+        fiscal: args.fiscal,
+        descripcionLinea,
+      });
+      total = totalesFactura([lineaCuota]).total_cents;
+    } catch (e) {
+      if (e instanceof CuotaNoFacturableError) return { estado: "omitida", motivo: e.message };
+      throw e;
+    }
+    if (total <= 0) return { estado: "omitida", motivo: "importe 0" };
+    const ahora = (args.ahora ?? new Date()).toISOString();
+    const { data: cpT, error: cpTErr } = await admin
+      .from("contract_payments")
+      .insert({
+        company_id: companyId,
+        contract_id: contract.id,
+        concept: `Cuota mensual · ${monthLabel}${sufijo}`,
+        amount_cents: total,
+        method: "direct_debit",
+        moment: "periodic",
+        status: "validated",
+        collected_at: ahora,
+        validated_at: ahora,
+        pasada_tadossi_at: ahora,
+        periodo: monthLabel,
+        notes: linea ?? null,
+      })
+      .select("id")
+      .single();
+    if (cpTErr) {
+      // Índice único (contrato, periodo): otra pasada la creó a la vez.
+      if (cpTErr.code === "23505") return { estado: "ya_existia" };
+      throw new Error(`Cuota domiciliada: ${cpTErr.message}`);
+    }
+    return {
+      estado: "creada",
+      invoice_id: null,
+      contract_payment_id: (cpT as { id: string }).id,
+      wallet_entry_id: null,
+      total_cents: total,
+      tadossi: true,
+    };
+  }
   const argsCuota =
     pendiente === contract.monthly_cents && !descripcionLinea
       ? args
@@ -656,12 +746,14 @@ export async function registrarCuotaMensualContrato(args: {
       method: "direct_debit",
       moment: "periodic",
       status: "pending",
+      periodo: monthLabel,
     })
     .select("id")
     .single();
   if (cpErr) {
     await admin.from("invoice_lines").delete().eq("invoice_id", inv.id);
     await admin.from("invoices").delete().eq("id", inv.id);
+    if (cpErr.code === "23505") return { estado: "ya_existia" };
     throw new Error(`Cobro de la cuota: ${cpErr.message}`);
   }
   const cpId = (cpRow as { id: string }).id;
@@ -696,5 +788,23 @@ export async function registrarCuotaMensualContrato(args: {
     contract_payment_id: cpId,
     wallet_entry_id: weId,
     total_cents: inv.total_cents,
+    tadossi: false,
   };
+}
+
+/** contracts.payment_method_recurring ('direct_debit' | 'transfer' | null). */
+async function leerMetodoRecurrente(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  admin: any,
+  companyId: string,
+  contractId: string,
+): Promise<string | null> {
+  const { data, error } = await admin
+    .from("contracts")
+    .select("payment_method_recurring")
+    .eq("id", contractId)
+    .eq("company_id", companyId)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  return ((data ?? null) as { payment_method_recurring?: string | null } | null)?.payment_method_recurring ?? null;
 }

@@ -6,6 +6,7 @@
  *
  *   · retirada pedida (orden de retirada abierta)          → 40
  *   · impago en mano vencido (ver impagos-en-mano.ts)      → 30
+ *     o cuota marcada como impagada por la oficina (mismos 30, una vez)
  *   · queja del cliente abierta                            → 30
  *   · otra incidencia abierta                              → 20
  *   · mantenimiento vencido sin hacer (> 30 días)          → 25
@@ -41,6 +42,8 @@ export interface SenalesRiesgo {
   retiradasPedidas: number;
   /** Pagos en mano vencidos. */
   impagosEnMano: number;
+  /** Cuotas mensuales marcadas como impagadas y aún sin cobrar (Mario 2026-12-04). */
+  cuotasImpagadas?: number;
   /** Días para el fin de permanencia más cercano (null si no hay). */
   diasFinPermanencia: number | null;
 }
@@ -60,6 +63,7 @@ export function senalesVacias(): SenalesRiesgo {
     incidenciasAbiertas: 0,
     retiradasPedidas: 0,
     impagosEnMano: 0,
+    cuotasImpagadas: 0,
     diasFinPermanencia: null,
   };
 }
@@ -75,9 +79,13 @@ export function evaluarRiesgo(s: SenalesRiesgo): EvaluacionRiesgo {
     puntos += PUNTOS_RIESGO.retirada;
     motivos.push("Ha pedido la retirada del equipo");
   }
+  const cuotasImpagadas = s.cuotasImpagadas ?? 0;
+  if (s.impagosEnMano > 0 || cuotasImpagadas > 0) puntos += PUNTOS_RIESGO.impago;
   if (s.impagosEnMano > 0) {
-    puntos += PUNTOS_RIESGO.impago;
     motivos.push(plural(s.impagosEnMano, "Un cobro en mano vencido", "cobros en mano vencidos"));
+  }
+  if (cuotasImpagadas > 0) {
+    motivos.push(plural(cuotasImpagadas, "Una cuota impagada", "cuotas impagadas"));
   }
   if (s.quejasAbiertas > 0) {
     puntos += PUNTOS_RIESGO.queja;

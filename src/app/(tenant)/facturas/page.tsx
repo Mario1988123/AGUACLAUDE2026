@@ -95,7 +95,9 @@ export default async function InvoicesPage({
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <GenerateMonthlyButton />
+          {/* Las cuotas las genera el cron diario (Mario 2026-12-04): el botón
+              manual solo lo ve el superadmin, para soporte. */}
+          {session.is_superadmin && <GenerateMonthlyButton />}
           <Button asChild>
             <Link href={"/facturas/nueva" as never}>+ Nueva factura</Link>
           </Button>

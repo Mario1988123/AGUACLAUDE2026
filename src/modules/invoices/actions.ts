@@ -1123,6 +1123,9 @@ export async function createInvoiceForFinancierFromContractAction(
  */
 export async function generateMonthlyRecurringInvoicesAction(): Promise<{ created: number }> {
   const session = await ensureAdmin();
+  // Botón oculto salvo al superadmin (Mario 2026-12-04): las cuotas las
+  // genera el cron diario. La acción se cierra igual que el botón.
+  if (!session.is_superadmin) throw new Error("Las cuotas se generan solas cada día");
   if (!session.company_id) throw new Error("Sin empresa");
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const admin = createAdminClient() as any;

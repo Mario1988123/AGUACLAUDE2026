@@ -1265,6 +1265,7 @@ export async function GET(req: NextRequest) {
     recovered: number;
     errors: number;
     payments_created: number;
+    tadossi: number;
   } | null = null;
   try {
     const { generarCuotasMensualesCron } = await import("@/modules/invoices/cuotas-cron");
@@ -1281,6 +1282,7 @@ export async function GET(req: NextRequest) {
       recovered: r.recovered,
       errors: r.errors,
       payments_created: r.payments_created,
+      tadossi: r.tadossi,
     };
     const fallosPorEmpresa = new Map<string, typeof r.fallos>();
     for (const f of r.fallos) {

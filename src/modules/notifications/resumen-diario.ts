@@ -45,6 +45,7 @@ export interface DatosResumen {
   visitasSinTecnico?: number;
   visitasVencidas?: number;
   cobrosEnManoVencidos?: number;
+  cuotasImpagadas?: number;
   cobrosPorValidar?: number;
   propuestasPorAprobar?: number;
   pruebasAtascadas?: number;
@@ -64,6 +65,7 @@ const LINEAS: Array<{ clave: Clave; uno: string; varios: (n: number) => string; 
   { clave: "visitasSinTecnico", uno: "1 visita sin técnico en los próximos 14 días", varios: (n) => `${n} visitas sin técnico en los próximos 14 días`, url: "/mantenimientos" },
   { clave: "visitasVencidas", uno: "1 visita vencida sin cerrar", varios: (n) => `${n} visitas vencidas sin cerrar`, url: "/mantenimientos" },
   { clave: "cobrosEnManoVencidos", uno: "1 cobro en mano vencido", varios: (n) => `${n} cobros en mano vencidos`, url: "/contratos" },
+  { clave: "cuotasImpagadas", uno: "1 cuota impagada sin cobrar", varios: (n) => `${n} cuotas impagadas sin cobrar`, url: "/contratos/impagos" },
   { clave: "cobrosPorValidar", uno: "1 cobro por validar", varios: (n) => `${n} cobros por validar`, url: "/wallet" },
   { clave: "propuestasPorAprobar", uno: "1 propuesta por aprobar", varios: (n) => `${n} propuestas por aprobar`, url: "/propuestas" },
   { clave: "pruebasAtascadas", uno: "1 prueba gratuita atascada", varios: (n) => `${n} pruebas gratuitas atascadas`, url: "/pruebas-gratuitas" },

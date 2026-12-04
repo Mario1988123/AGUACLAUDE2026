@@ -62,6 +62,7 @@ import { SepaMandatePanel } from "@/modules/sepa/sepa-mandate-panel";
 import { getSepaMandateByContract } from "@/modules/sepa/mandate-actions";
 import { SendRemoteSignButton } from "@/modules/contracts/remote-sign-button";
 import { ReintegrarFianzaSlot } from "@/modules/contracts/reintegrar-fianza-slot";
+import { HistorialCuotasCard } from "@/modules/contracts/historial-cuotas-card";
 
 export const dynamic = "force-dynamic";
 
@@ -914,6 +915,8 @@ export default async function ContractDetailPage({
           )}
         </CardContent>
       </Card>
+
+      {conCuotaMensual && <HistorialCuotasCard session={session} contractId={contract.id} />}
 
       <Card>
         <CardHeader>

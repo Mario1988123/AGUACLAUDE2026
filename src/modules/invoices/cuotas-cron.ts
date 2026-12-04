@@ -22,7 +22,11 @@ import {
  * anteriores, con la misma regla que el día 1 (tenía que estar facturándose
  * ese día 1; ver `contratoFacturableEnMes`). Es idempotente: lee antes qué
  * meses ya están gestionados y `registrarCuotaMensualContrato` lo vuelve a
- * comprobar por (contrato, mes) antes de crear nada.
+ * comprobar por (contrato, mes) antes de crear nada (y el índice único
+ * contrato + periodo de contract_payments lo garantiza en la BD).
+ *
+ * Contratos domiciliados (Mario 2026-12-04): la cuota nace cobrada, «Pasada
+ * por Tadossi», sin factura del CRM (ver registrarCuotaMensualContrato).
  */
 export interface ResultadoCuotasCron {
   contracts: number;
@@ -31,6 +35,8 @@ export interface ResultadoCuotasCron {
   recovered: number;
   errors: number;
   payments_created: number;
+  /** Cuotas de contratos domiciliados dadas por cobradas («Pasada por Tadossi»). */
+  tadossi: number;
   /** Contratos con error, para el aviso al admin. */
   fallos: Array<{ company_id: string; referencia: string; mes: string; error: string }>;
 }
@@ -70,6 +76,7 @@ export async function generarCuotasMensualesCron(args: {
     recovered: 0,
     errors: 0,
     payments_created: 0,
+    tadossi: 0,
     fallos: [],
   };
   if (args.empresas.length === 0) return res;
@@ -225,6 +232,7 @@ export async function generarCuotasMensualesCron(args: {
         if (r.estado === "creada") {
           res.generated += 1;
           res.payments_created += 1;
+          if (r.tadossi) res.tadossi += 1;
           if (mes !== mesActual) res.recovered += 1;
         } else if (r.estado === "omitida") {
           console.warn("[cron/cuotas] omitida:", c.id, mes, r.motivo);

@@ -68,7 +68,7 @@ export async function cargarSenalesRiesgo(
     return filas;
   };
 
-  const [mant, incidencias, retiradas, impagos, contratos] = await Promise.all([
+  const [mant, incidencias, retiradas, impagos, contratos, cuotasImpagadas] = await Promise.all([
     leer<{ customer_id: string | null; company_id: string }>("riesgo:mantenimientos", (a, b) =>
       admin
         .from("maintenance_jobs")
@@ -102,6 +102,7 @@ export async function cargarSenalesRiesgo(
     ),
     cargarImpagosEnMano(admin, empresas, ahora),
     cargarContratosConPermanencia(admin, empresas),
+    cargarCuotasImpagadasPorCliente(admin, empresas),
   ]);
 
   for (const m of mant) {
@@ -122,6 +123,10 @@ export async function cargarSenalesRiesgo(
     const s = tomar(i.customer_id, i.company_id);
     if (s) s.impagosEnMano++;
   }
+  for (const c of cuotasImpagadas) {
+    const s = tomar(c.customer_id, c.company_id);
+    if (s) s.cuotasImpagadas = (s.cuotasImpagadas ?? 0) + 1;
+  }
   for (const c of contratos) {
     const dias = diasHastaFinPermanencia(c, hoy);
     if (dias === null || dias < 0) continue;
@@ -129,4 +134,51 @@ export async function cargarSenalesRiesgo(
     if (s && (s.diasFinPermanencia === null || dias < s.diasFinPermanencia)) s.diasFinPermanencia = dias;
   }
   return out;
+}
+
+/**
+ * Cuotas marcadas como impagadas por la oficina y aún sin cobrar, con su
+ * cliente (una fila por cuota). Sin la migración 20261204230000 no hay
+ * columna: se devuelve vacío en vez de tumbar el cálculo del riesgo.
+ */
+export async function cargarCuotasImpagadasPorCliente(
+  admin: Admin,
+  empresas: string[],
+): Promise<Array<{ customer_id: string | null; company_id: string }>> {
+  if (empresas.length === 0) return [];
+  let sinColumna = false;
+  let fallo: string | null = null;
+  const pagos = await fetchAllRows<{ contract_id: string; company_id: string }>(
+    async (a, b) => {
+      const r = await admin
+        .from("contract_payments")
+        .select("contract_id, company_id")
+        .in("company_id", empresas)
+        .not("impagada_at", "is", null)
+        .in("status", ["rejected", "pending"])
+        .order("id")
+        .range(a, b);
+      if (r.error) {
+        if (/impagada_at/i.test(r.error.message ?? "")) sinColumna = true;
+        else fallo = r.error.message ?? "error";
+        return { data: [], error: null };
+      }
+      return r;
+    },
+    { label: "riesgo:cuotas-impagadas", maxRows: 200_000 },
+  );
+  if (fallo) throw new Error(`riesgo:cuotas-impagadas: ${fallo}`);
+  if (sinColumna || pagos.length === 0) return [];
+  const ids = Array.from(new Set(pagos.map((p) => p.contract_id)));
+  const cliente = new Map<string, string | null>();
+  for (let i = 0; i < ids.length; i += 150) {
+    const { data, error } = await admin
+      .from("contracts")
+      .select("id, customer_id")
+      .in("company_id", empresas)
+      .in("id", ids.slice(i, i + 150));
+    if (error) throw new Error(`riesgo:cuotas-impagadas-contratos: ${error.message}`);
+    for (const c of (data ?? []) as Array<{ id: string; customer_id: string | null }>) cliente.set(c.id, c.customer_id);
+  }
+  return pagos.map((p) => ({ customer_id: cliente.get(p.contract_id) ?? null, company_id: p.company_id }));
 }

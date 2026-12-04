@@ -85,6 +85,14 @@ export default async function AlquileresPage() {
         </div>
         <div className="flex items-center gap-2">
           {canManage && <SyncPaymentsButton />}
+          {canCancel && (
+            <Link
+              href={"/contratos/impagos" as never}
+              className="inline-flex h-11 items-center rounded-xl border border-border bg-card px-3 text-sm font-semibold hover:bg-muted"
+            >
+              Impagos de cuotas
+            </Link>
+          )}
           <Link
             href="/contratos"
             className="inline-flex h-10 items-center rounded-xl border border-border bg-card px-3 text-sm font-semibold hover:bg-muted"
