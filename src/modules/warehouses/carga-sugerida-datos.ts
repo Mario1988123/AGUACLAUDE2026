@@ -1,6 +1,7 @@
 import "server-only";
 
 import { rangoDiaMadridUtc } from "@/modules/scheduling/fechas-madrid";
+import { fetchAllRows } from "@/shared/lib/supabase/fetch-all";
 import { productoDeFiltros } from "@/modules/equipos-modelo/logica";
 import {
   calcularCargaSugerida,
@@ -249,16 +250,26 @@ async function necesidadDelDia(
       eqIds.length
         ? admin.from("customer_equipment").select("id, product_id").eq("company_id", companyId).in("id", eqIds)
         : Promise.resolve({ data: [] }),
-      admin
-        .from("product_filter_assignments")
-        .select("product_id, filter_id, quantity_per_change, is_required")
-        .eq("company_id", companyId)
-        .limit(1000),
-      admin
-        .from("product_filters")
-        .select("id, filter_type, is_active, deleted_at")
-        .eq("company_id", companyId)
-        .limit(1000),
+      fetchAllRows(
+        (desde: number, hasta: number) =>
+          admin
+            .from("product_filter_assignments")
+            .select("id, product_id, filter_id, quantity_per_change, is_required")
+            .eq("company_id", companyId)
+            .order("id")
+            .range(desde, hasta),
+        { label: "carga-sugerida:asignaciones" },
+      ).then((data) => ({ data })),
+      fetchAllRows(
+        (desde: number, hasta: number) =>
+          admin
+            .from("product_filters")
+            .select("id, filter_type, is_active, deleted_at")
+            .eq("company_id", companyId)
+            .order("id")
+            .range(desde, hasta),
+        { label: "carga-sugerida:filtros" },
+      ).then((data) => ({ data })),
     ]);
     const productoDeEquipo = new Map(
       ((eqRes.data ?? []) as Array<{ id: string; product_id: string | null }>).map((e) => [e.id, e.product_id]),

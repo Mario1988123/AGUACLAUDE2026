@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { createAdminClient } from "@/shared/lib/supabase/admin";
+import { fetchAllRows } from "@/shared/lib/supabase/fetch-all";
 import { requireSession } from "@/shared/lib/auth/session";
 import { parseOrFriendly } from "@/shared/lib/zod-friendly";
 import { toActionError } from "@/shared/lib/actions/safe-error";
@@ -271,20 +272,30 @@ export async function leerMiReserva(): Promise<{ ok: true; datos: MiReserva } | 
         .eq("company_id", companyId)
         .or(`warehouse_id.is.null,warehouse_id.eq.${furgoneta.id}`)
         .limit(1000),
-      admin
-        .from("products")
-        .select("id, name, internal_reference")
-        .eq("company_id", companyId)
-        .is("deleted_at", null)
-        .order("name")
-        .limit(1000),
-      admin
-        .from("product_filters")
-        .select("id, name, internal_reference")
-        .eq("company_id", companyId)
-        .is("deleted_at", null)
-        .order("name")
-        .limit(1000),
+      fetchAllRows(
+        (desde: number, hasta: number) =>
+          admin
+            .from("products")
+            .select("id, name, internal_reference")
+            .eq("company_id", companyId)
+            .is("deleted_at", null)
+            .order("name")
+            .order("id")
+            .range(desde, hasta),
+        { label: "carga-sugerida:products" },
+      ).then((data) => ({ data, error: null })),
+      fetchAllRows(
+        (desde: number, hasta: number) =>
+          admin
+            .from("product_filters")
+            .select("id, name, internal_reference")
+            .eq("company_id", companyId)
+            .is("deleted_at", null)
+            .order("name")
+            .order("id")
+            .range(desde, hasta),
+        { label: "carga-sugerida:product_filters" },
+      ).then((data) => ({ data, error: null })),
       admin
         .from("warehouse_stock")
         .select("product_id, quantity")

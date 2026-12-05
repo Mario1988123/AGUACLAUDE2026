@@ -30,14 +30,18 @@ export default async function ConfiguracionPdfPage({
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const supabase = (await createClient()) as any;
-    const { data: prods, error } = await supabase
-      .from("products")
-      .select("id, name, main_image_url, kind")
-      .eq("company_id", session.company_id!)
-      .is("deleted_at", null)
-      .order("name")
-      .limit(500);
-    if (error) console.error("[configuracion/pdf] productos:", error.message);
+    const prods = await fetchAllRows<{ id: string; name: string; main_image_url: string | null; kind: string }>(
+      (from, to) =>
+        supabase
+          .from("products")
+          .select("id, name, main_image_url, kind")
+          .eq("company_id", session.company_id!)
+          .is("deleted_at", null)
+          .order("name")
+          .order("id")
+          .range(from, to),
+      { label: "configuracion/pdf:products" },
+    );
     const lista = (prods ?? []) as Array<{ id: string; name: string; main_image_url: string | null; kind: string }>;
     const valores = await fetchAllRows<{ product_id: string }>(
       (from, to) =>

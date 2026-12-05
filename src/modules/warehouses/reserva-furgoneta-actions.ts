@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { createAdminClient } from "@/shared/lib/supabase/admin";
+import { fetchAllRows } from "@/shared/lib/supabase/fetch-all";
 import { requireSession } from "@/shared/lib/auth/session";
 import { esGestorStock } from "@/shared/lib/auth/role-scope";
 import { parseOrFriendly } from "@/shared/lib/zod-friendly";
@@ -56,20 +57,30 @@ export async function leerReservaFurgonetas(): Promise<{ ok: true; datos: DatosR
         .eq("kind", "vehicle")
         .is("deleted_at", null)
         .order("name"),
-      admin
-        .from("products")
-        .select("id, name, internal_reference")
-        .eq("company_id", companyId)
-        .is("deleted_at", null)
-        .order("name")
-        .limit(1000),
-      admin
-        .from("product_filters")
-        .select("id, name, internal_reference")
-        .eq("company_id", companyId)
-        .is("deleted_at", null)
-        .order("name")
-        .limit(1000),
+      fetchAllRows(
+        (desde: number, hasta: number) =>
+          admin
+            .from("products")
+            .select("id, name, internal_reference")
+            .eq("company_id", companyId)
+            .is("deleted_at", null)
+            .order("name")
+            .order("id")
+            .range(desde, hasta),
+        { label: "reserva-furgoneta:products" },
+      ).then((data) => ({ data, error: null })),
+      fetchAllRows(
+        (desde: number, hasta: number) =>
+          admin
+            .from("product_filters")
+            .select("id, name, internal_reference")
+            .eq("company_id", companyId)
+            .is("deleted_at", null)
+            .order("name")
+            .order("id")
+            .range(desde, hasta),
+        { label: "reserva-furgoneta:product_filters" },
+      ).then((data) => ({ data, error: null })),
       admin
         .from("reservas_furgoneta")
         .select("id, warehouse_id, product_id, filter_id, cantidad")

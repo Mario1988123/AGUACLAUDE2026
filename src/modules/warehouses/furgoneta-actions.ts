@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { createAdminClient } from "@/shared/lib/supabase/admin";
+import { fetchAllRows } from "@/shared/lib/supabase/fetch-all";
 import { requireSession, type SessionClaims } from "@/shared/lib/auth/session";
 import { parseOrFriendly } from "@/shared/lib/zod-friendly";
 import { toActionError } from "@/shared/lib/actions/safe-error";
@@ -100,14 +101,19 @@ async function unidadesNuevas(admin: Admin, warehouseId: string): Promise<Map<st
 }
 
 async function leerProductos(admin: Admin, companyId: string, ids?: string[]) {
-  let q = admin
-    .from("products")
-    .select("id, name, internal_reference")
-    .eq("company_id", companyId)
-    .is("deleted_at", null);
-  if (ids) q = q.in("id", ids);
-  const { data } = await q.order("name").limit(1000);
-  return (data ?? []) as Array<{ id: string; name: string; internal_reference: string | null }>;
+  const data = await fetchAllRows(
+    (desde: number, hasta: number) => {
+      let q = admin
+        .from("products")
+        .select("id, name, internal_reference")
+        .eq("company_id", companyId)
+        .is("deleted_at", null);
+      if (ids) q = q.in("id", ids);
+      return q.order("name").order("id").range(desde, hasta);
+    },
+    { label: "furgoneta:products" },
+  );
+  return data as Array<{ id: string; name: string; internal_reference: string | null }>;
 }
 
 /**
@@ -169,12 +175,17 @@ export async function listarMiFurgonetaSemaforo(): Promise<{
 
   // Productos que la furgoneta tiene o ha tenido (fila de stock en cualquier
   // estado), para que el gris "se acabó" también salga.
-  const { data: filas } = await admin
-    .from("warehouse_stock")
-    .select("product_id")
-    .eq("company_id", session.company_id)
-    .eq("warehouse_id", furgoneta.id)
-    .limit(1000);
+  const filas = await fetchAllRows(
+    (desde: number, hasta: number) =>
+      admin
+        .from("warehouse_stock")
+        .select("id, product_id")
+        .eq("company_id", session.company_id)
+        .eq("warehouse_id", furgoneta.id)
+        .order("id")
+        .range(desde, hasta),
+    { label: "furgoneta:warehouse_stock" },
+  );
   const ids = Array.from(new Set(((filas ?? []) as Array<{ product_id: string }>).map((f) => f.product_id)));
   if (ids.length === 0) return { furgoneta, productos: [] };
 

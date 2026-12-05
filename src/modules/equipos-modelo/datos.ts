@@ -174,13 +174,18 @@ export async function cargarModelosExternos(
   companyId: string,
 ): Promise<Array<{ id: string; nombre: string }>> {
   const admin = createAdminClient() as Admin;
-  const { data } = await admin
-    .from("external_equipment_models")
-    .select("id, brand, model, company_id")
-    .or(`company_id.eq.${companyId},company_id.is.null`)
-    .order("brand")
-    .order("model")
-    .limit(500);
+  const data = await fetchAllRows(
+    (desde: number, hasta: number) =>
+      admin
+        .from("external_equipment_models")
+        .select("id, brand, model, company_id")
+        .or(`company_id.eq.${companyId},company_id.is.null`)
+        .order("brand")
+        .order("model")
+        .order("id")
+        .range(desde, hasta),
+    { label: "equipos-modelo:externos" },
+  );
   return ((data ?? []) as Array<{ id: string; brand: string | null; model: string | null }>).map(
     (e) => ({ id: e.id, nombre: `${e.brand ?? ""} ${e.model ?? ""}`.trim() || "Sin nombre" }),
   );
@@ -208,14 +213,19 @@ export async function cargarAccesorios(
   companyId: string,
 ): Promise<Array<{ id: string; nombre: string; main_image_url: string | null }>> {
   const admin = createAdminClient() as Admin;
-  const { data } = await admin
-    .from("products")
-    .select("id, name, main_image_url")
-    .eq("company_id", companyId)
-    .eq("kind", "accessory")
-    .is("deleted_at", null)
-    .order("name")
-    .limit(500);
+  const data = await fetchAllRows(
+    (desde: number, hasta: number) =>
+      admin
+        .from("products")
+        .select("id, name, main_image_url")
+        .eq("company_id", companyId)
+        .eq("kind", "accessory")
+        .is("deleted_at", null)
+        .order("name")
+        .order("id")
+        .range(desde, hasta),
+    { label: "equipos-modelo:accesorios" },
+  );
   return ((data ?? []) as Array<{ id: string; name: string | null; main_image_url: string | null }>).map(
     (p) => ({ id: p.id, nombre: p.name ?? "Sin nombre", main_image_url: p.main_image_url ?? null }),
   );
