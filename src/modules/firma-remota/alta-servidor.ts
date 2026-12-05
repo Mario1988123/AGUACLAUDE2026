@@ -15,10 +15,10 @@ import {
   puedeConfirmarEstado,
   puedeRechazarEstado,
   puedeTocarAltaFirmada,
-  afectaALoFirmado,
   camposCorregidos,
+  decidirCorreccion,
+  motivoVolverAFirmar,
   textoCorreccion,
-  ETIQUETA_CAMPO_CORRECCION,
   sinAvisosDeDatos,
   type AvisoAlta,
   type CampoCorreccion,
@@ -1841,7 +1841,15 @@ export async function leerDatosCorregibles(
 
 export type ResultadoCorreccion =
   | { ok: true; campos: CampoCorreccion[] }
-  | { ok: false; error: string; requiere_reenvio?: boolean; campos?: CampoCorreccion[] };
+  | {
+      ok: false;
+      error: string;
+      /** Hay que volver a firmar: anular y enviar de nuevo (nada se aplica). */
+      requiere_reenvio?: boolean;
+      /** true = no se podía elegir (titular o mandato SEPA firmado). */
+      obligatorio?: boolean;
+      campos?: CampoCorreccion[];
+    };
 
 function textoDireccion(d: DatosCorregibles["direccion"]): string {
   return [`${d.street_type} ${d.street}`.trim(), d.street_number, d.floor, d.door, d.postal_code, d.city, d.province]
@@ -1854,15 +1862,31 @@ function telefonoTapado(t: string): string {
   return cifras.length >= 3 ? `…${cifras.slice(-3)}` : "—";
 }
 
+/** ¿Hay un mandato SEPA YA FIRMADO (activo) para el contrato de este envío? */
+async function hayMandatoFirmado(admin: Admin, sobre: SobreAlta): Promise<boolean> {
+  if (!sobre.contract_id) return false;
+  const { data } = await admin
+    .from("sepa_mandates")
+    .select("id")
+    .eq("contract_id", sobre.contract_id)
+    .eq("company_id", sobre.company_id)
+    .eq("status", "active")
+    .limit(1);
+  return ((data ?? []) as unknown[]).length > 0;
+}
+
 /**
- * Corrige datos de contacto de un alta FIRMADA sin decidir. Si lo cambiado es
- * parte de lo firmado (titular, documento o IBAN), no se aplica: hay que
- * volver a firmar (anular y enviar de nuevo). Lo aplicado queda en la pista
- * y como aviso para la oficina; el documento firmado no cambia.
+ * Corrige un alta FIRMADA sin decidir (Mario 2026-12-05). Todo se puede
+ * corregir; quien corrige decide si el cliente tiene que volver a firmar
+ * (`volverAFirmar`). Si cambia el titular, o el IBAN con el mandato SEPA ya
+ * firmado, volver a firmar es OBLIGATORIO (`decidirCorreccion`). Volviendo a
+ * firmar no se aplica nada aquí: se anula y se envía de nuevo. Sin volver a
+ * firmar, se aplica, queda en la pista (antes y después; documento e IBAN
+ * enmascarados) y como aviso para la oficina; el PDF firmado no cambia.
  */
 export async function corregirAltaFirmadaNucleo(
   admin: Admin,
-  a: { sobre: SobreAlta; usuarioId: string; usuarioNombre: string | null; propuesta: DatosCorregibles },
+  a: { sobre: SobreAlta; usuarioId: string; usuarioNombre: string | null; propuesta: DatosCorregibles; volverAFirmar: boolean },
 ): Promise<ResultadoCorreccion> {
   const sobre = a.sobre;
   if (!puedeTocarAltaFirmada(estadoDeSobreAlta(sobre))) {
@@ -1871,20 +1895,32 @@ export async function corregirAltaFirmadaNucleo(
   const actual = await leerDatosCorregibles(admin, sobre);
   if (!actual.ok) return actual;
   const campos = camposCorregidos(actual.datos, a.propuesta);
-  if (campos.length === 0) return { ok: false, error: "No has cambiado ningún dato." };
-  const firmados = afectaALoFirmado(campos);
-  if (firmados.length > 0) {
+  const esPrueba = esAltaDePrueba(sobre);
+  const decision = decidirCorreccion(campos, {
+    elegidoVolverAFirmar: a.volverAFirmar === true,
+    mandatoFirmado: campos.includes("iban") ? await hayMandatoFirmado(admin, sobre) : false,
+    esPrueba,
+  });
+  if (!decision.ok) return decision;
+  if (decision.volverAFirmar) {
+    const obligatorio = decision.obligatorios.length > 0;
     return {
       ok: false,
       requiere_reenvio: true,
-      campos: firmados,
-      error: `Eso cambia lo que firmó el cliente (${firmados.map((c) => ETIQUETA_CAMPO_CORRECCION[c]).join(", ")}): anula este envío y mándale uno nuevo para que vuelva a firmar.`,
+      obligatorio,
+      campos: obligatorio ? decision.obligatorios : campos,
+      error: obligatorio
+        ? `${motivoVolverAFirmar(decision.obligatorios)} Anula este envío y mándale uno nuevo.`
+        : "Has elegido que vuelva a firmar: anula este envío y mándale uno nuevo.",
     };
   }
-  const { validateSpanishPhone, normalizeSpanishPhone, validateSpanishPostalCode } = await import(
-    "@/shared/lib/validations/spanish"
-  );
+
+  const { validateSpanishPhone, normalizeSpanishPhone, validateSpanishPostalCode, validateDNIorNIE, validateCIF, validateIBAN } =
+    await import("@/shared/lib/validations/spanish");
   const p = a.propuesta;
+  const empresa = actual.datos.party_kind === "company";
+  const taxIdNuevo = p.tax_id.trim().toUpperCase().replace(/[\s-]/g, "");
+  const ibanNuevo = p.iban.replace(/\s/g, "").toUpperCase();
   if (campos.includes("phone") && !validateSpanishPhone(p.phone)) return { ok: false, error: "El teléfono no es válido (9 cifras)." };
   if (campos.includes("direccion")) {
     const dd = p.direccion;
@@ -1892,16 +1928,36 @@ export async function corregirAltaFirmadaNucleo(
     if (!validateSpanishPostalCode(dd.postal_code)) return { ok: false, error: "El código postal son 5 cifras." };
     if (dd.city.trim().length < 2 || dd.province.trim().length < 2) return { ok: false, error: "Escribe población y provincia." };
   }
+  if (campos.includes("tax_id")) {
+    const valido = empresa ? validateCIF(taxIdNuevo) : validateDNIorNIE(taxIdNuevo);
+    if (!valido) return { ok: false, error: empresa ? "El CIF no es válido." : "El DNI o NIE no es válido." };
+    // El DNI/CIF repetido bloquea (regla de duplicados del proyecto).
+    const { data: otros } = await admin
+      .from("customers")
+      .select("id")
+      .eq("company_id", sobre.company_id)
+      .eq("tax_id", taxIdNuevo)
+      .neq("id", sobre.customer_id)
+      .is("deleted_at", null)
+      .limit(1);
+    if (((otros ?? []) as unknown[]).length > 0) {
+      return { ok: false, error: "Ya hay otro cliente con ese DNI/CIF: revísalo antes de corregir." };
+    }
+  }
+  if (campos.includes("iban") && !validateIBAN(ibanNuevo)) return { ok: false, error: "El IBAN no es válido." };
 
   const companyId = sobre.company_id;
-  if (campos.includes("phone")) {
+  if (campos.includes("phone") || campos.includes("tax_id")) {
     const { error } = await admin
       .from("customers")
-      .update({ phone_primary: normalizeSpanishPhone(p.phone) ?? p.phone })
+      .update({
+        ...(campos.includes("phone") ? { phone_primary: normalizeSpanishPhone(p.phone) ?? p.phone } : {}),
+        ...(campos.includes("tax_id") ? { tax_id: taxIdNuevo } : {}),
+      })
       .eq("id", sobre.customer_id)
       .eq("company_id", companyId)
       .eq("alta_remota_sobre_id", sobre.id);
-    if (error) return { ok: false, error: `No se pudo guardar el teléfono: ${error.message}` };
+    if (error) return { ok: false, error: `No se pudieron guardar los datos: ${error.message}` };
   }
   if (campos.includes("direccion")) {
     const dd = p.direccion;
@@ -1922,8 +1978,69 @@ export async function corregirAltaFirmadaNucleo(
     if (error) return { ok: false, error: `No se pudo guardar la dirección: ${error.message}` };
   }
 
+  // IBAN sin mandato firmado (si lo hubiera, decidirCorreccion ya obliga a
+  // volver a firmar): la cuenta anterior de este alta se da de baja y se pone
+  // la nueva, como cuando el cliente corrige sus datos; el mandato en
+  // borrador, si existe, pasa a la cuenta nueva.
+  let ibanAntes: string | null = null;
+  const avisosExtra: AvisoAlta[] = [];
+  if (campos.includes("iban")) {
+    const { ibanEnmascarado } = await import("@/modules/asistente/paso-pago");
+    const { data: cuentas } = await admin
+      .from("customer_bank_accounts")
+      .select("id, iban, account_holder_name, is_primary")
+      .eq("customer_id", sobre.customer_id)
+      .eq("company_id", companyId)
+      .is("deleted_at", null)
+      .order("is_primary", { ascending: false })
+      .limit(1);
+    const previa = ((cuentas ?? []) as Array<{ id: string; iban: string | null; account_holder_name: string | null }>)[0] ?? null;
+    ibanAntes = previa?.iban && previa.iban !== IBAN_PENDIENTE ? ibanEnmascarado(previa.iban) : null;
+    await admin
+      .from("customer_bank_accounts")
+      .update({ deleted_at: new Date().toISOString(), is_primary: false })
+      .eq("customer_id", sobre.customer_id)
+      .eq("company_id", companyId)
+      .is("deleted_at", null);
+    const { error } = await admin.from("customer_bank_accounts").insert({
+      company_id: companyId,
+      customer_id: sobre.customer_id,
+      account_holder_name: previa?.account_holder_name ?? null,
+      iban: ibanNuevo,
+      is_primary: true,
+      is_validated: true,
+      created_by: a.usuarioId,
+    });
+    if (error) return { ok: false, error: `No se pudo guardar el IBAN: ${error.message}` };
+    if (sobre.contract_id) {
+      await admin
+        .from("sepa_mandates")
+        .update({ debtor_iban: ibanNuevo })
+        .eq("contract_id", sobre.contract_id)
+        .eq("company_id", companyId)
+        .eq("status", "draft");
+      // Un contrato que quedó pendiente de datos por falta de IBAN (ES00) lo
+      // revisa la oficina al confirmar: aquí solo se avisa.
+      avisosExtra.push({
+        tipo: "correccion",
+        texto: "IBAN cambiado después de la firma sin volver a firmar: revisa la forma de pago antes de confirmar.",
+        importante: true,
+      });
+    }
+  }
+  // Documento del mandato en borrador, si cambia el DNI/CIF.
+  if (campos.includes("tax_id") && sobre.contract_id) {
+    await admin
+      .from("sepa_mandates")
+      .update({ debtor_tax_id: taxIdNuevo })
+      .eq("contract_id", sobre.contract_id)
+      .eq("company_id", companyId)
+      .eq("status", "draft");
+  }
+
   const avisos = mezclarAvisos(leerAvisos(sobre.avisos), [
     { tipo: "correccion", texto: textoCorreccion(campos, a.usuarioNombre), importante: true },
+    ...avisosExtra,
   ]);
   await admin.from("contract_remote_signatures").update({ avisos }).eq("id", sobre.id).eq("company_id", companyId);
   await registrarEventoFirmaSeguro(admin, {
@@ -1932,13 +2049,18 @@ export async function corregirAltaFirmadaNucleo(
     tipo: "datos_corregidos",
     actor: "empresa",
     actorUserId: a.usuarioId,
-    // Sin DNI ni IBAN (no se aplican aquí); teléfono tapado.
+    // Antes y después; teléfono, documento e IBAN enmascarados.
     datos: {
       campos,
+      volver_a_firmar: false,
       ...(campos.includes("phone") ? { telefono: { antes: telefonoTapado(actual.datos.phone), despues: telefonoTapado(p.phone) } } : {}),
       ...(campos.includes("direccion")
         ? { direccion: { antes: textoDireccion(actual.datos.direccion), despues: textoDireccion(p.direccion) } }
         : {}),
+      ...(campos.includes("tax_id")
+        ? { documento: { antes: documentoTapado(actual.datos.tax_id), despues: documentoTapado(taxIdNuevo) } }
+        : {}),
+      ...(campos.includes("iban") ? { iban: { antes: ibanAntes, despues: await ibanTapado(ibanNuevo) } } : {}),
       documento_firmado_sin_cambios: true,
     },
   });
@@ -1948,11 +2070,21 @@ export async function corregirAltaFirmadaNucleo(
       subject_type: "customer",
       subject_id: sobre.customer_id,
       kind: "firma_remota.datos_corregidos",
-      payload: { sobre: sobre.codigo, campos },
+      payload: { sobre: sobre.codigo, campos, volver_a_firmar: false },
       actor_user_id: a.usuarioId,
     });
   } catch {
     /* informativo */
   }
   return { ok: true, campos };
+}
+
+async function ibanTapado(iban: string): Promise<string> {
+  const { ibanEnmascarado } = await import("@/modules/asistente/paso-pago");
+  return ibanEnmascarado(iban);
+}
+
+function documentoTapado(doc: string): string {
+  const v = (doc ?? "").trim().toUpperCase();
+  return v.length >= 4 ? `${"*".repeat(v.length - 4)}${v.slice(-4)}` : v ? "****" : "—";
 }

@@ -25,7 +25,8 @@ export interface DatosCertificado {
   contratoRef: string;
   /**
    * «prueba»: conformidad con las condiciones de una prueba gratuita a
-   * distancia (Mario 2026-12-05): casilla marcada, sin firma dibujada.
+   * distancia (Mario 2026-12-05): casilla marcada y, desde el 05-12, también
+   * firma dibujada (las aceptadas antes no la tienen: «hoja de conformidad»).
    */
   tipoDocumento?: "contrato" | "prueba";
   empresa: { nombre: string; cif: string | null };
@@ -184,7 +185,8 @@ export async function montarDocumentoFinal(
 
   // 1) Sello al pie de cada página del documento presentado (no se toca el cuerpo).
   const esPrueba = d.tipoDocumento === "prueba";
-  const sello = `${esPrueba ? "Aceptado a distancia" : "Firmado electrónicamente"} · Sobre ${d.codigo} · Documento ${d.documentoPresentadoSha256.slice(0, 16)}…`;
+  const pruebaFirmada = esPrueba && !!d.firmaPng;
+  const sello = `${esPrueba ? (pruebaFirmada ? "Firmado a distancia (prueba gratuita)" : "Aceptado a distancia") : "Firmado electrónicamente"} · Sobre ${d.codigo} · Documento ${d.documentoPresentadoSha256.slice(0, 16)}…`;
   for (const p of pdf.getPages()) {
     const { width } = p.getSize();
     const w = font.widthOfTextAtSize(sello, 6.5);
@@ -195,11 +197,13 @@ export async function montarDocumentoFinal(
 
   // 2) Hoja de firma.
   nuevaPagina(l);
-  l.page.drawText(esPrueba ? "HOJA DE CONFORMIDAD" : "HOJA DE FIRMA", { x: MARGIN, y: l.y, size: 16, font: bold, color: TEXT });
+  l.page.drawText(esPrueba && !pruebaFirmada ? "HOJA DE CONFORMIDAD" : "HOJA DE FIRMA", { x: MARGIN, y: l.y, size: 16, font: bold, color: TEXT });
   l.y -= 24;
   parrafo(
     l,
-    esPrueba
+    pruebaFirmada
+      ? `${d.firmante.nombre} firma a distancia su conformidad con las condiciones de la ${d.contratoRef.toLowerCase()} de ${d.empresa.nombre}, presentadas en las ${paginasCuerpo} páginas anteriores. No firma un contrato: firmar la prueba no le obliga a quedarse el equipo ni a pagar nada.`
+      : esPrueba
       ? `${d.firmante.nombre} declara a distancia que está conforme con las condiciones de la ${d.contratoRef.toLowerCase()} de ${d.empresa.nombre}, presentadas en las ${paginasCuerpo} páginas anteriores. No firma un contrato ni asume ningún pago.`
       : `${d.firmante.nombre} firma electrónicamente el contrato ${d.contratoRef} con ${d.empresa.nombre}, presentado en las ${paginasCuerpo} páginas anteriores.`,
     10,
@@ -233,7 +237,9 @@ export async function montarDocumentoFinal(
   l.y -= 20;
   parrafo(
     l,
-    esPrueba
+    pruebaFirmada
+      ? "Conformidad a distancia con evidencias: enlace personal, código de un solo uso enviado al correo del cliente, casilla de conformidad marcada y firma manuscrita digitalizada. La firma no obliga al cliente a quedarse el equipo ni a pagar nada. Este certificado lo emite el sistema de la empresa; no es una firma avanzada ni cualificada."
+      : esPrueba
       ? "Conformidad a distancia con evidencias: enlace personal, código de un solo uso enviado al correo del cliente y casilla de conformidad marcada. Este certificado lo emite el sistema de la empresa; no es una firma avanzada ni cualificada."
       : "Firma electrónica con evidencias: enlace personal, código de un solo uso enviado al correo del firmante y firma manuscrita digitalizada. Este certificado lo emite el sistema de la empresa; no es una firma avanzada ni cualificada.",
   );

@@ -383,3 +383,23 @@ export function firmaPngValida(dataUrl: unknown): dataUrl is string {
 }
 
 export { CASILLA_ACEPTO, AVISO_EVIDENCIAS, TEXTO_UBICACION, TIPO_EVENTO_LABEL } from "./textos";
+
+/**
+ * Prueba gratuita a distancia (Mario 2026-12-05): además de la casilla de
+ * conformidad, la privacidad y el nombre escrito, el cliente FIRMA con el dedo
+ * o el ratón (la firma no le obliga a quedarse el equipo ni a pagar nada).
+ * Sin firma dibujada válida, el servidor rechaza la aceptación.
+ */
+export function validarAceptacionPrueba(
+  i: { conforme?: unknown; acepta_privacidad?: unknown; nombre_firmante?: unknown; firma_png?: unknown },
+  maxNombre = 120,
+): { ok: true; nombre: string; firmaPng: string } | { ok: false; error: string } {
+  if (i.conforme !== true) return { ok: false, error: "Marca que estás conforme con las condiciones de la prueba." };
+  if (i.acepta_privacidad !== true) {
+    return { ok: false, error: "Marca que has leído la información sobre protección de datos." };
+  }
+  const nombre = (typeof i.nombre_firmante === "string" ? i.nombre_firmante : "").trim().slice(0, maxNombre);
+  if (nombre.length < 3) return { ok: false, error: "Escribe tu nombre y apellidos." };
+  if (!firmaPngValida(i.firma_png)) return { ok: false, error: "Dibuja tu firma antes de continuar." };
+  return { ok: true, nombre, firmaPng: i.firma_png };
+}

@@ -72,6 +72,14 @@ export const AVISO_EVIDENCIAS_PRUEBA = {
     "Para dejar constancia de tu conformidad guardamos la fecha y hora, tu dirección IP, el dispositivo y navegador y, si nos lo permites, tu ubicación en este momento. Aparecerán en el certificado adjunto a las condiciones.",
 } as const;
 
+/** Junto al botón de firmar la prueba: la firma no compromete a nada (Mario 2026-12-05). */
+export const AVISO_FIRMA_PRUEBA = {
+  clave: "aviso_firma_prueba_sin_compromiso",
+  version: "2026-12-05",
+  texto:
+    "Firmar la prueba gratuita no te obliga a quedarte el equipo ni a pagar nada: solo deja constancia de que estás conforme con las condiciones de la prueba.",
+} as const;
+
 export const CASILLA_PRIVACIDAD_PRUEBA = {
   clave: "privacidad_informada_prueba",
   version: "2026-12-05",

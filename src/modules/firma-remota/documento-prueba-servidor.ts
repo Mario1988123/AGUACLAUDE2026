@@ -132,8 +132,9 @@ export async function generarPdfPruebaRemota(
     {
       title: "Cómo se acepta",
       body:
-        "El cliente acepta estas condiciones a distancia: verifica su correo con un código de un solo uso y marca que está conforme. " +
-        "La hoja de conformidad y el certificado de evidencias van al final de este documento. " +
+        "El cliente acepta estas condiciones a distancia: verifica su correo con un código de un solo uso, marca que está conforme y firma con el dedo o el ratón. " +
+        "Firmar la prueba no le obliga a quedarse el equipo ni a pagar nada. " +
+        "La hoja de firma y el certificado de evidencias van al final de este documento. " +
         "Al instalar el equipo, el instalador recogerá la firma del albarán de entrega como siempre.",
     },
   ]);

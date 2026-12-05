@@ -19,6 +19,7 @@ import {
   normalizarGeo,
   puedeEnviarOtp,
   sha256Hex,
+  validarAceptacionPrueba,
 } from "./nucleo";
 import {
   abrirSesionFirma,
@@ -30,6 +31,7 @@ import {
 } from "./sesion-servidor";
 import {
   AVISO_EVIDENCIAS_PRUEBA,
+  AVISO_FIRMA_PRUEBA,
   CASILLA_COMUNICACIONES,
   CASILLA_CONFORME_PRUEBA,
   CASILLA_MANDATO,
@@ -527,16 +529,19 @@ export async function firmarContratoRemotoAction(input: {
 
 /**
  * PRUEBA GRATUITA a distancia (Mario 2026-12-05): el cliente NO firma un
- * contrato; marca que está CONFORME con las condiciones de la prueba. Mismas
+ * contrato; marca que está CONFORME con las condiciones de la prueba y FIRMA
+ * con el dedo o el ratón (sin compromiso de quedarse el equipo ni pagar). Mismas
  * evidencias que la firma: sesión con el código del correo, documento
  * congelado con huella, casillas versionadas, ubicación o motivo, dispositivo
  * e IP, pista encadenada, documento final con certificado y copias por correo.
- * Sin firma dibujada. La prueba se crea al confirmar la oficina.
+ * Sin firma dibujada se rechaza. La prueba se crea al confirmar la oficina.
  */
 export async function aceptarPruebaRemotaAction(input: {
   token: string;
   nombre_firmante: string;
   conforme: boolean;
+  /** Firma dibujada (data URL PNG): obligatoria también en la prueba (Mario 2026-12-05). */
+  firma_png: string;
   acepta_privacidad: boolean;
   comunicaciones?: boolean;
   geo: unknown;
@@ -555,12 +560,9 @@ export async function aceptarPruebaRemotaAction(input: {
     if (alta.estado !== "datos_completos" || !alta.direccion_id || !alta.customer_id) {
       return { ok: false, error: "Rellena antes tus datos." };
     }
-    if (input.conforme !== true) return { ok: false, error: "Marca que estás conforme con las condiciones de la prueba." };
-    if (input.acepta_privacidad !== true) {
-      return { ok: false, error: "Marca que has leído la información sobre protección de datos." };
-    }
-    const nombre = (typeof input.nombre_firmante === "string" ? input.nombre_firmante : "").trim().slice(0, MAX_NOMBRE);
-    if (nombre.length < 3) return { ok: false, error: "Escribe tu nombre y apellidos." };
+    const v = validarAceptacionPrueba(input, MAX_NOMBRE);
+    if (!v.ok) return { ok: false, error: v.error };
+    const { nombre, firmaPng } = v;
     const geo = normalizarGeo(input.geo);
     const pet = await datosPeticion();
     const ahora = new Date();
@@ -569,12 +571,14 @@ export async function aceptarPruebaRemotaAction(input: {
     const { documentoPresentado } = await import("./documento-servidor");
     const presentado = await documentoPresentado(admin, sobre);
     const dispositivo = describirDispositivo(pet.userAgent);
+    const firmaSha = sha256Hex(firmaPng);
 
     const { data: hecho, error: fErr } = await admin
       .from("contract_remote_signatures")
       .update({
         signed_at: ahora.toISOString(),
         estado: "firmado",
+        signature_data_url: firmaPng,
         signer_ip: pet.ip,
         signer_user_agent: pet.userAgent,
         consent_accepted_at: ahora.toISOString(),
@@ -634,6 +638,8 @@ export async function aceptarPruebaRemotaAction(input: {
       ip: pet.ip,
       userAgent: pet.userAgent,
       datos: {
+        firma_sha256: firmaSha,
+        aviso_sin_compromiso: { clave: AVISO_FIRMA_PRUEBA.clave, version: AVISO_FIRMA_PRUEBA.version },
         documento_presentado_sha256: presentado.sha256,
         nombre_tecleado: nombre,
         dispositivo,

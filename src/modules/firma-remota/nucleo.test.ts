@@ -18,6 +18,7 @@ import {
   normalizarCodigo,
   normalizarGeo,
   puedeEnviarOtp,
+  validarAceptacionPrueba,
   recordatorioQueToca,
   sha256Hex,
   tokenConFormato,
@@ -274,5 +275,28 @@ describe("evidencias del navegador", () => {
     expect(firmaPngValida("data:image/png;base64," + "A".repeat(600))).toBe(true);
     expect(firmaPngValida("data:image/jpeg;base64," + "A".repeat(600))).toBe(false);
     expect(firmaPngValida("data:image/png;base64,AAA")).toBe(false);
+  });
+});
+
+describe("aceptación de la prueba gratuita a distancia (firma dibujada obligatoria)", () => {
+  const FIRMA = "data:image/png;base64," + "A".repeat(600);
+  const base = { conforme: true, acepta_privacidad: true, nombre_firmante: "  Ana López  ", firma_png: FIRMA };
+
+  it("con casillas, nombre y firma la acepta", () => {
+    const r = validarAceptacionPrueba(base);
+    expect(r).toEqual({ ok: true, nombre: "Ana López", firmaPng: FIRMA });
+  });
+
+  it("sin firma dibujada la rechaza", () => {
+    for (const firma_png of [undefined, "", "data:image/png;base64,AAAA", "data:image/jpeg;base64," + "A".repeat(600), 42]) {
+      const r = validarAceptacionPrueba({ ...base, firma_png });
+      expect(r).toEqual({ ok: false, error: "Dibuja tu firma antes de continuar." });
+    }
+  });
+
+  it("sigue exigiendo conformidad, privacidad y nombre", () => {
+    expect(validarAceptacionPrueba({ ...base, conforme: false }).ok).toBe(false);
+    expect(validarAceptacionPrueba({ ...base, acepta_privacidad: "true" }).ok).toBe(false);
+    expect(validarAceptacionPrueba({ ...base, nombre_firmante: "Al" }).ok).toBe(false);
   });
 });

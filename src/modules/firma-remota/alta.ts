@@ -611,14 +611,64 @@ export const ETIQUETA_CAMPO_CORRECCION: Record<CampoCorreccion, string> = {
 };
 
 /**
- * Lo que firmó el cliente: quién contrata (titular y documento) y la cuenta
- * del mandato SEPA. Cambiarlo obliga a volver a firmar. El teléfono y la
- * dirección son datos de contacto: se corrigen sin tocar el documento.
+ * Lo que aparece en el documento firmado: titular, documento y cuenta. Es
+ * informativo (para avisar a quien corrige); NO obliga por sí solo a volver a
+ * firmar: eso lo decide `decidirCorreccion`.
  */
 const AFECTAN_A_LO_FIRMADO: readonly CampoCorreccion[] = ["party_kind", "first_name", "last_name", "legal_name", "tax_id", "iban"];
 
 export function afectaALoFirmado(campos: readonly CampoCorreccion[]): CampoCorreccion[] {
   return campos.filter((c) => AFECTAN_A_LO_FIRMADO.includes(c));
+}
+
+/**
+ * El TITULAR (Mario 2026-12-05): nombre, apellidos, razón social o tipo de
+ * persona. Si cambia, es otra persona la que contrata: volver a firmar es
+ * obligatorio, sin opción.
+ */
+const CAMBIAN_TITULAR: readonly CampoCorreccion[] = ["party_kind", "first_name", "last_name", "legal_name"];
+
+export function cambiaTitular(campos: readonly CampoCorreccion[]): CampoCorreccion[] {
+  return campos.filter((c) => CAMBIAN_TITULAR.includes(c));
+}
+
+/**
+ * Corregir un alta firmada sin decidir (Mario 2026-12-05: «Decidir si tiene
+ * que volver a firmar. Si no, lo corrige y ya, porque a veces puede haber
+ * fallos insignificantes. Si cambia el titular, sí hay que cambiarlo»).
+ *
+ * - Todo se puede corregir; quien corrige elige si hace falta volver a firmar.
+ * - Titular cambiado → obligatorio volver a firmar.
+ * - IBAN cambiado con el mandato SEPA YA FIRMADO (activo) → obligatorio: el
+ *   mandato firmado lleva la cuenta antigua y no se puede cambiar sin una
+ *   firma nueva del deudor. Sin mandato firmado, la cuenta se cambia y ya.
+ * - En la prueba gratuita no hay cuenta: el IBAN no se corrige.
+ */
+export function decidirCorreccion(
+  campos: readonly CampoCorreccion[],
+  o: { elegidoVolverAFirmar: boolean; mandatoFirmado: boolean; esPrueba?: boolean },
+):
+  | { ok: true; volverAFirmar: boolean; obligatorios: CampoCorreccion[] }
+  | { ok: false; error: string } {
+  if (campos.length === 0) return { ok: false, error: "No has cambiado ningún dato." };
+  if (o.esPrueba && campos.includes("iban")) {
+    return { ok: false, error: "La prueba gratuita no lleva cuenta bancaria: deja el IBAN vacío." };
+  }
+  const obligatorios = [
+    ...cambiaTitular(campos),
+    ...(o.mandatoFirmado && campos.includes("iban") ? (["iban"] as CampoCorreccion[]) : []),
+  ];
+  return { ok: true, volverAFirmar: obligatorios.length > 0 || o.elegidoVolverAFirmar, obligatorios };
+}
+
+/** Texto para quien corrige: por qué tiene que volver a firmar. */
+export function motivoVolverAFirmar(obligatorios: readonly CampoCorreccion[]): string {
+  const titular = cambiaTitular(obligatorios).length > 0;
+  const iban = obligatorios.includes("iban");
+  if (titular && iban) return "Cambia el titular y la cuenta del mandato SEPA firmado: el cliente tiene que volver a firmar.";
+  if (titular) return "Cambia el titular: el cliente tiene que volver a firmar.";
+  if (iban) return "El mandato SEPA ya está firmado con la cuenta anterior: para cambiar el IBAN el cliente tiene que volver a firmar.";
+  return "";
 }
 
 export interface DatosCorregibles {
@@ -656,7 +706,7 @@ export function camposCorregidos(antes: DatosCorregibles, despues: DatosCorregib
 /** Texto para la oficina (aviso) de lo que corrigió el comercial. */
 export function textoCorreccion(campos: readonly CampoCorreccion[], quien: string | null): string {
   const lista = campos.map((c) => ETIQUETA_CAMPO_CORRECCION[c]).join(", ");
-  return `Corregido después de la firma${quien ? ` por ${quien}` : " por el comercial"}: ${lista}. El documento firmado no cambia.`;
+  return `Corregido después de la firma${quien ? ` por ${quien}` : " por el comercial"}, sin volver a firmar: ${lista}. El documento firmado no cambia.`;
 }
 
 /** Grupos de «Mis envíos». */

@@ -13,6 +13,7 @@ import {
   AVISO_DESISTIMIENTO_FIRMA,
   AVISO_EVIDENCIAS,
   AVISO_EVIDENCIAS_PRUEBA,
+  AVISO_FIRMA_PRUEBA,
   AYUDA_SOLICITUD_EXPRESA,
   CASILLA_ACEPTO,
   CASILLA_COMUNICACIONES,
@@ -238,12 +239,12 @@ function Verificacion({ token, vista }: { token: string; vista: VistaFirma }) {
             <>
               <p>
                 <strong>{vista.empresa.nombre}</strong> te ha preparado una prueba gratuita. No tiene coste ni firmas
-                ningún contrato.
+                ningún contrato: firmar la prueba no te obliga a quedarte el equipo ni a pagar nada.
               </p>
               <ol className="list-decimal space-y-1 pl-5 text-sm">
                 <li>Comprobamos tu correo con un código.</li>
                 <li>Rellenas tus datos y la dirección de instalación.</li>
-                <li>Lees las condiciones de la prueba y marcas que estás conforme.</li>
+                <li>Lees las condiciones de la prueba, marcas que estás conforme y firmas con el dedo o el ratón.</li>
               </ol>
               <p className="text-sm text-slate-600">
                 Tardarás unos 3 minutos. Te enviamos por correo las condiciones aceptadas en PDF; después{" "}
@@ -383,21 +384,10 @@ function YaFirmado({ vista, huella }: { vista: VistaFirma; huella?: string | nul
 // ---------------------------------------------------------------------------
 // Leer y firmar
 // ---------------------------------------------------------------------------
-function Firma({ token, vista, onCorregir }: { token: string; vista: VistaFirma; onCorregir?: () => void }) {
-  const c = vista.contrato!;
-  const alta = vista.alta;
-  const domicilia = alta?.condiciones?.forma_pago === "direct_debit";
-  const [aceptaMandato, setAceptaMandato] = useState(false);
-  const [aceptaPrivacidad, setAceptaPrivacidad] = useState(false);
-  const [comunicaciones, setComunicaciones] = useState(false);
-  const [carasDni, setCarasDni] = useState<string[]>(alta?.carasDni ?? []);
-  const [acepta, setAcepta] = useState(false);
-  const [solicitaInicio, setSolicitaInicio] = useState(false);
-  const [nombre, setNombre] = useState("");
-  const [geo, setGeo] = useState<Geo>({ estado: "pendiente" });
-  const [error, setError] = useState<string | null>(null);
-  const [hecho, setHecho] = useState<{ sha: string | null } | null>(null);
-  const [pending, startTransition] = useTransition();
+// ---------------------------------------------------------------------------
+// Firma dibujada: el mismo lienzo para el contrato y para la prueba gratuita
+// ---------------------------------------------------------------------------
+function useLienzoFirma() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const dibujando = useRef(false);
   const [hayTrazo, setHayTrazo] = useState(false);
@@ -437,6 +427,47 @@ function Firma({ token, vista, onCorregir }: { token: string; vista: VistaFirma;
     cv.getContext("2d")!.clearRect(0, 0, cv.width, cv.height);
     setHayTrazo(false);
   }
+  return { canvasRef, hayTrazo, empezar, mover, parar, borrar };
+}
+
+function LienzoFirma({ lienzo }: { lienzo: ReturnType<typeof useLienzoFirma> }) {
+  return (
+    <div>
+      <div className="text-sm font-semibold text-slate-700">Tu firma</div>
+      <canvas
+        ref={lienzo.canvasRef}
+        width={700}
+        height={260}
+        onPointerDown={lienzo.empezar}
+        onPointerMove={lienzo.mover}
+        onPointerUp={lienzo.parar}
+        onPointerCancel={lienzo.parar}
+        className="mt-1 h-44 w-full touch-none rounded-xl border-2 border-dashed border-slate-300 bg-white"
+      />
+      <button type="button" onClick={lienzo.borrar} className="mt-1 min-h-11 text-sm text-slate-600 underline">
+        Borrar y volver a firmar
+      </button>
+    </div>
+  );
+}
+
+function Firma({ token, vista, onCorregir }: { token: string; vista: VistaFirma; onCorregir?: () => void }) {
+  const c = vista.contrato!;
+  const alta = vista.alta;
+  const domicilia = alta?.condiciones?.forma_pago === "direct_debit";
+  const [aceptaMandato, setAceptaMandato] = useState(false);
+  const [aceptaPrivacidad, setAceptaPrivacidad] = useState(false);
+  const [comunicaciones, setComunicaciones] = useState(false);
+  const [carasDni, setCarasDni] = useState<string[]>(alta?.carasDni ?? []);
+  const [acepta, setAcepta] = useState(false);
+  const [solicitaInicio, setSolicitaInicio] = useState(false);
+  const [nombre, setNombre] = useState("");
+  const [geo, setGeo] = useState<Geo>({ estado: "pendiente" });
+  const [error, setError] = useState<string | null>(null);
+  const [hecho, setHecho] = useState<{ sha: string | null } | null>(null);
+  const [pending, startTransition] = useTransition();
+  const lienzo = useLienzoFirma();
+  const { canvasRef, hayTrazo } = lienzo;
 
   function pedirUbicacion(): Promise<Geo> {
     return new Promise((resolve) => {
@@ -687,22 +718,7 @@ function Firma({ token, vista, onCorregir }: { token: string; vista: VistaFirma;
           />
         </div>
 
-        <div>
-          <div className="text-sm font-semibold text-slate-700">Tu firma</div>
-          <canvas
-            ref={canvasRef}
-            width={700}
-            height={260}
-            onPointerDown={empezar}
-            onPointerMove={mover}
-            onPointerUp={parar}
-            onPointerCancel={parar}
-            className="mt-1 h-44 w-full touch-none rounded-xl border-2 border-dashed border-slate-300 bg-white"
-          />
-          <button type="button" onClick={borrar} className="mt-1 min-h-11 text-sm text-slate-600 underline">
-            Borrar y volver a firmar
-          </button>
-        </div>
+        <LienzoFirma lienzo={lienzo} />
 
         {alta && (
           <label className="flex items-start gap-3 text-base text-slate-800">
@@ -734,8 +750,8 @@ function Firma({ token, vista, onCorregir }: { token: string; vista: VistaFirma;
 }
 
 // ---------------------------------------------------------------------------
-// Prueba gratuita a distancia: leer las condiciones y marcar «Estoy conforme»
-// (sin firma dibujada; mismas evidencias que la firma)
+// Prueba gratuita a distancia: leer las condiciones, marcar «Estoy conforme»
+// y firmar (sin compromiso; mismas evidencias que la firma del contrato)
 // ---------------------------------------------------------------------------
 function pedirUbicacionNavegador(): Promise<Geo> {
   return new Promise((resolve) => {
@@ -761,6 +777,7 @@ function ConformidadPrueba({ token, vista, onCorregir }: { token: string; vista:
   const [error, setError] = useState<string | null>(null);
   const [hecho, setHecho] = useState<{ sha: string | null } | null>(null);
   const [pending, startTransition] = useTransition();
+  const lienzo = useLienzoFirma();
 
   async function anadirUbicacion() {
     setGeo({ estado: "pidiendo" });
@@ -768,10 +785,12 @@ function ConformidadPrueba({ token, vista, onCorregir }: { token: string; vista:
   }
 
   function enviar(g: Geo) {
+    const dataUrl = lienzo.canvasRef.current?.toDataURL("image/png") ?? "";
     startTransition(async () => {
       const r = await aceptarPruebaRemotaAction({
         token,
         nombre_firmante: nombre.trim(),
+        firma_png: dataUrl,
         conforme,
         acepta_privacidad: privacidad,
         comunicaciones,
@@ -790,6 +809,7 @@ function ConformidadPrueba({ token, vista, onCorregir }: { token: string; vista:
     if (!conforme) return setError("Marca que estás conforme con las condiciones de la prueba.");
     if (!privacidad) return setError("Marca que has leído la información sobre protección de datos.");
     if (nombre.trim().length < 3) return setError("Escribe tu nombre y apellidos.");
+    if (!lienzo.hayTrazo) return setError("Dibuja tu firma en el recuadro.");
     if (geo.estado === "pendiente") {
       setGeo({ estado: "pidiendo" });
       const g = await pedirUbicacionNavegador();
@@ -819,7 +839,7 @@ function ConformidadPrueba({ token, vista, onCorregir }: { token: string; vista:
       </div>
 
       <div className="space-y-4 rounded-2xl border bg-white p-4">
-        <h2 className="text-base font-bold text-slate-900">Aceptar las condiciones</h2>
+        <h2 className="text-base font-bold text-slate-900">Aceptar y firmar la prueba</h2>
         <label className="flex items-start gap-3 text-base text-slate-800">
           <input type="checkbox" checked={conforme} onChange={(e) => setConforme(e.target.checked)} className="mt-1 h-5 w-5 shrink-0" />
           <span>{CASILLA_CONFORME_PRUEBA.texto}</span>
@@ -844,7 +864,7 @@ function ConformidadPrueba({ token, vista, onCorregir }: { token: string; vista:
                     ? "Tu dispositivo ha tardado demasiado en dar la ubicación."
                     : "Tu dispositivo no ofrece la ubicación."}
               </p>
-              <p>Puedes aceptar sin ella con el botón de abajo: quedará anotado el motivo en el certificado.</p>
+              <p>Puedes firmar sin ella con el botón de abajo: quedará anotado el motivo en el certificado.</p>
               <button type="button" onClick={anadirUbicacion} className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold">
                 Reintentar
               </button>
@@ -877,6 +897,8 @@ function ConformidadPrueba({ token, vista, onCorregir }: { token: string; vista:
           />
         </div>
 
+        <LienzoFirma lienzo={lienzo} />
+
         <label className="flex items-start gap-3 text-base text-slate-800">
           <input
             type="checkbox"
@@ -888,6 +910,9 @@ function ConformidadPrueba({ token, vista, onCorregir }: { token: string; vista:
         </label>
 
         <p className="text-xs text-slate-500">{AVISO_EVIDENCIAS_PRUEBA.texto}</p>
+        <p className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">
+          {AVISO_FIRMA_PRUEBA.texto}
+        </p>
         {error && <Aviso texto={error} />}
         <button
           type="button"
@@ -895,7 +920,7 @@ function ConformidadPrueba({ token, vista, onCorregir }: { token: string; vista:
           disabled={pending || geo.estado === "pidiendo"}
           className={`${BOTON} bg-emerald-700 text-white`}
         >
-          {pending ? "Guardando…" : "Estoy conforme con la prueba gratuita"}
+          {pending ? "Firmando…" : "Firmar la prueba gratuita (sin compromiso)"}
         </button>
       </div>
     </Marco>

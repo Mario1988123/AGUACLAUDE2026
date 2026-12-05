@@ -402,6 +402,7 @@ describe("alta firmada: anular y corregir antes de decidir", () => {
         usuarioId: "com-1",
         usuarioNombre: null,
         propuesta: {} as never,
+        volverAFirmar: false,
       });
       expect(c.ok).toBe(false);
     }
@@ -429,10 +430,17 @@ describe("alta firmada: anular y corregir antes de decidir", () => {
     city: "Madrid",
     province: "Madrid",
   };
-  function resolverCorreccion(cliente: Record<string, unknown>) {
+  function resolverCorreccion(cliente: Record<string, unknown>, o: { mandatoActivo?: boolean } = {}) {
     resolver = (c) => {
-      const esUpdate = c.ops.some((o) => o.metodo === "update");
+      const esUpdate = c.ops.some((op) => op.metodo === "update");
+      const esInsert = c.ops.some((op) => op.metodo === "insert");
+      // Búsqueda de otro cliente con el mismo DNI/CIF: ninguno.
+      if (c.tabla === "customers" && c.ops.some((op) => op.metodo === "neq")) return { data: [], error: null };
       if (c.tabla === "customers" && !esUpdate) return { data: cliente, error: null };
+      if (c.tabla === "sepa_mandates" && !esUpdate) return { data: o.mandatoActivo ? [{ id: "m-1" }] : [], error: null };
+      if (c.tabla === "customer_bank_accounts" && !esUpdate && !esInsert) {
+        return { data: [{ id: "cb-1", iban: "ES7921000813610123456789", account_holder_name: "Ana Pérez" }], error: null };
+      }
       if (c.tabla === "addresses" && !esUpdate) return { data: DIRECCION, error: null };
       return { data: esUpdate ? [{ id: "x" }] : null, error: null };
     };
@@ -457,6 +465,7 @@ describe("alta firmada: anular y corregir antes de decidir", () => {
       usuarioId: "com-1",
       usuarioNombre: "Luis",
       propuesta: propuesta({ phone: "698765432" }) as never,
+      volverAFirmar: false,
     });
     expect(r).toEqual({ ok: true, campos: ["phone"] });
     expect(updatesDe("customers")).toContainEqual({ phone_primary: "+34698765432" });
@@ -470,7 +479,7 @@ describe("alta firmada: anular y corregir antes de decidir", () => {
     expect(consultas.some((c) => c.tabla === "documents" || c.tabla === "contracts")).toBe(false);
   });
 
-  it("corregir el DNI o el IBAN no se aplica: obliga a volver a firmar", async () => {
+  it("corregir el DNI sin volver a firmar: se aplica y la pista guarda antes y después enmascarados", async () => {
     resolverCorreccion(CLIENTE);
     const { corregirAltaFirmadaNucleo } = await import("./alta-servidor");
     const r = await corregirAltaFirmadaNucleo(fakeDb(), {
@@ -478,9 +487,83 @@ describe("alta firmada: anular y corregir antes de decidir", () => {
       usuarioId: "com-1",
       usuarioNombre: null,
       propuesta: propuesta({ tax_id: "87654321X", phone: "698765432" }) as never,
+      volverAFirmar: false,
     });
-    expect(r).toMatchObject({ ok: false, requiere_reenvio: true, campos: ["tax_id"] });
-    expect(consultas.filter((c) => c.ops.some((o) => o.metodo === "update"))).toHaveLength(0);
+    expect(r).toEqual({ ok: true, campos: ["tax_id", "phone"] });
+    expect(updatesDe("customers")).toContainEqual({ phone_primary: "+34698765432", tax_id: "87654321X" });
+    expect(registrarEventoFirmaSeguro).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        tipo: "datos_corregidos",
+        datos: expect.objectContaining({ volver_a_firmar: false, documento: { antes: "*****678Z", despues: "*****321X" } }),
+      }),
+    );
+    expect(consultas.some((c) => c.tabla === "documents")).toBe(false);
+  });
+
+  it("si cambia el titular, volver a firmar es obligatorio aunque se pida que no", async () => {
+    resolverCorreccion(CLIENTE);
+    const { corregirAltaFirmadaNucleo } = await import("./alta-servidor");
+    const r = await corregirAltaFirmadaNucleo(fakeDb(), {
+      sobre: SOBRE_FIRMADO as never,
+      usuarioId: "com-1",
+      usuarioNombre: null,
+      propuesta: propuesta({ first_name: "María", phone: "698765432" }) as never,
+      volverAFirmar: false,
+    });
+    expect(r).toMatchObject({ ok: false, requiere_reenvio: true, obligatorio: true, campos: ["first_name"] });
+    expect(consultas.filter((c) => c.ops.some((o) => o.metodo === "update" || o.metodo === "insert"))).toHaveLength(0);
+  });
+
+  it("si quien corrige elige volver a firmar, no se aplica nada", async () => {
+    resolverCorreccion(CLIENTE);
+    const { corregirAltaFirmadaNucleo } = await import("./alta-servidor");
+    const r = await corregirAltaFirmadaNucleo(fakeDb(), {
+      sobre: SOBRE_FIRMADO as never,
+      usuarioId: "com-1",
+      usuarioNombre: null,
+      propuesta: propuesta({ phone: "698765432" }) as never,
+      volverAFirmar: true,
+    });
+    expect(r).toMatchObject({ ok: false, requiere_reenvio: true, obligatorio: false });
+    expect(consultas.filter((c) => c.ops.some((o) => o.metodo === "update" || o.metodo === "insert"))).toHaveLength(0);
+  });
+
+  it("IBAN con el mandato SEPA ya firmado: obligatorio volver a firmar", async () => {
+    resolverCorreccion(CLIENTE, { mandatoActivo: true });
+    const { corregirAltaFirmadaNucleo } = await import("./alta-servidor");
+    const r = await corregirAltaFirmadaNucleo(fakeDb(), {
+      sobre: SOBRE_FIRMADO as never,
+      usuarioId: "com-1",
+      usuarioNombre: null,
+      propuesta: propuesta({ iban: "ES9121000418450200051332" }) as never,
+      volverAFirmar: false,
+    });
+    expect(r).toMatchObject({ ok: false, requiere_reenvio: true, obligatorio: true, campos: ["iban"] });
+    expect(consultas.filter((c) => c.ops.some((o) => o.metodo === "update" || o.metodo === "insert"))).toHaveLength(0);
+  });
+
+  it("IBAN sin mandato firmado: cambia la cuenta y el mandato en borrador; IBAN enmascarado en la pista", async () => {
+    resolverCorreccion(CLIENTE);
+    const { corregirAltaFirmadaNucleo } = await import("./alta-servidor");
+    const r = await corregirAltaFirmadaNucleo(fakeDb(), {
+      sobre: SOBRE_FIRMADO as never,
+      usuarioId: "com-1",
+      usuarioNombre: null,
+      propuesta: propuesta({ iban: "ES91 2100 0418 4502 0005 1332" }) as never,
+      volverAFirmar: false,
+    });
+    expect(r).toEqual({ ok: true, campos: ["iban"] });
+    expect(insertsDe("customer_bank_accounts")[0]).toMatchObject({ iban: "ES9121000418450200051332", is_primary: true });
+    expect(updatesDe("sepa_mandates")).toContainEqual({ debtor_iban: "ES9121000418450200051332" });
+    const borrador = consultas.find((c) => c.tabla === "sepa_mandates" && c.ops.some((o) => o.metodo === "update"))!;
+    expect(filtroEq(borrador, "status")).toBe("draft");
+    expect(registrarEventoFirmaSeguro).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        datos: expect.objectContaining({ iban: { antes: "ES79****************6789", despues: "ES91****************1332" } }),
+      }),
+    );
   });
 
   it("una ficha que ya existía antes del envío no se corrige desde aquí", async () => {
@@ -491,6 +574,7 @@ describe("alta firmada: anular y corregir antes de decidir", () => {
       usuarioId: "com-1",
       usuarioNombre: null,
       propuesta: propuesta({ phone: "698765432" }) as never,
+      volverAFirmar: false,
     });
     expect(r.ok).toBe(false);
     expect(consultas.filter((c) => c.ops.some((o) => o.metodo === "update"))).toHaveLength(0);

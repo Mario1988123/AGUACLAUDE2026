@@ -278,7 +278,8 @@ export async function sellarSobre(
   const s = data as SobreFirmado;
   if (!s.signed_at) return { ok: false, error: "El sobre no está firmado" };
   if (s.documento_final_id) return { ok: true, sha256: null, yaSellado: true };
-  // Prueba gratuita a distancia: conformidad con casilla, sin firma dibujada.
+  // Prueba gratuita a distancia: casilla + firma dibujada (las aceptadas antes
+  // del 05-12 no tienen firma y se siguen sellando como hoja de conformidad).
   const prueba = s.contract_id ? null : await datosPruebaDelSobre(admin, s);
   if (!s.contract_id && !prueba) return { ok: false, error: "El sobre no tiene contrato" };
   if (!s.documento_presentado_id || (!prueba && !s.signature_data_url)) {

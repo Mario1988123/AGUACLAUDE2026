@@ -70,4 +70,24 @@ describe("documento final de la firma", () => {
     expect(paginas).toBeGreaterThanOrEqual(4);
     expect((await PDFDocument.load(bytes)).getPageCount()).toBe(paginas);
   });
+
+  it("prueba gratuita firmada: hoja de firma con la imagen y certificado", async () => {
+    const presentado = await pdfDePrueba(2);
+    const d = datos(sha256Hex(presentado));
+    d.tipoDocumento = "prueba";
+    d.contratoRef = "Prueba gratuita FR-2026-ABC234";
+    const { bytes, paginas } = await montarDocumentoFinal(presentado, d);
+    expect(paginas).toBeGreaterThanOrEqual(4);
+    expect((await PDFDocument.load(bytes)).getPageCount()).toBe(paginas);
+  });
+
+  it("prueba gratuita aceptada antes de pedir firma (sin imagen) sigue montándose", async () => {
+    const presentado = await pdfDePrueba(1);
+    const d = datos(sha256Hex(presentado));
+    d.tipoDocumento = "prueba";
+    d.firmaPng = null;
+    d.firmaSha256 = null;
+    const { paginas } = await montarDocumentoFinal(presentado, d);
+    expect(paginas).toBeGreaterThanOrEqual(3);
+  });
 });

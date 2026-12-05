@@ -711,13 +711,15 @@ const corregirSchema = z.object({
     iban: z.string().trim().max(40).default(""),
     direccion: direccionSchema,
   }),
+  /** Quien corrige elige si el cliente vuelve a firmar (el servidor lo impone si cambia el titular). */
+  volver_a_firmar: z.boolean().default(false),
 });
 
 export async function corregirAltaFirmadaAction(
   input: unknown,
 ): Promise<
   | { ok: true; campos: string[] }
-  | { ok: false; error: string; requiere_reenvio?: boolean; campos?: string[] }
+  | { ok: false; error: string; requiere_reenvio?: boolean; obligatorio?: boolean; campos?: string[] }
 > {
   try {
     const session = await requireSession();
@@ -725,7 +727,7 @@ export async function corregirAltaFirmadaAction(
     const admin = createAdminClient() as Admin;
     const errModulo = await exigirModulo(admin, session);
     if (errModulo) return { ok: false, error: errModulo };
-    const { sobre_id, datos } = parseOrFriendly(corregirSchema, input, "Corregir");
+    const { sobre_id, datos, volver_a_firmar } = parseOrFriendly(corregirSchema, input, "Corregir");
     const s = await sobreGestionable(admin, session, sobre_id);
     if (!s) return { ok: false, error: "Envío no encontrado" };
     const { corregirAltaFirmadaNucleo } = await import("./alta-servidor");
@@ -734,6 +736,7 @@ export async function corregirAltaFirmadaAction(
       usuarioId: session.user_id,
       usuarioNombre: session.full_name ?? null,
       propuesta: datos as DatosCorregibles,
+      volverAFirmar: volver_a_firmar,
     });
     revalidatePath("/asistente/a-distancia");
     revalidatePath("/altas-por-confirmar");

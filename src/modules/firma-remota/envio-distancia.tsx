@@ -26,7 +26,7 @@ import {
   type ResultadoEnvioAlta,
 } from "./alta-actions";
 import { NuevoEnvioPrueba } from "./envio-prueba-distancia";
-import { CorregirAltaFirmada } from "./corregir-alta-firmada";
+import { CorregirAltaFirmada, type RellenoReenvio } from "./corregir-alta-firmada";
 import type { DatosEnvioPrueba } from "./alta-lecturas-servidor";
 import { copiarEnlaceFirmaRemotaAction } from "@/modules/contracts/remote-sign-actions";
 import { FORMAS_PAGO_ALTA, type FiltroEnvios, type FormaPagoAlta } from "./alta";
@@ -644,6 +644,8 @@ function TarjetaEnvio({ envio, onReenviar }: { envio: EnvioAltaVista; onReenviar
   const [abierta, setAbierta] = useState(false);
   const [anulando, setAnulando] = useState(false);
   const [corrigiendo, setCorrigiendo] = useState(false);
+  // Datos corregidos que irán rellenos en el envío nuevo (volver a firmar).
+  const [relleno, setRelleno] = useState<RellenoReenvio | null>(null);
   // Firmada y sin decidir la oficina: se puede corregir o anular (Mario 2026-12-05).
   const firmadaSinDecidir = envio.estado === "firmado";
   const esPrueba = envio.modalidad === "prueba";
@@ -688,9 +690,9 @@ function TarjetaEnvio({ envio, onReenviar }: { envio: EnvioAltaVista; onReenviar
         if (yReenviar) {
           onReenviar({
             email: envio.signer_email,
-            nombre: envio.signer_name ?? "",
-            telefono: "",
-            tipo: null,
+            nombre: relleno?.nombre || envio.signer_name || "",
+            telefono: relleno?.telefono ?? "",
+            tipo: relleno?.tipo ?? null,
           });
         }
       }
@@ -796,11 +798,13 @@ function TarjetaEnvio({ envio, onReenviar }: { envio: EnvioAltaVista; onReenviar
           {corrigiendo && (
             <CorregirAltaFirmada
               sobreId={envio.id}
+              esPrueba={esPrueba}
               onHecho={() => {
                 setCorrigiendo(false);
                 router.refresh();
               }}
-              onAnularParaReenviar={(motivoAuto) => {
+              onAnularParaReenviar={(motivoAuto, datosNuevos) => {
+                setRelleno(datosNuevos);
                 setCorrigiendo(false);
                 setAnulando(true);
                 setMotivo(motivoAuto);

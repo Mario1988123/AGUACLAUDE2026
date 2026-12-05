@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   afectaALoFirmado,
+  cambiaTitular,
   cambiosLeadAlRechazar,
+  decidirCorreccion,
+  motivoVolverAFirmar,
   camposCorregidos,
   esCondicionesPrueba,
   estadoAlta,
@@ -134,7 +137,7 @@ describe("alta firmada: corregir o anular antes de decidir", () => {
     expect(textoCorreccion(campos, "Luis")).toContain("Teléfono, Dirección de instalación");
   });
 
-  it("titular, documento o IBAN son lo firmado: obligan a reenviar", () => {
+  it("titular, documento o IBAN aparecen en lo firmado (informativo)", () => {
     expect(afectaALoFirmado(camposCorregidos(ANTES, { ...ANTES, tax_id: "87654321X" }))).toEqual(["tax_id"]);
     expect(afectaALoFirmado(camposCorregidos(ANTES, { ...ANTES, iban: "ES9121000418450200051332" }))).toEqual(["iban"]);
     expect(afectaALoFirmado(camposCorregidos(ANTES, { ...ANTES, party_kind: "company" }))).toContain("party_kind");
@@ -165,5 +168,86 @@ describe("lead bloqueado tras un rechazo", () => {
     expect(puedeGestionarLeadBloqueado({ roles: ["commercial_director"], is_superadmin: false })).toBe(true);
     expect(puedeGestionarLeadBloqueado({ roles: ["sales_rep"], is_superadmin: false })).toBe(false);
     expect(puedeGestionarLeadBloqueado({ roles: [], is_superadmin: true })).toBe(true);
+  });
+});
+
+describe("corregir un alta firmada: ¿vuelve a firmar? (Mario 2026-12-05)", () => {
+  const SIN = { elegidoVolverAFirmar: false, mandatoFirmado: false };
+  const ANTES: DatosCorregibles = {
+    party_kind: "individual",
+    first_name: "Ana",
+    last_name: "Pérez",
+    legal_name: "",
+    tax_id: "12345678Z",
+    phone: "612345678",
+    iban: "",
+    direccion: {
+      street_type: "calle",
+      street: "Mayor",
+      street_number: "1",
+      floor: "",
+      door: "",
+      postal_code: "28001",
+      city: "Madrid",
+      province: "Madrid",
+    },
+  };
+
+  it("fallos sin importancia (teléfono, dirección, DNI) se corrigen sin volver a firmar", () => {
+    const campos = camposCorregidos(ANTES, {
+      ...ANTES,
+      phone: "698765432",
+      tax_id: "87654321X",
+      direccion: { ...ANTES.direccion, street_number: "3" },
+    });
+    expect(campos).toEqual(["tax_id", "phone", "direccion"]);
+    expect(decidirCorreccion(campos, SIN)).toEqual({ ok: true, volverAFirmar: false, obligatorios: [] });
+  });
+
+  it("quien corrige puede elegir que vuelva a firmar aunque no sea obligatorio", () => {
+    const campos = camposCorregidos(ANTES, { ...ANTES, tax_id: "87654321X" });
+    expect(decidirCorreccion(campos, { ...SIN, elegidoVolverAFirmar: true })).toEqual({
+      ok: true,
+      volverAFirmar: true,
+      obligatorios: [],
+    });
+  });
+
+  it("si cambia el titular (nombre, apellidos, razón social o tipo) es obligatorio, sin opción", () => {
+    for (const cambio of [
+      { first_name: "María" },
+      { last_name: "Otro Apellido" },
+      { legal_name: "Otra Empresa SL" },
+      { party_kind: "company" as const },
+    ]) {
+      const campos = camposCorregidos(ANTES, { ...ANTES, ...cambio });
+      expect(cambiaTitular(campos).length).toBeGreaterThan(0);
+      const r = decidirCorreccion(campos, SIN);
+      expect(r.ok && r.volverAFirmar).toBe(true);
+      expect(r.ok && r.obligatorios.length).toBeGreaterThan(0);
+    }
+    expect(motivoVolverAFirmar(["first_name"])).toContain("titular");
+  });
+
+  it("el IBAN se cambia sin volver a firmar si no hay mandato SEPA firmado", () => {
+    const campos = camposCorregidos(ANTES, { ...ANTES, iban: "ES9121000418450200051332" });
+    expect(decidirCorreccion(campos, SIN)).toEqual({ ok: true, volverAFirmar: false, obligatorios: [] });
+  });
+
+  it("con el mandato SEPA ya firmado, cambiar el IBAN obliga a volver a firmar", () => {
+    const campos = camposCorregidos(ANTES, { ...ANTES, iban: "ES9121000418450200051332" });
+    const r = decidirCorreccion(campos, { ...SIN, mandatoFirmado: true });
+    expect(r).toEqual({ ok: true, volverAFirmar: true, obligatorios: ["iban"] });
+    expect(motivoVolverAFirmar(["iban"])).toContain("mandato SEPA");
+  });
+
+  it("en la prueba gratuita no se corrige IBAN y sin cambios no hay nada que hacer", () => {
+    const campos = camposCorregidos(ANTES, { ...ANTES, iban: "ES9121000418450200051332" });
+    expect(decidirCorreccion(campos, { ...SIN, esPrueba: true }).ok).toBe(false);
+    expect(decidirCorreccion([], SIN)).toEqual({ ok: false, error: "No has cambiado ningún dato." });
+  });
+
+  it("el aviso a la oficina dice que no ha vuelto a firmar", () => {
+    expect(textoCorreccion(["tax_id"], "Luis")).toContain("sin volver a firmar");
   });
 });
