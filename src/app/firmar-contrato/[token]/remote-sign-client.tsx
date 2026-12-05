@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { CheckCircle2, FileText, MapPin, ShieldCheck } from "lucide-react";
 import {
+  aceptarPruebaRemotaAction,
   firmarContratoRemotoAction,
   solicitarCodigoFirmaAction,
   verificarCodigoFirmaAction,
@@ -11,20 +12,26 @@ import {
 import {
   AVISO_DESISTIMIENTO_FIRMA,
   AVISO_EVIDENCIAS,
+  AVISO_EVIDENCIAS_PRUEBA,
   AYUDA_SOLICITUD_EXPRESA,
   CASILLA_ACEPTO,
   CASILLA_COMUNICACIONES,
+  CASILLA_CONFORME_PRUEBA,
   CASILLA_MANDATO,
+  CASILLA_PRIVACIDAD_PRUEBA,
   CASILLA_PRIVACIDAD,
   CASILLA_SOLICITUD_EXPRESA,
   TEXTO_UBICACION,
 } from "@/modules/firma-remota/textos";
-import { DatosAlta, DniAlta, ResumenCondiciones } from "./datos-alta-client";
+import { DatosAlta, DniAlta, ResumenCondiciones, ResumenPrueba } from "./datos-alta-client";
 
 /** Alta a distancia (fases 4–6): lo que el firmante ve tras el código. */
 export interface VistaAlta {
   /** «datos»: aún no hay contrato; «firma»: ya rellenó y toca leer y firmar. */
   paso: "datos" | "firma";
+  /** «prueba»: prueba gratuita a distancia; no se firma contrato, se acepta (Mario 2026-12-05). */
+  modo: "alquiler" | "prueba";
+  prueba: { lineas: Array<{ nombre: string; cantidad: number }>; duracion_dias: number } | null;
   email: string;
   condiciones: {
     lineas: Array<{ nombre: string; cantidad: number; cuota_cents: number }>;
@@ -48,6 +55,8 @@ export interface VistaFirma {
   conSesion: boolean;
   /** Alta a distancia: el cliente rellena sus datos antes de firmar. */
   esAlta: boolean;
+  /** Prueba gratuita a distancia. */
+  esPrueba: boolean;
   alta: VistaAlta | null;
   codigoSobre: string | null;
   contrato: {
@@ -125,6 +134,22 @@ export function RemoteSignClient({ token, vista }: { token: string; vista: Vista
   const [corrigiendo, setCorrigiendo] = useState(false);
   if (!vista.conSesion) return <Verificacion token={token} vista={vista} />;
   if (vista.firmado) return <YaFirmado vista={vista} />;
+  if (vista.alta && vista.alta.modo === "prueba") {
+    if (vista.alta.paso === "datos" || corrigiendo) {
+      return (
+        <DatosAlta
+          token={token}
+          alta={vista.alta}
+          empresa={vista.empresa.nombre}
+          cabecera={<Cabecera vista={vista} subtitulo="Tus datos" />}
+          corrigiendo={vista.alta.paso === "firma"}
+          onCancelar={vista.alta.paso === "firma" ? () => setCorrigiendo(false) : undefined}
+          onGuardado={() => setCorrigiendo(false)}
+        />
+      );
+    }
+    return <ConformidadPrueba token={token} vista={vista} onCorregir={() => setCorrigiendo(true)} />;
+  }
   if (vista.alta && (vista.alta.paso === "datos" || corrigiendo || !vista.contrato)) {
     return (
       <DatosAlta
@@ -190,14 +215,41 @@ function Verificacion({ token, vista }: { token: string; vista: VistaFirma }) {
 
   return (
     <Marco>
-      <Cabecera vista={vista} subtitulo={vista.firmado ? "Contrato firmado" : "Contrato para firmar"} />
+      <Cabecera
+        vista={vista}
+        subtitulo={
+          vista.esPrueba
+            ? vista.firmado
+              ? "Prueba gratuita aceptada"
+              : "Prueba gratuita"
+            : vista.firmado
+              ? "Contrato firmado"
+              : "Contrato para firmar"
+        }
+      />
       {paso === "portada" ? (
         <div className="space-y-4 rounded-2xl border bg-white p-4 text-base text-slate-700">
           {vista.firmado ? (
             <p>
-              Este contrato ya está firmado. Para descargar tu copia te enviaremos un código a{" "}
-              <strong>{vista.destino}</strong>.
+              {vista.esPrueba ? "Ya has aceptado las condiciones de esta prueba." : "Este contrato ya está firmado."} Para
+              descargar tu copia te enviaremos un código a <strong>{vista.destino}</strong>.
             </p>
+          ) : vista.esPrueba ? (
+            <>
+              <p>
+                <strong>{vista.empresa.nombre}</strong> te ha preparado una prueba gratuita. No tiene coste ni firmas
+                ningún contrato.
+              </p>
+              <ol className="list-decimal space-y-1 pl-5 text-sm">
+                <li>Comprobamos tu correo con un código.</li>
+                <li>Rellenas tus datos y la dirección de instalación.</li>
+                <li>Lees las condiciones de la prueba y marcas que estás conforme.</li>
+              </ol>
+              <p className="text-sm text-slate-600">
+                Tardarás unos 3 minutos. Te enviamos por correo las condiciones aceptadas en PDF; después{" "}
+                {vista.empresa.nombre} revisará tus datos y te llamará para acordar la instalación. Idioma: castellano.
+              </p>
+            </>
           ) : (
             <>
               <p>
@@ -292,10 +344,10 @@ function YaFirmado({ vista, huella }: { vista: VistaFirma; huella?: string | nul
         <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-emerald-50">
           <CheckCircle2 className="h-9 w-9 text-emerald-600" />
         </div>
-        <h1 className="text-xl font-bold text-slate-900">Contrato firmado</h1>
+        <h1 className="text-xl font-bold text-slate-900">{vista.esPrueba ? "Condiciones aceptadas" : "Contrato firmado"}</h1>
         <p className="text-base text-slate-600">
           Te hemos enviado una copia a tu correo. {vista.empresa.nombre} revisará tus datos y se pondrá en contacto
-          contigo para los siguientes pasos.
+          contigo {vista.esPrueba ? "para acordar el día de la instalación." : "para los siguientes pasos."}
         </p>
         {vista.codigoSobre && <p className="text-sm text-slate-500">Código del envío: {vista.codigoSobre}</p>}
         {sha ? (
@@ -675,6 +727,175 @@ function Firma({ token, vista, onCorregir }: { token: string; vista: VistaFirma;
           className={`${BOTON} bg-emerald-700 text-white`}
         >
           {pending ? "Firmando…" : "Firmar contrato con obligación de pago"}
+        </button>
+      </div>
+    </Marco>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Prueba gratuita a distancia: leer las condiciones y marcar «Estoy conforme»
+// (sin firma dibujada; mismas evidencias que la firma)
+// ---------------------------------------------------------------------------
+function pedirUbicacionNavegador(): Promise<Geo> {
+  return new Promise((resolve) => {
+    if (typeof navigator === "undefined" || !navigator.geolocation) {
+      resolve({ estado: "no_disponible" });
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => resolve({ estado: "obtenida", lat: pos.coords.latitude, lng: pos.coords.longitude, precision_m: pos.coords.accuracy }),
+      (err) => resolve({ estado: err.code === 1 ? "denegada" : err.code === 3 ? "tiempo_agotado" : "no_disponible" }),
+      { enableHighAccuracy: true, timeout: 10_000, maximumAge: 0 },
+    );
+  });
+}
+
+function ConformidadPrueba({ token, vista, onCorregir }: { token: string; vista: VistaFirma; onCorregir: () => void }) {
+  const p = vista.alta?.prueba ?? null;
+  const [conforme, setConforme] = useState(false);
+  const [privacidad, setPrivacidad] = useState(false);
+  const [comunicaciones, setComunicaciones] = useState(false);
+  const [nombre, setNombre] = useState("");
+  const [geo, setGeo] = useState<Geo>({ estado: "pendiente" });
+  const [error, setError] = useState<string | null>(null);
+  const [hecho, setHecho] = useState<{ sha: string | null } | null>(null);
+  const [pending, startTransition] = useTransition();
+
+  async function anadirUbicacion() {
+    setGeo({ estado: "pidiendo" });
+    setGeo(await pedirUbicacionNavegador());
+  }
+
+  function enviar(g: Geo) {
+    startTransition(async () => {
+      const r = await aceptarPruebaRemotaAction({
+        token,
+        nombre_firmante: nombre.trim(),
+        conforme,
+        acepta_privacidad: privacidad,
+        comunicaciones,
+        geo: g.estado === "pendiente" || g.estado === "pidiendo" ? { estado: "no_disponible" } : g,
+      });
+      if (!r.ok) {
+        setError(r.error);
+        return;
+      }
+      setHecho({ sha: r.sha256 });
+    });
+  }
+
+  async function aceptar() {
+    setError(null);
+    if (!conforme) return setError("Marca que estás conforme con las condiciones de la prueba.");
+    if (!privacidad) return setError("Marca que has leído la información sobre protección de datos.");
+    if (nombre.trim().length < 3) return setError("Escribe tu nombre y apellidos.");
+    if (geo.estado === "pendiente") {
+      setGeo({ estado: "pidiendo" });
+      const g = await pedirUbicacionNavegador();
+      setGeo(g);
+      if (g.estado !== "obtenida") return; // se explica abajo y decide el cliente
+      enviar(g);
+      return;
+    }
+    enviar(geo);
+  }
+
+  if (hecho) return <YaFirmado vista={vista} huella={hecho.sha} />;
+  const geoFallida = geo.estado === "denegada" || geo.estado === "no_disponible" || geo.estado === "tiempo_agotado";
+
+  return (
+    <Marco>
+      <Cabecera vista={vista} subtitulo="Prueba gratuita" />
+      {p && <ResumenPrueba prueba={p} />}
+      <div className="rounded-2xl border bg-white p-4">
+        <a href={vista.pdfUrl} target="_blank" rel="noopener" className={`${BOTON} gap-2 border border-slate-300 bg-white text-slate-900`}>
+          <FileText className="h-5 w-5" /> Leer las condiciones completas (PDF)
+        </a>
+        <p className="mt-2 text-xs text-slate-500">Lo que aceptas es exactamente este documento.</p>
+        <button type="button" onClick={onCorregir} className="mt-2 min-h-11 w-full text-sm font-semibold text-slate-700 underline">
+          Hay un dato mal: corregir mis datos
+        </button>
+      </div>
+
+      <div className="space-y-4 rounded-2xl border bg-white p-4">
+        <h2 className="text-base font-bold text-slate-900">Aceptar las condiciones</h2>
+        <label className="flex items-start gap-3 text-base text-slate-800">
+          <input type="checkbox" checked={conforme} onChange={(e) => setConforme(e.target.checked)} className="mt-1 h-5 w-5 shrink-0" />
+          <span>{CASILLA_CONFORME_PRUEBA.texto}</span>
+        </label>
+        <label className="flex items-start gap-3 text-base text-slate-800">
+          <input type="checkbox" checked={privacidad} onChange={(e) => setPrivacidad(e.target.checked)} className="mt-1 h-5 w-5 shrink-0" />
+          <span>{CASILLA_PRIVACIDAD_PRUEBA.texto}</span>
+        </label>
+
+        <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+          <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
+            <MapPin className="h-4 w-4" /> Ubicación
+          </div>
+          {geo.estado === "obtenida" ? (
+            <p className="mt-1 text-sm text-emerald-700">Ubicación añadida (precisión ±{Math.round(geo.precision_m)} m).</p>
+          ) : geoFallida ? (
+            <div className="mt-1 space-y-2 text-sm text-slate-700">
+              <p>
+                {geo.estado === "denegada"
+                  ? "No has dado permiso para usar tu ubicación. Si quieres añadirla, permite la ubicación para esta página en los ajustes del navegador y pulsa «Reintentar»."
+                  : geo.estado === "tiempo_agotado"
+                    ? "Tu dispositivo ha tardado demasiado en dar la ubicación."
+                    : "Tu dispositivo no ofrece la ubicación."}
+              </p>
+              <p>Puedes aceptar sin ella con el botón de abajo: quedará anotado el motivo en el certificado.</p>
+              <button type="button" onClick={anadirUbicacion} className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold">
+                Reintentar
+              </button>
+            </div>
+          ) : (
+            <div className="mt-1 space-y-2 text-sm text-slate-700">
+              <p>{TEXTO_UBICACION}</p>
+              <button
+                type="button"
+                onClick={anadirUbicacion}
+                disabled={geo.estado === "pidiendo"}
+                className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold disabled:opacity-60"
+              >
+                {geo.estado === "pidiendo" ? "Obteniendo ubicación…" : "Añadir mi ubicación"}
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div>
+          <label className="block text-sm font-semibold text-slate-700" htmlFor="nombre-conforme">
+            Tu nombre y apellidos
+          </label>
+          <input
+            id="nombre-conforme"
+            autoComplete="name"
+            value={nombre}
+            onChange={(e) => setNombre(e.target.value)}
+            className="mt-1 h-12 w-full rounded-xl border border-slate-300 bg-white px-3 text-base"
+          />
+        </div>
+
+        <label className="flex items-start gap-3 text-base text-slate-800">
+          <input
+            type="checkbox"
+            checked={comunicaciones}
+            onChange={(e) => setComunicaciones(e.target.checked)}
+            className="mt-1 h-5 w-5 shrink-0"
+          />
+          <span>{CASILLA_COMUNICACIONES.texto}</span>
+        </label>
+
+        <p className="text-xs text-slate-500">{AVISO_EVIDENCIAS_PRUEBA.texto}</p>
+        {error && <Aviso texto={error} />}
+        <button
+          type="button"
+          onClick={aceptar}
+          disabled={pending || geo.estado === "pidiendo"}
+          className={`${BOTON} bg-emerald-700 text-white`}
+        >
+          {pending ? "Guardando…" : "Estoy conforme con la prueba gratuita"}
         </button>
       </div>
     </Marco>

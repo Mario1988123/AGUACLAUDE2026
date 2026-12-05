@@ -122,8 +122,11 @@ export async function enviarCorreoEnlace(
     diasParaCaducar: number;
     recordatorio?: number;
     senderUserId?: string | null;
+    /** Prueba gratuita a distancia: no hay contrato que firmar (Mario 2026-12-05). */
+    prueba?: boolean;
   },
 ): Promise<ResultadoCorreo> {
+  if (a.prueba) return enviarCorreoEnlacePrueba(admin, a);
   const tpl = await plantilla(admin, a.companyId, "contract_send_remote_sign");
   if (!tpl) return { ok: false, error: "Falta la plantilla contract_send_remote_sign" };
   const ctx = await loadCompanyEmailContext(a.companyId, admin);
@@ -151,15 +154,53 @@ export async function enviarCorreoEnlace(
   });
 }
 
+/** Enlace de una PRUEBA GRATUITA a distancia (sin plantilla de contrato). */
+async function enviarCorreoEnlacePrueba(
+  admin: Admin,
+  a: {
+    companyId: string;
+    to: string;
+    toName: string | null;
+    signUrl: string;
+    token: string;
+    diasParaCaducar: number;
+    recordatorio?: number;
+    senderUserId?: string | null;
+  },
+): Promise<ResultadoCorreo> {
+  const ctx = await loadCompanyEmailContext(a.companyId, admin);
+  const nombre = (a.toName ?? "").split(" ")[0] ?? "";
+  const asunto = `Tu prueba gratuita con ${ctx.company.legal_name}`;
+  const body = `
+    <h2 style="margin: 0 0 16px 0; color: #222;">${nombre ? `Hola, ${esc(nombre)}` : "Hola"}</h2>
+    <p><strong>${esc(ctx.company.legal_name)}</strong> te ha preparado una prueba gratuita. Para que la agendemos, rellena tus datos y la dirección de instalación y confirma que estás conforme con las condiciones de la prueba.</p>
+    <p style="margin: 24px 0;"><a href="${a.signUrl}" style="background: #0f8285; color: #fff; padding: 12px 20px; border-radius: 8px; text-decoration: none; font-weight: bold;">Ver mi prueba gratuita</a></p>
+    <p style="font-size: 13px; color: #666;">No tiene coste ni te compromete a nada. El enlace vale ${a.diasParaCaducar} ${a.diasParaCaducar === 1 ? "día" : "días"}.</p>
+    <p style="font-size: 13px; color: #666;">Al abrir el enlace te pediremos un código que enviaremos a este mismo correo. Nadie de la empresa te lo pedirá nunca.</p>
+  `;
+  return enviarHtml(admin, {
+    companyId: a.companyId,
+    to: a.to,
+    toName: a.toName,
+    subject: a.recordatorio ? `Recordatorio: ${asunto}` : asunto,
+    bodyHtml: body,
+    triggerEvent: "contract_sent",
+    contractId: null,
+    templateKey: "firma_remota_prueba_enlace",
+    ocultar: [a.signUrl, a.token],
+    senderUserId: a.senderUserId,
+  });
+}
+
 /** Código de un solo uso. */
 export async function enviarCorreoCodigo(
   admin: Admin,
-  a: { companyId: string; contractId: string | null; to: string; toName: string | null; codigo: string },
+  a: { companyId: string; contractId: string | null; to: string; toName: string | null; codigo: string; prueba?: boolean },
 ): Promise<ResultadoCorreo> {
   const ctx = await loadCompanyEmailContext(a.companyId, admin);
   const body = `
-    <h2 style="margin: 0 0 16px 0; color: #222;">Tu código para firmar</h2>
-    <p>Usa este código para abrir el contrato de <strong>${esc(ctx.company.legal_name)}</strong>:</p>
+    <h2 style="margin: 0 0 16px 0; color: #222;">${a.prueba ? "Tu código" : "Tu código para firmar"}</h2>
+    <p>Usa este código para abrir ${a.prueba ? "tu prueba gratuita con" : "el contrato de"} <strong>${esc(ctx.company.legal_name)}</strong>:</p>
     <p style="font-size: 32px; letter-spacing: 8px; font-weight: bold; text-align: center; margin: 24px 0; font-family: monospace;">${a.codigo}</p>
     <p style="font-size: 13px; color: #666;">Caduca en ${OTP_VALIDEZ_MIN} minutos. Si no lo has pedido tú, ignora este correo: nadie podrá firmar sin él.</p>
   `;
@@ -167,7 +208,9 @@ export async function enviarCorreoCodigo(
     companyId: a.companyId,
     to: a.to,
     toName: a.toName,
-    subject: `${a.codigo} es tu código para firmar con ${ctx.company.legal_name}`,
+    subject: a.prueba
+      ? `${a.codigo} es tu código para tu prueba gratuita con ${ctx.company.legal_name}`
+      : `${a.codigo} es tu código para firmar con ${ctx.company.legal_name}`,
     bodyHtml: body,
     triggerEvent: "contract_sent",
     contractId: a.contractId,
@@ -220,7 +263,8 @@ export async function enviarCopiasFirmadas(
   admin: Admin,
   a: {
     companyId: string;
-    contractId: string;
+    /** null en la prueba gratuita a distancia. */
+    contractId: string | null;
     codigo: string;
     contratoRef: string;
     sha256: string;
@@ -230,17 +274,44 @@ export async function enviarCopiasFirmadas(
     urlVerificacion?: string | null;
     /** Solicitud expresa de inicio en el plazo de desistimiento (null = sobre antiguo). */
     solicitudExpresa?: boolean | null;
+    /** Conformidad con una prueba gratuita a distancia (sin contrato ni desistimiento). */
+    prueba?: boolean;
   },
 ): Promise<{
   firmante: ResultadoCorreo;
   empresa: Array<{ destino: string; resultado: ResultadoCorreo }>;
 }> {
   const ctx = await loadCompanyEmailContext(a.companyId, admin);
-  const adjunto = () => [{ filename: `contrato-${a.contratoRef}-firmado.pdf`, content: Buffer.from(a.pdf) }];
+  const adjunto = () => [
+    {
+      filename: a.prueba ? `prueba-gratuita-${a.codigo}-conformidad.pdf` : `contrato-${a.contratoRef}-firmado.pdf`,
+      content: Buffer.from(a.pdf),
+    },
+  ];
 
   // 1) Firmante: plantilla de la copia + huella.
   let firmante: ResultadoCorreo;
-  try {
+  if (a.prueba) {
+    try {
+      firmante = await enviarHtml(admin, {
+        companyId: a.companyId,
+        to: a.firmante.email,
+        toName: a.firmante.nombre,
+        subject: `Tu prueba gratuita con ${ctx.company.legal_name}: condiciones aceptadas`,
+        bodyHtml:
+          `<p>Hola${a.firmante.nombre ? `, ${esc((a.firmante.nombre ?? "").split(" ")[0] ?? "")}` : ""}.</p>` +
+          `<p>Adjuntamos las condiciones de la prueba gratuita que has aceptado con <strong>${esc(ctx.company.legal_name)}</strong>. ` +
+          "La empresa revisará tus datos y te llamará para acordar el día de la instalación.</p>" +
+          bloqueHuella(a.codigo, a.sha256, a.urlVerificacion ?? null),
+        triggerEvent: "contract_signed",
+        contractId: null,
+        templateKey: "firma_remota_prueba_copia",
+        attachments: adjunto(),
+      });
+    } catch (e) {
+      firmante = { ok: false, error: e instanceof Error ? e.message : String(e) };
+    }
+  } else try {
     const tpl = await plantilla(admin, a.companyId, "contract_signed_copy");
     const vars = {
       customer_first_name: esc((a.firmante.nombre ?? "").split(" ")[0] ?? ""),
@@ -290,8 +361,14 @@ export async function enviarCopiasFirmadas(
       resultado = await enviarHtml(admin, {
         companyId: a.companyId,
         to: destino,
-        subject: `Contrato ${a.contratoRef} firmado a distancia`,
-        bodyHtml: `
+        subject: a.prueba ? `${a.contratoRef} aceptada a distancia` : `Contrato ${a.contratoRef} firmado a distancia`,
+        bodyHtml: a.prueba
+          ? `
+          <h2 style="margin: 0 0 16px 0; color: #222;">Prueba gratuita aceptada a distancia</h2>
+          <p>${esc(a.firmante.nombre ?? a.firmante.email)} (${esc(enmascararCorreo(a.firmante.email))}) ha aceptado las condiciones de la <strong>${esc(a.contratoRef.toLowerCase())}</strong>.</p>
+          <p>Adjuntamos la misma copia que ha recibido el cliente. La prueba se crea al confirmar el alta en «Altas por confirmar».</p>
+          ${bloqueHuella(a.codigo, a.sha256, a.urlVerificacion ?? null)}`
+          : `
           <h2 style="margin: 0 0 16px 0; color: #222;">Contrato firmado a distancia</h2>
           <p>${esc(a.firmante.nombre ?? a.firmante.email)} (${esc(enmascararCorreo(a.firmante.email))}) ha firmado el contrato <strong>${esc(a.contratoRef)}</strong>.</p>
           <p>Adjuntamos la misma copia que ha recibido el cliente.</p>

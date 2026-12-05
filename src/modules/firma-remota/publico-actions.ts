@@ -29,12 +29,15 @@ import {
   type Sobre,
 } from "./sesion-servidor";
 import {
+  AVISO_EVIDENCIAS_PRUEBA,
   CASILLA_COMUNICACIONES,
+  CASILLA_CONFORME_PRUEBA,
   CASILLA_MANDATO,
+  CASILLA_PRIVACIDAD_PRUEBA,
   CASILLA_PRIVACIDAD,
   CASILLA_SOLICITUD_EXPRESA,
 } from "./textos";
-import { tipoDeSobre } from "./alta";
+import { esCondicionesPrueba, tipoDeSobre } from "./alta";
 import type { SobreAlta } from "./alta-servidor";
 import { registrarEventoFirma, registrarEventoFirmaSeguro } from "./eventos-servidor";
 
@@ -127,6 +130,7 @@ export async function solicitarCodigoFirmaAction(
       to: sobre.signer_email,
       toName: sobre.signer_name,
       codigo,
+      prueba: tipoDeSobre(sobre.tipo) === "alta" && esCondicionesPrueba(sobre.condiciones_snapshot),
     });
     await registrarEventoFirmaSeguro(admin, {
       companyId: sobre.company_id,
@@ -515,6 +519,150 @@ export async function firmarContratoRemotoAction(input: {
     }
 
     revalidatePath(`/contratos/${contractId}`);
+    return { ok: true, sha256: sello.ok ? sello.sha256 : null, codigo: sobre.codigo };
+  } catch (e) {
+    return { ok: false, error: toActionError(e) };
+  }
+}
+
+/**
+ * PRUEBA GRATUITA a distancia (Mario 2026-12-05): el cliente NO firma un
+ * contrato; marca que está CONFORME con las condiciones de la prueba. Mismas
+ * evidencias que la firma: sesión con el código del correo, documento
+ * congelado con huella, casillas versionadas, ubicación o motivo, dispositivo
+ * e IP, pista encadenada, documento final con certificado y copias por correo.
+ * Sin firma dibujada. La prueba se crea al confirmar la oficina.
+ */
+export async function aceptarPruebaRemotaAction(input: {
+  token: string;
+  nombre_firmante: string;
+  conforme: boolean;
+  acepta_privacidad: boolean;
+  comunicaciones?: boolean;
+  geo: unknown;
+}): Promise<{ ok: true; sha256: string | null; codigo: string | null } | { ok: false; error: string }> {
+  try {
+    const admin = createAdminClient() as Admin;
+    const sobre = await sobrePorToken(admin, input?.token);
+    if (!sobreUtilizable(sobre, false) || tipoDeSobre(sobre.tipo) !== "alta") return { ok: false, error: ENLACE_NO_VALIDO };
+    if (!(await sesionValida(admin, sobre))) {
+      return { ok: false, error: "Tu sesión ha caducado. Vuelve a pedir el código." };
+    }
+    const srv = await import("./alta-servidor");
+    if (!(await srv.altaRemotaActiva(admin, sobre.company_id))) return { ok: false, error: ENLACE_NO_VALIDO };
+    const alta = await srv.leerSobreAlta(admin, sobre.company_id, sobre.id);
+    if (!alta || !srv.esAltaDePrueba(alta)) return { ok: false, error: ENLACE_NO_VALIDO };
+    if (alta.estado !== "datos_completos" || !alta.direccion_id || !alta.customer_id) {
+      return { ok: false, error: "Rellena antes tus datos." };
+    }
+    if (input.conforme !== true) return { ok: false, error: "Marca que estás conforme con las condiciones de la prueba." };
+    if (input.acepta_privacidad !== true) {
+      return { ok: false, error: "Marca que has leído la información sobre protección de datos." };
+    }
+    const nombre = (typeof input.nombre_firmante === "string" ? input.nombre_firmante : "").trim().slice(0, MAX_NOMBRE);
+    if (nombre.length < 3) return { ok: false, error: "Escribe tu nombre y apellidos." };
+    const geo = normalizarGeo(input.geo);
+    const pet = await datosPeticion();
+    const ahora = new Date();
+
+    // Lo que acepta es el documento congelado que se le ha enseñado.
+    const { documentoPresentado } = await import("./documento-servidor");
+    const presentado = await documentoPresentado(admin, sobre);
+    const dispositivo = describirDispositivo(pet.userAgent);
+
+    const { data: hecho, error: fErr } = await admin
+      .from("contract_remote_signatures")
+      .update({
+        signed_at: ahora.toISOString(),
+        estado: "firmado",
+        signer_ip: pet.ip,
+        signer_user_agent: pet.userAgent,
+        consent_accepted_at: ahora.toISOString(),
+        geo_estado: geo.estado,
+        geo_lat: geo.lat,
+        geo_lng: geo.lng,
+        geo_precision_m: geo.precision_m,
+        geo_leida_at: geo.estado === "obtenida" ? ahora.toISOString() : null,
+        geo_motivo: geo.motivo,
+        ip_ciudad: pet.ciudad,
+        ip_pais: pet.pais,
+        dispositivo,
+        firmante: { nombre, documento: alta.firmante?.documento ?? null, ...(alta.firmante?.cargo ? { cargo: alta.firmante.cargo } : {}) },
+      })
+      .eq("id", sobre.id)
+      .eq("company_id", sobre.company_id)
+      .is("signed_at", null)
+      .is("cancelled_at", null)
+      .eq("estado", "datos_completos")
+      .gt("expires_at", ahora.toISOString())
+      .select("id");
+    if (fErr) throw new Error(fErr.message);
+    if (!hecho?.length) return { ok: false, error: "Este enlace ya se ha usado o ha dejado de valer." };
+
+    for (const x of [
+      { c: CASILLA_CONFORME_PRUEBA, marcada: true },
+      { c: CASILLA_PRIVACIDAD_PRUEBA, marcada: true },
+      { c: CASILLA_COMUNICACIONES, marcada: input.comunicaciones === true },
+    ]) {
+      await registrarEventoFirma(admin, {
+        companyId: sobre.company_id,
+        sobreId: sobre.id,
+        tipo: "casilla_aceptada",
+        actor: "firmante",
+        ip: pet.ip,
+        userAgent: pet.userAgent,
+        datos: { clave: x.c.clave, version: x.c.version, texto_sha256: sha256Hex(x.c.texto), marcada: x.marcada },
+      });
+    }
+    await registrarEventoFirma(admin, {
+      companyId: sobre.company_id,
+      sobreId: sobre.id,
+      tipo: geo.estado === "obtenida" ? "ubicacion_obtenida" : "ubicacion_no_disponible",
+      actor: "firmante",
+      ip: pet.ip,
+      userAgent: pet.userAgent,
+      datos:
+        geo.estado === "obtenida"
+          ? { lat: geo.lat, lng: geo.lng, precision_m: geo.precision_m }
+          : { estado: geo.estado, motivo: geo.motivo },
+    });
+    await registrarEventoFirma(admin, {
+      companyId: sobre.company_id,
+      sobreId: sobre.id,
+      tipo: "conforme",
+      actor: "firmante",
+      ip: pet.ip,
+      userAgent: pet.userAgent,
+      datos: {
+        documento_presentado_sha256: presentado.sha256,
+        nombre_tecleado: nombre,
+        dispositivo,
+        ip_ciudad: pet.ciudad,
+        ip_pais: pet.pais,
+        aviso_evidencias: { clave: AVISO_EVIDENCIAS_PRUEBA.clave, version: AVISO_EVIDENCIAS_PRUEBA.version },
+      },
+    });
+
+    await srv.trasAceptarPrueba(admin, alta, {
+      geoObtenida: geo.estado === "obtenida",
+      geoMotivo: geo.motivo,
+      comunicaciones: input.comunicaciones === true,
+      ip: pet.ip,
+    });
+
+    const { sellarSobre } = await import("./documento-servidor");
+    const sello = await sellarSobre(admin, sobre.company_id, sobre.id);
+    try {
+      await admin.from("events").insert({
+        company_id: sobre.company_id,
+        subject_type: "customer",
+        subject_id: alta.customer_id,
+        kind: "free_trial.accepted_remote",
+        payload: { sobre: sobre.codigo, ip: pet.ip, geo: geo.estado, pendiente_confirmacion: true },
+      });
+    } catch {
+      /* informativo */
+    }
     return { ok: true, sha256: sello.ok ? sello.sha256 : null, codigo: sobre.codigo };
   } catch (e) {
     return { ok: false, error: toActionError(e) };

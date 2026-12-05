@@ -81,6 +81,33 @@ export function ResumenCondiciones({ condiciones }: { condiciones: NonNullable<V
   );
 }
 
+/** Prueba gratuita a distancia: equipos y duración (sin cuotas). */
+export function ResumenPrueba({ prueba }: { prueba: NonNullable<VistaAlta["prueba"]> }) {
+  return (
+    <div className="rounded-2xl border bg-white p-4">
+      <h2 className="mb-3 text-base font-bold text-slate-900">Tu prueba gratuita</h2>
+      <ul className="space-y-1 text-base">
+        {prueba.lineas.map((l, i) => (
+          <li key={i} className="min-w-0 break-words">
+            {l.cantidad > 1 ? `${l.cantidad} × ` : ""}
+            {l.nombre}
+          </li>
+        ))}
+      </ul>
+      <dl className="mt-3 grid grid-cols-1 gap-1 border-t pt-3 text-sm">
+        <div className="flex justify-between gap-3">
+          <dt className="text-slate-500">Duración</dt>
+          <dd className="font-semibold">{prueba.duracion_dias} días desde la instalación</dd>
+        </div>
+        <div className="flex justify-between gap-3">
+          <dt className="text-slate-500">Coste</dt>
+          <dd className="font-semibold">Gratis</dd>
+        </div>
+      </dl>
+    </div>
+  );
+}
+
 function texto(v: unknown): string {
   return typeof v === "string" ? v : "";
 }
@@ -206,6 +233,7 @@ export function DatosAlta({
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
   const domicilia = alta.condiciones?.forma_pago === "direct_debit";
+  const esPrueba = alta.modo === "prueba";
   const empresaSel = f.party_kind === "company";
 
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((x) => ({ ...x, [k]: v }));
@@ -256,8 +284,9 @@ export function DatosAlta({
       <div className="mx-auto w-full max-w-xl space-y-4 px-4">
         {cabecera}
         {alta.condiciones && <ResumenCondiciones condiciones={alta.condiciones} />}
+        {esPrueba && alta.prueba && <ResumenPrueba prueba={alta.prueba} />}
 
-        <Tarjeta titulo="¿Quién contrata?">
+        <Tarjeta titulo={esPrueba ? "¿A nombre de quién?" : "¿Quién contrata?"}>
           <div role="radiogroup" className="grid grid-cols-2 gap-2">
             {(
               [
@@ -356,6 +385,7 @@ export function DatosAlta({
           <Campo id="alta-province" etiqueta="Provincia" error={err("province")} valor={f.province} onCambio={(v) => set("province", v)} autoComplete="address-level1" />
         </Tarjeta>
 
+        {!esPrueba && (
         <Tarjeta titulo={domicilia ? "Cuenta para los recibos" : "Cuenta bancaria (opcional)"}>
           {domicilia ? (
             <p className="text-sm text-slate-600">Las cuotas se cargarán en esta cuenta. Al firmar autorizarás la domiciliación.</p>
@@ -365,6 +395,7 @@ export function DatosAlta({
           <Campo id="alta-iban" etiqueta="IBAN" error={err("iban")} valor={f.iban} onCambio={(v) => set("iban", v.toUpperCase())} autoComplete="off" ayuda="ES y 22 cifras" />
           <Campo id="alta-titular_iban" etiqueta="Titular de la cuenta" error={err("titular_iban")} valor={f.titular_iban} onCambio={(v) => set("titular_iban", v)} autoComplete="name" />
         </Tarjeta>
+        )}
 
         {error && (
           <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">
@@ -372,7 +403,15 @@ export function DatosAlta({
           </div>
         )}
         <button type="button" onClick={guardar} disabled={pending} className={`${BOTON} bg-slate-900 text-white`}>
-          {pending ? "Guardando…" : corrigiendo ? "Guardar y volver al contrato" : "Guardar y ver el contrato"}
+          {pending
+            ? "Guardando…"
+            : esPrueba
+              ? corrigiendo
+                ? "Guardar y volver a las condiciones"
+                : "Guardar y ver las condiciones"
+              : corrigiendo
+                ? "Guardar y volver al contrato"
+                : "Guardar y ver el contrato"}
         </button>
         {onCancelar && (
           <button type="button" onClick={onCancelar} className="min-h-12 w-full text-sm font-semibold text-slate-600 underline">
@@ -380,7 +419,8 @@ export function DatosAlta({
           </button>
         )}
         <p className="pb-4 text-center text-xs text-slate-500">
-          Tus datos solo los ve {empresa} para gestionar el contrato. Puedes corregirlos antes de firmar.
+          Tus datos solo los ve {empresa} para gestionar {esPrueba ? "la prueba" : "el contrato"}. Puedes corregirlos antes de{" "}
+          {esPrueba ? "aceptar" : "firmar"}.
         </p>
       </div>
     </div>

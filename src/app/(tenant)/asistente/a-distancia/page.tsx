@@ -4,7 +4,8 @@ import { createClient } from "@/shared/lib/supabase/server";
 import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { puedeEnviarAlta } from "@/modules/firma-remota/alta";
 import { altaRemotaActiva } from "@/modules/firma-remota/alta-servidor";
-import { listarEnviosAlta } from "@/modules/firma-remota/alta-lecturas-servidor";
+import { leerDatosEnvioPrueba, listarEnviosAlta } from "@/modules/firma-remota/alta-lecturas-servidor";
+import { puedeAgendarPrueba } from "@/modules/free-trials/permisos";
 import { leerCatalogoTarifas } from "@/modules/asistente/paso-tarifas-servidor";
 import { getDefaultProposalValidityDays } from "@/modules/config/proposals/actions";
 import { EnvioDistancia } from "@/modules/firma-remota/envio-distancia";
@@ -42,10 +43,12 @@ export default async function AltaADistanciaPage({
     );
   }
   const db = await createClient();
-  const [productos, diasValidez, envios] = await Promise.all([
+  const [productos, diasValidez, envios, prueba] = await Promise.all([
     leerCatalogoTarifas(db, session.company_id!),
     getDefaultProposalValidityDays().catch(() => 15),
     listarEnviosAlta(admin, session),
+    // Prueba gratuita a distancia (Mario 2026-12-05): si no se puede leer, solo alquiler.
+    leerDatosEnvioPrueba(admin, session.company_id!).catch(() => null),
   ]);
   return (
     <EnvioDistancia
@@ -53,6 +56,8 @@ export default async function AltaADistanciaPage({
       diasValidez={diasValidez}
       envios={envios}
       verInicial={ver === "envios" ? "envios" : "nuevo"}
+      prueba={prueba}
+      puedeAgendarPrueba={puedeAgendarPrueba(session)}
     />
   );
 }

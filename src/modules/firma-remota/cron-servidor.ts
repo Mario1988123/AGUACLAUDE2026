@@ -2,6 +2,7 @@ import "server-only";
 
 import { registrarEventoFirmaSeguro } from "./eventos-servidor";
 import { recordatorioQueToca } from "./nucleo";
+import { esCondicionesPrueba } from "./alta";
 
 /**
  * Tareas de la firma a distancia en el cron HORARIO (sin cron nuevo):
@@ -77,7 +78,7 @@ export async function tareasFirmaRemota(
       const hace2dias = new Date(ahora.getTime() - 2 * 86_400_000).toISOString();
       const { data, error } = await admin
         .from("contract_remote_signatures")
-        .select("id, company_id, contract_id, signer_email, signer_name, sent_at, expires_at, signed_at, cancelled_at, estado, opened_at, recordatorios_enviados, token_cifrado")
+        .select("id, company_id, contract_id, signer_email, signer_name, sent_at, expires_at, signed_at, cancelled_at, estado, opened_at, recordatorios_enviados, token_cifrado, tipo, condiciones_snapshot")
         .in("company_id", empresas)
         .is("signed_at", null)
         .is("cancelled_at", null)
@@ -101,6 +102,8 @@ export async function tareasFirmaRemota(
         opened_at: string | null;
         recordatorios_enviados: number | null;
         token_cifrado: string;
+        tipo?: string | null;
+        condiciones_snapshot?: unknown;
       };
       const { decryptSecret } = await import("@/modules/mailing/encryption");
       const { siteBaseUrl } = await import("@/shared/lib/site-url");
@@ -143,6 +146,7 @@ export async function tareasFirmaRemota(
           token,
           diasParaCaducar: dias,
           recordatorio: numero,
+          prueba: s.tipo === "alta" && esCondicionesPrueba(s.condiciones_snapshot),
         });
         await registrarEventoFirmaSeguro(admin, {
           companyId: s.company_id,

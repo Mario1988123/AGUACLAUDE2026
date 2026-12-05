@@ -129,6 +129,11 @@ export async function createFreeTrialAction(input: unknown) {
   if (parsed.customer_id && parsed.lead_id) {
     throw new Error("Solo cliente o lead, no ambos");
   }
+  if (parsed.lead_id) {
+    // Lead bloqueado (alta a distancia rechazada): no se le crea ninguna prueba.
+    const { exigirLeadNoBloqueado } = await import("@/modules/leads/bloqueo-servidor");
+    await exigirLeadNoBloqueado(createAdminClient(), session.company_id, parsed.lead_id);
+  }
   // El comercial no asigna instalador (Mario 2026-11-26): lo hace quien
   // agenda. Se comprueba aquí y no solo ocultando el campo.
   const puedeAgendar = puedeAgendarPrueba(session);

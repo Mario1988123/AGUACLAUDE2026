@@ -293,6 +293,14 @@ export function SelectableLeadsTable({
                           🚨 Incidencia
                         </span>
                       )}
+                      {l.bloqueado && (
+                        <span
+                          title="La oficina rechazó su alta a distancia"
+                          className="rounded-full bg-red-800 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-white"
+                        >
+                          Bloqueado
+                        </span>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -502,6 +510,14 @@ export function SelectableLeadsTable({
                             className="rounded-full bg-red-100 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-red-700"
                           >
                             🚨 Incidencia
+                          </span>
+                        )}
+                        {l.bloqueado && (
+                          <span
+                            title="La oficina rechazó su alta a distancia"
+                            className="rounded-full bg-red-800 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-white"
+                          >
+                            Bloqueado
                           </span>
                         )}
                       </div>

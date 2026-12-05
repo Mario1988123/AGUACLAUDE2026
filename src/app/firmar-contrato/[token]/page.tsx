@@ -1,7 +1,7 @@
 import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { sesionValida, sobrePorToken } from "@/modules/firma-remota/sesion-servidor";
 import { enmascararCorreo, estadoEfectivo } from "@/modules/firma-remota/nucleo";
-import { tipoDeSobre } from "@/modules/firma-remota/alta";
+import { leerCondicionesPrueba, tipoDeSobre } from "@/modules/firma-remota/alta";
 import { RemoteSignClient, type VistaAlta, type VistaFirma } from "./remote-sign-client";
 
 export const dynamic = "force-dynamic";
@@ -67,6 +67,8 @@ export default async function FirmarContratoPage({ params }: { params: Promise<{
     ? await srv.leerSobreAlta(admin, sobre.company_id, sobre.id)
     : null;
   if (esAlta && !alta) return <EnlaceNoDisponible {...GENERICO} />;
+  // Prueba gratuita a distancia (Mario 2026-12-05): sin contrato; el cliente acepta las condiciones.
+  const esPrueba = !!(alta && srv && srv.esAltaDePrueba(alta));
 
   type FilaContrato = {
     status: string;
@@ -117,8 +119,10 @@ export default async function FirmarContratoPage({ params }: { params: Promise<{
   // Datos del alta: SOLO con la sesión del código (lo que tecleó el propio firmante).
   let vistaAlta: VistaAlta | null = null;
   if (alta && srv && conSesion && estado !== "firmado") {
-    const cond = srv.leerCondiciones(alta.condiciones_snapshot);
-    const plantilla = srv.leerPlantilla(alta.plantilla);
+    const cond = esPrueba ? null : srv.leerCondiciones(alta.condiciones_snapshot);
+    const condPrueba = esPrueba ? leerCondicionesPrueba(alta.condiciones_snapshot) : null;
+    // La foto del DNI va ligada al contrato: no aplica a la prueba gratuita.
+    const plantilla = esPrueba ? { ...srv.leerPlantilla(alta.plantilla), requiere_dni: false } : srv.leerPlantilla(alta.plantilla);
     const borrador = await srv.leerBorradorAlta(
       (
         await admin
@@ -130,7 +134,11 @@ export default async function FirmarContratoPage({ params }: { params: Promise<{
       ).data?.borrador_cifrado ?? null,
     );
     vistaAlta = {
-      paso: alta.contract_id ? "firma" : "datos",
+      paso: srv.datosDelAltaGuardados(alta) ? "firma" : "datos",
+      modo: esPrueba ? "prueba" : "alquiler",
+      prueba: condPrueba
+        ? { lineas: condPrueba.lineas.map((l) => ({ nombre: l.nombre, cantidad: l.cantidad })), duracion_dias: condPrueba.duracion_dias }
+        : null,
       email: alta.signer_email,
       condiciones: cond
         ? {
@@ -160,6 +168,7 @@ export default async function FirmarContratoPage({ params }: { params: Promise<{
     codigoSobre: sobre.codigo,
     conSesion,
     esAlta,
+    esPrueba,
     alta: vistaAlta,
     // Datos del contrato y huellas: SOLO con la sesión del código.
     contrato: conSesion && contrato

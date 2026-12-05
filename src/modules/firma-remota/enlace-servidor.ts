@@ -47,7 +47,7 @@ export async function emitirEnlace(
   sobre: SobreParaEnlace,
   contratoRef: string,
   tipoEvento: "enlace_enviado" | "reenviado",
-  opciones?: { sinCorreo?: boolean },
+  opciones?: { sinCorreo?: boolean; prueba?: boolean },
 ): Promise<{ sign_url: string; correo_ok: boolean; correo_error: string | null }> {
   const token = generarToken();
   const ahora = new Date();
@@ -106,6 +106,7 @@ export async function emitirEnlace(
         token,
         diasParaCaducar: CADUCIDAD_DIAS,
         senderUserId: usuarioId,
+        prueba: opciones?.prueba === true,
       });
     } catch (e) {
       correo = { ok: false, error: e instanceof Error ? e.message : String(e) };

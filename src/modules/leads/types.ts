@@ -51,6 +51,8 @@ export interface LeadListItem {
    * que el responsable lo vea sin tener que abrir la ficha.
    */
   has_open_incident?: boolean;
+  /** Bloqueado: la oficina rechazó su alta a distancia (Mario 2026-12-05). */
+  bloqueado?: boolean;
 }
 
 export interface LeadDetail extends Omit<LeadListItem, "display_name" | "days_since_created"> {

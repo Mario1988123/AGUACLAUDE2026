@@ -25,6 +25,9 @@ import {
   reenviarAltaAction,
   type ResultadoEnvioAlta,
 } from "./alta-actions";
+import { NuevoEnvioPrueba } from "./envio-prueba-distancia";
+import { CorregirAltaFirmada } from "./corregir-alta-firmada";
+import type { DatosEnvioPrueba } from "./alta-lecturas-servidor";
 import { copiarEnlaceFirmaRemotaAction } from "@/modules/contracts/remote-sign-actions";
 import { FORMAS_PAGO_ALTA, type FiltroEnvios, type FormaPagoAlta } from "./alta";
 import type { EnvioAltaVista } from "./alta-lecturas-servidor";
@@ -59,24 +62,35 @@ function hora(iso: string): string {
   });
 }
 
+export type Prerrelleno = { email: string; nombre: string; telefono: string; tipo: "individual" | "company" | null };
+
 export function EnvioDistancia({
   productos,
   diasValidez,
   envios,
   verInicial,
+  prueba,
+  puedeAgendarPrueba,
 }: {
   productos: ProductoTarifa[];
   diasValidez: number;
   envios: EnvioAltaVista[];
   verInicial: "nuevo" | "envios";
+  /** null = sin pruebas gratuitas a distancia (no se pudo leer el catálogo de pruebas). */
+  prueba: DatosEnvioPrueba | null;
+  puedeAgendarPrueba: boolean;
 }) {
   const [ver, setVer] = useState<"nuevo" | "envios">(verInicial);
+  const [modalidad, setModalidad] = useState<"alquiler" | "prueba">("alquiler");
+  // Tras anular un alta firmada para volver a enviarla: el nuevo envío sale relleno.
+  const [prerrelleno, setPrerrelleno] = useState<{ datos: Prerrelleno; n: number } | null>(null);
   return (
     <div className="mx-auto w-full max-w-2xl space-y-4 px-4 pb-28 pt-4">
       <div>
         <h1 className="text-xl font-bold text-foreground">Enviar para firmar a distancia</h1>
         <p className="text-sm text-muted-foreground">
-          El cliente recibe un enlace, rellena sus datos y firma. Solo alquileres. La oficina confirma el alta.
+          El cliente recibe un enlace, rellena sus datos y firma el alquiler o acepta la prueba gratuita. La oficina
+          confirma el alta.
         </p>
       </div>
       <div role="tablist" className="grid grid-cols-2 gap-2 rounded-xl bg-muted p-1">
@@ -102,9 +116,58 @@ export function EnvioDistancia({
         ))}
       </div>
       {ver === "nuevo" ? (
-        <NuevoEnvio productos={productos} diasValidez={diasValidez} onVerEnvios={() => setVer("envios")} />
+        <>
+          {prueba && (
+            <div role="radiogroup" aria-label="Qué envías" className="grid grid-cols-2 gap-2">
+              {(
+                [
+                  ["alquiler", "Alquiler"],
+                  ["prueba", "Prueba gratuita"],
+                ] as const
+              ).map(([v, t]) => (
+                <button
+                  key={v}
+                  type="button"
+                  role="radio"
+                  aria-checked={modalidad === v}
+                  onClick={() => setModalidad(v)}
+                  className={cn(
+                    "min-h-12 rounded-xl border text-sm font-semibold",
+                    modalidad === v ? "border-primary bg-primary/10 ring-1 ring-primary" : "border-border bg-background",
+                  )}
+                >
+                  {t}
+                </button>
+              ))}
+            </div>
+          )}
+          {modalidad === "prueba" && prueba ? (
+            <NuevoEnvioPrueba
+              key={`p-${prerrelleno?.n ?? 0}`}
+              datos={prueba}
+              puedeAgendar={puedeAgendarPrueba}
+              inicial={prerrelleno?.datos ?? null}
+              onVerEnvios={() => setVer("envios")}
+            />
+          ) : (
+            <NuevoEnvio
+              key={`a-${prerrelleno?.n ?? 0}`}
+              productos={productos}
+              diasValidez={diasValidez}
+              inicial={prerrelleno?.datos ?? null}
+              onVerEnvios={() => setVer("envios")}
+            />
+          )}
+        </>
       ) : (
-        <MisEnvios envios={envios} />
+        <MisEnvios
+          envios={envios}
+          onReenviar={(e) => {
+            setPrerrelleno((x) => ({ datos: e, n: (x?.n ?? 0) + 1 }));
+            setVer("nuevo");
+          }}
+          onModalidad={setModalidad}
+        />
       )}
     </div>
   );
@@ -122,18 +185,20 @@ function Tarjeta({ titulo, children }: { titulo: string; children: React.ReactNo
 function NuevoEnvio({
   productos,
   diasValidez,
+  inicial,
   onVerEnvios,
 }: {
   productos: ProductoTarifa[];
   diasValidez: number;
+  inicial: Prerrelleno | null;
   onVerEnvios: () => void;
 }) {
   const router = useRouter();
   const [paso, setPaso] = useState(0);
-  const [email, setEmail] = useState("");
-  const [nombre, setNombre] = useState("");
-  const [telefono, setTelefono] = useState("");
-  const [tipo, setTipo] = useState<"individual" | "company" | null>(null);
+  const [email, setEmail] = useState(inicial?.email ?? "");
+  const [nombre, setNombre] = useState(inicial?.nombre ?? "");
+  const [telefono, setTelefono] = useState(inicial?.telefono ?? "");
+  const [tipo, setTipo] = useState<"individual" | "company" | null>(inicial?.tipo ?? null);
   const [existentes, setExistentes] = useState<Array<{ entidad: string; nombre: string; visible: boolean; comercial: string | null }>>([]);
   const rentings = useMemo(() => duracionesRenting(productos), [productos]);
   const [estado, setEstado] = useState<EstadoTarifas>(() => ({
@@ -524,7 +589,15 @@ const FILTROS: Array<[FiltroEnvios, string]> = [
   ["cerrados", "Cerrados"],
 ];
 
-function MisEnvios({ envios }: { envios: EnvioAltaVista[] }) {
+function MisEnvios({
+  envios,
+  onReenviar,
+  onModalidad,
+}: {
+  envios: EnvioAltaVista[];
+  onReenviar: (p: Prerrelleno) => void;
+  onModalidad: (m: "alquiler" | "prueba") => void;
+}) {
   const [filtro, setFiltro] = useState<FiltroEnvios>("pendientes");
   const lista = envios.filter((e) => e.grupo === filtro);
   return (
@@ -551,16 +624,29 @@ function MisEnvios({ envios }: { envios: EnvioAltaVista[] }) {
           No hay envíos aquí.
         </p>
       ) : (
-        lista.map((e) => <TarjetaEnvio key={e.id} envio={e} />)
+        lista.map((e) => (
+          <TarjetaEnvio
+            key={e.id}
+            envio={e}
+            onReenviar={(p) => {
+              onModalidad(e.modalidad);
+              onReenviar(p);
+            }}
+          />
+        ))
       )}
     </div>
   );
 }
 
-function TarjetaEnvio({ envio }: { envio: EnvioAltaVista }) {
+function TarjetaEnvio({ envio, onReenviar }: { envio: EnvioAltaVista; onReenviar: (p: Prerrelleno) => void }) {
   const router = useRouter();
   const [abierta, setAbierta] = useState(false);
   const [anulando, setAnulando] = useState(false);
+  const [corrigiendo, setCorrigiendo] = useState(false);
+  // Firmada y sin decidir la oficina: se puede corregir o anular (Mario 2026-12-05).
+  const firmadaSinDecidir = envio.estado === "firmado";
+  const esPrueba = envio.modalidad === "prueba";
   const [motivo, setMotivo] = useState("");
   const [mensaje, setMensaje] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
@@ -591,7 +677,7 @@ function TarjetaEnvio({ envio }: { envio: EnvioAltaVista }) {
       }
     });
   }
-  function anular() {
+  function anular(yReenviar: boolean) {
     setMensaje(null);
     startTransition(async () => {
       const r = await anularAltaAction({ sobre_id: envio.id, motivo });
@@ -599,6 +685,14 @@ function TarjetaEnvio({ envio }: { envio: EnvioAltaVista }) {
       if (r.ok) {
         setAnulando(false);
         router.refresh();
+        if (yReenviar) {
+          onReenviar({
+            email: envio.signer_email,
+            nombre: envio.signer_name ?? "",
+            telefono: "",
+            tipo: null,
+          });
+        }
       }
     });
   }
@@ -613,8 +707,10 @@ function TarjetaEnvio({ envio }: { envio: EnvioAltaVista }) {
           <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs font-semibold">{envio.etiqueta}</span>
         </div>
         <p className="mt-1 text-sm text-muted-foreground">
-          Alquiler {envio.condiciones ? `· ${EUR.format(envio.condiciones.cuota_total_cents / 100)}/mes` : ""} ·{" "}
-          {hace(envio.sent_at)}
+          {esPrueba
+            ? `Prueba gratuita${envio.prueba ? ` · ${envio.prueba.duracion_dias} días` : ""}`
+            : `Alquiler ${envio.condiciones ? `· ${EUR.format(envio.condiciones.cuota_total_cents / 100)}/mes` : ""}`}{" "}
+          · {hace(envio.sent_at)}
           {ultimo ? ` · ${ultimo.etiqueta.toLowerCase()}` : ""}
         </p>
         {envio.comercial && <p className="text-xs text-muted-foreground">Envió: {envio.comercial}</p>}
@@ -650,11 +746,27 @@ function TarjetaEnvio({ envio }: { envio: EnvioAltaVista }) {
                 <Copy aria-hidden className="h-4 w-4" /> Copiar enlace
               </button>
             )}
-            {pendiente && (
+            {firmadaSinDecidir && (
               <button
                 type="button"
                 disabled={pending}
-                onClick={() => setAnulando((x) => !x)}
+                onClick={() => {
+                  setCorrigiendo((x) => !x);
+                  setAnulando(false);
+                }}
+                className={`${BOTON} border border-border bg-background text-sm`}
+              >
+                Corregir datos
+              </button>
+            )}
+            {(pendiente || firmadaSinDecidir) && (
+              <button
+                type="button"
+                disabled={pending}
+                onClick={() => {
+                  setAnulando((x) => !x);
+                  setCorrigiendo(false);
+                }}
                 className={`${BOTON} border border-destructive/40 bg-background text-sm text-destructive`}
               >
                 Anular
@@ -665,9 +777,44 @@ function TarjetaEnvio({ envio }: { envio: EnvioAltaVista }) {
                 Ver contrato firmado
               </Link>
             )}
+            {esPrueba && envio.signed_at && (
+              <a
+                href={`/api/pdf/firma-remota/${envio.id}`}
+                target="_blank"
+                rel="noopener"
+                className={`${BOTON} border border-border bg-background text-sm`}
+              >
+                Condiciones aceptadas (PDF)
+              </a>
+            )}
+            {envio.free_trial_id && (
+              <Link href={`/pruebas-gratuitas/${envio.free_trial_id}` as never} className={`${BOTON} border border-border bg-background text-sm`}>
+                Ver la prueba
+              </Link>
+            )}
           </div>
+          {corrigiendo && (
+            <CorregirAltaFirmada
+              sobreId={envio.id}
+              onHecho={() => {
+                setCorrigiendo(false);
+                router.refresh();
+              }}
+              onAnularParaReenviar={(motivoAuto) => {
+                setCorrigiendo(false);
+                setAnulando(true);
+                setMotivo(motivoAuto);
+              }}
+            />
+          )}
           {anulando && (
             <div className="space-y-2">
+              {firmadaSinDecidir && (
+                <p className="text-sm text-muted-foreground">
+                  El cliente ya {esPrueba ? "aceptó" : "firmó"}: se cancela {esPrueba ? "el alta" : "el contrato"} y su ficha
+                  nueva se da de baja. El PDF {esPrueba ? "aceptado" : "firmado"} se conserva.
+                </p>
+              )}
               <label htmlFor={`motivo-${envio.id}`} className="block text-sm font-semibold">
                 Motivo de la anulación
               </label>
@@ -675,11 +822,21 @@ function TarjetaEnvio({ envio }: { envio: EnvioAltaVista }) {
               <button
                 type="button"
                 disabled={pending || motivo.trim().length < 3}
-                onClick={anular}
+                onClick={() => anular(false)}
                 className={`${BOTON} w-full bg-destructive text-destructive-foreground`}
               >
                 Anular el envío
               </button>
+              {firmadaSinDecidir && (
+                <button
+                  type="button"
+                  disabled={pending || motivo.trim().length < 3}
+                  onClick={() => anular(true)}
+                  className={`${BOTON} w-full border border-border bg-background`}
+                >
+                  <Send aria-hidden className="h-4 w-4" /> Anular y preparar un envío nuevo
+                </button>
+              )}
             </div>
           )}
           {mensaje && <p className="break-all text-sm text-foreground">{mensaje}</p>}

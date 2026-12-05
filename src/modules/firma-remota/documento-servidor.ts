@@ -2,7 +2,7 @@ import "server-only";
 
 import { registrarEventoFirma, registrarEventoFirmaSeguro, leerEventosFirma } from "./eventos-servidor";
 import { CASILLA_ACEPTO, sha256Hex, describirDispositivo, MOTIVO_GEO, type GeoEstado } from "./nucleo";
-import { CASILLA_SOLICITUD_EXPRESA } from "./textos";
+import { CASILLA_CONFORME_PRUEBA, CASILLA_PRIVACIDAD_PRUEBA, CASILLA_SOLICITUD_EXPRESA } from "./textos";
 import type { Sobre } from "./sesion-servidor";
 
 /**
@@ -54,7 +54,15 @@ export async function leerDocumentoCongelado(
 
 async function guardarFichero(
   admin: Admin,
-  a: { companyId: string; contractId: string; ruta: string; bytes: Uint8Array; kind: string; filename: string },
+  a: {
+    companyId: string;
+    /** Contrato; en la prueba gratuita a distancia (sin contrato), el cliente. */
+    sujeto: { tipo: "contract" | "customer"; id: string };
+    ruta: string;
+    bytes: Uint8Array;
+    kind: string;
+    filename: string;
+  },
 ): Promise<{ documentId: string; bytes: Uint8Array }> {
   let bytes = a.bytes;
   const { error: upErr } = await admin.storage
@@ -78,8 +86,8 @@ async function guardarFichero(
     .from("documents")
     .insert({
       company_id: a.companyId,
-      subject_type: "contract",
-      subject_id: a.contractId,
+      subject_type: a.sujeto.tipo,
+      subject_id: a.sujeto.id,
       kind: a.kind,
       filename: a.filename,
       storage_bucket: BUCKET_FIRMA,
@@ -111,19 +119,34 @@ export async function documentoPresentado(
     return { bytes, sha256: sobre.documento_presentado_sha256 ?? sha256Hex(bytes), documentId: sobre.documento_presentado_id };
   }
 
-  // Alta a distancia: el contrato existe solo cuando el cliente ha rellenado sus datos.
+  // Alta a distancia: el contrato existe solo cuando el cliente ha rellenado
+  // sus datos. En la PRUEBA GRATUITA a distancia no hay contrato: se presentan
+  // las condiciones de la prueba (Mario 2026-12-05).
   const contractId = sobre.contract_id;
-  if (!contractId) throw new Error("Este envío todavía no tiene contrato");
-  const { generateContractPdfForCompany } = await import("@/modules/contracts/pdf-generator");
-  const generado = await generateContractPdfForCompany(contractId, sobre.company_id);
+  const prueba = contractId ? null : await datosPruebaDelSobre(admin, sobre);
+  if (!contractId && !prueba) throw new Error("Este envío todavía no tiene contrato");
+  let generado: Uint8Array;
+  if (prueba) {
+    const { generarPdfPruebaRemota } = await import("./documento-prueba-servidor");
+    generado = await generarPdfPruebaRemota(admin, {
+      companyId: sobre.company_id,
+      codigo: sobre.codigo,
+      customerId: prueba.customerId,
+      direccionId: prueba.direccionId,
+      condiciones: prueba.condiciones,
+    });
+  } else {
+    const { generateContractPdfForCompany } = await import("@/modules/contracts/pdf-generator");
+    generado = await generateContractPdfForCompany(contractId!, sobre.company_id);
+  }
   const ruta = `${sobre.company_id}/${sobre.id}/presentado-${Date.now()}.pdf`;
   const { documentId, bytes } = await guardarFichero(admin, {
     companyId: sobre.company_id,
-    contractId,
+    sujeto: prueba ? { tipo: "customer", id: prueba.customerId } : { tipo: "contract", id: contractId! },
     ruta,
     bytes: generado,
-    kind: "contract.presented_pdf",
-    filename: `contrato-presentado-${sobre.codigo ?? sobre.id}.pdf`,
+    kind: prueba ? "free_trial.presented_pdf" : "contract.presented_pdf",
+    filename: prueba ? `prueba-presentada-${sobre.codigo ?? sobre.id}.pdf` : `contrato-presentado-${sobre.codigo ?? sobre.id}.pdf`,
   });
   const sha256 = sha256Hex(bytes);
 
@@ -165,16 +188,40 @@ export async function documentoPresentado(
     tipo: "documento_congelado",
     actor: "sistema",
     // El generador del contrato añade SIEMPRE la información y el formulario
-    // de desistimiento (P9): queda constancia de que se presentaron.
-    datos: { sha256, document_id: documentId, paginas, desistimiento_incluido: true },
+    // de desistimiento (P9): queda constancia de que se presentaron. La prueba
+    // gratuita no tiene coste ni contrato: sin desistimiento.
+    datos: prueba
+      ? { sha256, document_id: documentId, paginas, prueba_gratuita: true }
+      : { sha256, document_id: documentId, paginas, desistimiento_incluido: true },
   });
   return { bytes, sha256, documentId };
+}
+
+/**
+ * Prueba gratuita a distancia: cliente, dirección y condiciones del sobre.
+ * null si el sobre no es un alta de prueba o aún no tiene los datos del cliente.
+ */
+async function datosPruebaDelSobre(
+  admin: Admin,
+  sobre: { id: string; company_id: string },
+): Promise<{ customerId: string; direccionId: string | null; condiciones: unknown } | null> {
+  const { data } = await admin
+    .from("contract_remote_signatures")
+    .select("tipo, customer_id, direccion_id, condiciones_snapshot")
+    .eq("id", sobre.id)
+    .eq("company_id", sobre.company_id)
+    .maybeSingle();
+  const f = data as { tipo: string | null; customer_id: string | null; direccion_id: string | null; condiciones_snapshot: unknown } | null;
+  const { esCondicionesPrueba } = await import("./alta");
+  if (!f || f.tipo !== "alta" || !f.customer_id || !esCondicionesPrueba(f.condiciones_snapshot)) return null;
+  return { customerId: f.customer_id, direccionId: f.direccion_id, condiciones: f.condiciones_snapshot };
 }
 
 interface SobreFirmado {
   id: string;
   company_id: string;
-  contract_id: string;
+  /** null en la prueba gratuita a distancia. */
+  contract_id: string | null;
   codigo: string | null;
   signer_email: string;
   signer_name: string | null;
@@ -201,7 +248,7 @@ interface SobreFirmado {
 function detalleEvento(tipo: string, datos: Record<string, unknown>, ip: string | null): string | null {
   if (tipo === "otp_enviado" && typeof datos.destino === "string") return `a ${datos.destino}`;
   if (tipo === "documento_congelado" && typeof datos.sha256 === "string") return `SHA-256 ${datos.sha256.slice(0, 16)}…`;
-  if (tipo === "firmado") return ip ? `IP ${ip}` : null;
+  if (tipo === "firmado" || tipo === "conforme") return ip ? `IP ${ip}` : null;
   if (tipo === "ubicacion_no_disponible" && typeof datos.motivo === "string") return datos.motivo;
   if (tipo === "casilla_aceptada" && typeof datos.clave === "string") return `${datos.clave} v${String(datos.version ?? "")}`;
   if (tipo === "solicitud_expresa") return datos.solicitada === true ? "Solicitada" : "No solicitada";
@@ -231,7 +278,10 @@ export async function sellarSobre(
   const s = data as SobreFirmado;
   if (!s.signed_at) return { ok: false, error: "El sobre no está firmado" };
   if (s.documento_final_id) return { ok: true, sha256: null, yaSellado: true };
-  if (!s.documento_presentado_id || !s.signature_data_url) {
+  // Prueba gratuita a distancia: conformidad con casilla, sin firma dibujada.
+  const prueba = s.contract_id ? null : await datosPruebaDelSobre(admin, s);
+  if (!s.contract_id && !prueba) return { ok: false, error: "El sobre no tiene contrato" };
+  if (!s.documento_presentado_id || (!prueba && !s.signature_data_url)) {
     return { ok: false, error: "Falta el documento presentado o la firma" };
   }
 
@@ -241,7 +291,9 @@ export async function sellarSobre(
 
     const [{ data: cs }, { data: contrato }, eventos] = await Promise.all([
       admin.from("company_settings").select("fiscal_legal_name, fiscal_tax_id").eq("company_id", companyId).maybeSingle(),
-      admin.from("contracts").select("reference_code").eq("id", s.contract_id).eq("company_id", companyId).maybeSingle(),
+      s.contract_id
+        ? admin.from("contracts").select("reference_code").eq("id", s.contract_id).eq("company_id", companyId).maybeSingle()
+        : Promise.resolve({ data: null }),
       leerEventosFirma(admin, companyId, s.id),
     ]);
     const { data: comp } = await admin.from("companies").select("name").eq("id", companyId).maybeSingle();
@@ -257,7 +309,9 @@ export async function sellarSobre(
     }
     const empresaNombre =
       (cs as { fiscal_legal_name: string | null } | null)?.fiscal_legal_name || (comp as { name: string } | null)?.name || "—";
-    const contratoRef = (contrato as { reference_code: string | null } | null)?.reference_code ?? s.contract_id.slice(0, 8);
+    const contratoRef = prueba
+      ? `Prueba gratuita ${s.codigo ?? s.id.slice(0, 8)}`
+      : ((contrato as { reference_code: string | null } | null)?.reference_code ?? s.contract_id!.slice(0, 8));
     const ultimo = eventos[eventos.length - 1];
     if (!ultimo) throw new Error("La pista de auditoría está vacía");
     const firmanteNombre = s.firmante?.nombre || s.signer_name || s.signer_email;
@@ -274,15 +328,17 @@ export async function sellarSobre(
     const urlVerificacion = s.codigo ? `${siteBaseUrl()}/verificar/${s.codigo}` : null;
 
     const { montarDocumentoFinal } = await import("./certificado-pdf");
+    const evConforme = eventos.find((e) => e.tipo === "conforme");
     const { bytes: finalGenerado, paginas } = await montarDocumentoFinal(presentado, {
       codigo: s.codigo ?? s.id.slice(0, 8),
       contratoRef,
+      tipoDocumento: prueba ? "prueba" : "contrato",
       empresa: { nombre: empresaNombre, cif: (cs as { fiscal_tax_id: string | null } | null)?.fiscal_tax_id ?? null },
       comercial,
       documentoPresentadoSha256: h0,
       firmante: { nombre: firmanteNombre, documento: s.firmante?.documento ?? null, email: s.signer_email },
       firmaPng: s.signature_data_url,
-      firmaSha256: sha256Hex(s.signature_data_url),
+      firmaSha256: s.signature_data_url ? sha256Hex(s.signature_data_url) : null,
       firmadoAt: s.signed_at,
       dispositivo: s.dispositivo ?? describirDispositivo(s.signer_user_agent),
       userAgent: s.signer_user_agent,
@@ -297,15 +353,20 @@ export async function sellarSobre(
         leida_at: s.geo_leida_at,
         motivo: s.geo_motivo ?? (geoEstado === "obtenida" ? null : MOTIVO_GEO[geoEstado]),
       },
-      casillas: [
+      casillas: prueba
+        ? [
+            { texto: CASILLA_CONFORME_PRUEBA.texto, version: CASILLA_CONFORME_PRUEBA.version, aceptada: !!evConforme },
+            { texto: CASILLA_PRIVACIDAD_PRUEBA.texto, version: CASILLA_PRIVACIDAD_PRUEBA.version },
+          ]
+        : [
         { texto: CASILLA_ACEPTO.texto, version: CASILLA_ACEPTO.version },
         ...(solicitudExpresa == null
           ? []
           : [{ texto: CASILLA_SOLICITUD_EXPRESA.texto, version: CASILLA_SOLICITUD_EXPRESA.version, aceptada: solicitudExpresa }]),
-      ],
+          ],
       urlVerificacion,
       tsaNombre: tsaConfigurada()?.nombre ?? null,
-      desistimientoIncluido,
+      desistimientoIncluido: prueba ? false : desistimientoIncluido,
       cronologia: eventos.map((e) => ({
         ocurrido_at: e.ocurrido_at,
         tipo: e.tipo,
@@ -316,13 +377,13 @@ export async function sellarSobre(
 
     const { documentId, bytes } = await guardarFichero(admin, {
       companyId,
-      contractId: s.contract_id,
+      sujeto: prueba ? { tipo: "customer", id: prueba.customerId } : { tipo: "contract", id: s.contract_id! },
       // Ruta única por intento: si dos procesos sellan a la vez, solo uno gana
       // abajo (update condicional) y el otro retira su fichero.
       ruta: `${companyId}/${s.id}/final-${Date.now()}.pdf`,
       bytes: finalGenerado,
-      kind: "contract.signed_pdf",
-      filename: `contrato-${contratoRef}-firmado.pdf`,
+      kind: prueba ? "free_trial.accepted_pdf" : "contract.signed_pdf",
+      filename: prueba ? `prueba-${s.codigo ?? s.id.slice(0, 8)}-conformidad.pdf` : `contrato-${contratoRef}-firmado.pdf`,
     });
     const h1 = sha256Hex(bytes);
 
@@ -340,12 +401,14 @@ export async function sellarSobre(
     }
 
     // El contrato firmado se sirve desde este fichero a partir de ahora.
-    const { error: cErr } = await admin
-      .from("contracts")
-      .update({ pdf_document_id: documentId })
-      .eq("id", s.contract_id)
-      .eq("company_id", companyId);
-    if (cErr) console.error("[firma-remota] enlazar pdf_document_id:", cErr.message);
+    if (s.contract_id) {
+      const { error: cErr } = await admin
+        .from("contracts")
+        .update({ pdf_document_id: documentId })
+        .eq("id", s.contract_id)
+        .eq("company_id", companyId);
+      if (cErr) console.error("[firma-remota] enlazar pdf_document_id:", cErr.message);
+    }
 
     await registrarEventoFirma(admin, {
       companyId,
@@ -366,7 +429,8 @@ export async function sellarSobre(
       firmante: { email: s.signer_email, nombre: firmanteNombre },
       comercialUserId: s.sent_by_user_id,
       urlVerificacion,
-      solicitudExpresa,
+      solicitudExpresa: prueba ? null : solicitudExpresa,
+      prueba: !!prueba,
     });
     await registrarEventoFirmaSeguro(admin, {
       companyId,

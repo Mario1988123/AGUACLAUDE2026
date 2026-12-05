@@ -31,8 +31,9 @@ export function BandejaAltas({ altas }: { altas: AltaPorConfirmar[] }) {
       <div>
         <h1 className="text-xl font-bold text-foreground">Altas por confirmar</h1>
         <p className="text-sm text-muted-foreground">
-          Clientes que han rellenado sus datos y firmado a distancia. Al confirmar se reserva el stock, se crea la
-          instalación por agendar y se apuntan cartera y puntos; el lead del envío desaparece.
+          Clientes que han rellenado sus datos y firmado a distancia. Al confirmar un alquiler se reserva el stock, se
+          crea la instalación por agendar y se apuntan cartera y puntos; al confirmar una prueba gratuita se crea la
+          prueba por agendar. El lead del envío desaparece.
         </p>
       </div>
       {altas.length === 0 ? (
@@ -54,6 +55,7 @@ function TarjetaAlta({ alta }: { alta: AltaPorConfirmar }) {
   const [fotos, setFotos] = useState<Array<{ cara: string; dataUrl: string }> | null>(null);
   const [pending, startTransition] = useTransition();
   const importantes = alta.avisos.filter((x) => x.importante);
+  const esPrueba = alta.modalidad === "prueba";
 
   function confirmar() {
     setMensaje(null);
@@ -89,10 +91,16 @@ function TarjetaAlta({ alta }: { alta: AltaPorConfirmar }) {
             {alta.comercial ? ` · envió ${alta.comercial}` : ""}
           </p>
         </div>
-        {alta.contrato?.cuota_cents != null && (
-          <span className="shrink-0 rounded-full bg-muted px-3 py-1 text-sm font-semibold">
-            {EUR.format(alta.contrato.cuota_cents / 100)}/mes
+        {esPrueba ? (
+          <span className="shrink-0 rounded-full bg-amber-100 px-3 py-1 text-sm font-semibold text-amber-900">
+            Prueba gratuita{alta.prueba ? ` · ${alta.prueba.duracion_dias} días` : ""}
           </span>
+        ) : (
+          alta.contrato?.cuota_cents != null && (
+            <span className="shrink-0 rounded-full bg-muted px-3 py-1 text-sm font-semibold">
+              {EUR.format(alta.contrato.cuota_cents / 100)}/mes
+            </span>
+          )
         )}
       </header>
 
@@ -135,16 +143,28 @@ function TarjetaAlta({ alta }: { alta: AltaPorConfirmar }) {
             <Fila k="Teléfono" v={alta.cliente?.telefono} />
             <Fila k="Correo" v={alta.cliente?.email ?? alta.signer_email} />
             <Fila k="Instalación" v={alta.cliente?.direccion} />
-            <Fila
-              k="IBAN"
-              v={alta.cliente?.iban_pendiente ? "Pendiente (ES00)" : alta.cliente?.iban_final ? `•••• ${alta.cliente.iban_final}` : null}
-            />
-            <Fila k="Firmó" v={[alta.firmante.nombre, alta.firmante.documento, alta.firmante.cargo].filter(Boolean).join(" · ")} />
-            <Fila k="Contrato" v={alta.contrato ? `${alta.contrato.referencia ?? ""} · ${alta.contrato.meses ?? "—"} meses` : null} />
-            <Fila
-              k="Pago"
-              v={alta.condiciones ? (alta.condiciones.forma_pago === "direct_debit" ? "Domiciliación" : "Transferencia") : null}
-            />
+            {esPrueba ? (
+              <>
+                <Fila k="Aceptó" v={[alta.firmante.nombre, alta.firmante.documento, alta.firmante.cargo].filter(Boolean).join(" · ")} />
+                <Fila
+                  k="Equipos"
+                  v={alta.prueba?.lineas.map((l) => `${l.cantidad > 1 ? `${l.cantidad} × ` : ""}${l.nombre}`).join(", ")}
+                />
+              </>
+            ) : (
+              <>
+                <Fila
+                  k="IBAN"
+                  v={alta.cliente?.iban_pendiente ? "Pendiente (ES00)" : alta.cliente?.iban_final ? `•••• ${alta.cliente.iban_final}` : null}
+                />
+                <Fila k="Firmó" v={[alta.firmante.nombre, alta.firmante.documento, alta.firmante.cargo].filter(Boolean).join(" · ")} />
+                <Fila k="Contrato" v={alta.contrato ? `${alta.contrato.referencia ?? ""} · ${alta.contrato.meses ?? "—"} meses` : null} />
+                <Fila
+                  k="Pago"
+                  v={alta.condiciones ? (alta.condiciones.forma_pago === "direct_debit" ? "Domiciliación" : "Transferencia") : null}
+                />
+              </>
+            )}
           </dl>
         </section>
         <section>
@@ -164,6 +184,16 @@ function TarjetaAlta({ alta }: { alta: AltaPorConfirmar }) {
               >
                 <FileText aria-hidden className="h-4 w-4" /> Contrato y certificado
               </Link>
+            )}
+            {esPrueba && alta.tiene_final && (
+              <a
+                href={`/api/pdf/firma-remota/${alta.id}`}
+                target="_blank"
+                rel="noopener"
+                className="flex min-h-11 items-center gap-2 rounded-xl border border-border px-3 text-sm font-semibold"
+              >
+                <FileText aria-hidden className="h-4 w-4" /> Condiciones y certificado
+              </a>
             )}
             {alta.pide_dni && (
               <button
@@ -200,7 +230,8 @@ function TarjetaAlta({ alta }: { alta: AltaPorConfirmar }) {
             className="h-12 w-full rounded-xl border border-border bg-background px-3 text-base"
           />
           <p className="text-xs text-muted-foreground">
-            El contrato se cancela; el PDF firmado y su certificado se conservan como prueba.
+            {esPrueba ? "No se crea la prueba" : "El contrato se cancela"}; el PDF firmado y su certificado se conservan
+            como prueba. El lead del envío queda bloqueado hasta que administración o dirección lo desbloquee o lo borre.
           </p>
         </div>
       )}
@@ -233,7 +264,7 @@ function TarjetaAlta({ alta }: { alta: AltaPorConfirmar }) {
               Rechazar
             </button>
             <button type="button" onClick={confirmar} disabled={pending} className={`${BOTON} bg-primary text-primary-foreground`}>
-              <CheckCircle2 aria-hidden className="h-5 w-5" /> {pending ? "Confirmando…" : "Confirmar alta"}
+              <CheckCircle2 aria-hidden className="h-5 w-5" /> {pending ? "Confirmando…" : esPrueba ? "Confirmar y crear prueba" : "Confirmar alta"}
             </button>
           </>
         )}

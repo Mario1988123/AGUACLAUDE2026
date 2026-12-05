@@ -18,7 +18,7 @@ function fakeDb() {
       const c: Consulta = { tabla, ops: [] };
       consultas.push(c);
       const cadena: Record<string, unknown> = {};
-      for (const m of ["select", "insert", "update", "delete", "eq", "is", "in", "not", "neq", "order", "limit", "gte", "lte"]) {
+      for (const m of ["select", "insert", "update", "delete", "eq", "is", "in", "not", "neq", "order", "limit", "gte", "lte", "gt", "contains", "range"]) {
         cadena[m] = (...args: unknown[]) => {
           c.ops.push({ metodo: m, args });
           return cadena;
@@ -193,7 +193,7 @@ describe("confirmación de la oficina", () => {
     expect(runPostSignSideEffects).not.toHaveBeenCalled();
   });
 
-  it("rechazar: cancela el contrato, NO lanza efectos y el lead se queda", async () => {
+  it("rechazar: cancela el contrato, NO lanza efectos y el lead se queda, BLOQUEADO", async () => {
     resolverAlta(SOBRE_FIRMADO);
     const { rechazarAltaNucleo } = await import("./alta-servidor");
     const r = await rechazarAltaNucleo(fakeDb(), { companyId: "co-1", sobreId: "s-1", usuarioId: "adm-1", motivo: "DNI de otra persona" });
@@ -203,8 +203,296 @@ describe("confirmación de la oficina", () => {
       expect.objectContaining({ status: "cancelled", confirmacion_estado: "rechazado" }),
     );
     expect(updatesDe("customers")).toContainEqual({ alta_remota_estado: "rechazado" });
-    expect(updatesDe("leads")).toHaveLength(0);
+    // Mario 2026-12-05: el lead no se borra ni se convierte, queda bloqueado.
+    const leads = updatesDe("leads");
+    expect(leads).toHaveLength(1);
+    expect(leads[0]).toMatchObject({ bloqueado_por: "adm-1", bloqueado_motivo: "Alta a distancia rechazada: DNI de otra persona" });
+    expect(leads[0]!.bloqueado_at).toBeTruthy();
+    expect(leads[0]).not.toHaveProperty("deleted_at");
     // El documento firmado y sus evidencias se conservan: nada se borra.
     expect(consultas.some((c) => c.ops.some((o) => o.metodo === "delete"))).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Mario 2026-12-05 (segunda tanda)
+// ---------------------------------------------------------------------------
+const crearContratoDesdePropuestaNucleo = vi.fn(async () => ({ contractId: "ct-x" }));
+vi.mock("@/modules/contracts/crear-desde-propuesta-nucleo", () => ({
+  crearContratoDesdePropuestaNucleo: (...a: unknown[]) => crearContratoDesdePropuestaNucleo(...(a as [])),
+}));
+vi.mock("@/shared/lib/dedupe/buscar", () => ({ buscarDuplicados: async () => [] }));
+vi.mock("@/modules/mailing/encryption", () => ({ encryptSecret: () => "cifrado", decryptSecret: () => "{}" }));
+vi.mock("@/modules/leads/dueno-cliente", () => ({ resolverDuenoCliente: async () => "com-1" }));
+
+const COND_PRUEBA = {
+  plan: "free_trial",
+  lineas: [{ product_id: "pr-osmo", nombre: "Ósmosis Basic", cantidad: 2 }],
+  duracion_dias: 10,
+  condiciones_texto: "CONDICIONES",
+  disponibilidad: null,
+  notas: null,
+  nombre_previsto: null,
+  telefono_previsto: null,
+  party_kind_previsto: null,
+};
+
+const SOBRE_PRUEBA_FIRMADO = {
+  ...SOBRE_FIRMADO,
+  contract_id: null,
+  proposal_id: null,
+  direccion_id: "dir-1",
+  free_trial_id: null,
+  condiciones_snapshot: COND_PRUEBA,
+};
+
+function insertsDe(tabla: string): unknown[] {
+  return consultas
+    .filter((c) => c.tabla === tabla)
+    .flatMap((c) => c.ops.filter((o) => o.metodo === "insert").map((o) => o.args[0]));
+}
+
+describe("prueba gratuita a distancia", () => {
+  it("«Tus datos» crea cliente y dirección, pero NO propuesta ni contrato", async () => {
+    resolver = (c) => {
+      const esUpdate = c.ops.some((o) => o.metodo === "update");
+      const esInsert = c.ops.some((o) => o.metodo === "insert");
+      if (c.tabla === "contract_remote_signatures") return { data: esUpdate ? [{ id: "s-1" }] : null, error: null };
+      if (c.tabla === "customers" && esInsert) return { data: { id: "cu-nuevo" }, error: null };
+      if (c.tabla === "addresses" && esInsert) return { data: { id: "dir-nueva" }, error: null };
+      return { data: esUpdate ? [{ id: "x" }] : null, error: null };
+    };
+    const { guardarDatosAltaNucleo } = await import("./alta-servidor");
+    const { leerDatosAlta, validarDatosAlta } = await import("./alta");
+    const v = validarDatosAlta(
+      leerDatosAlta({
+        party_kind: "individual",
+        first_name: "Ana",
+        last_name: "Pérez",
+        tax_id: "12345678Z",
+        phone: "612345678",
+        direccion: { street: "Mayor", postal_code: "28001", city: "Madrid", province: "Madrid" },
+      }),
+      { formaPago: null },
+    );
+    if (!v.ok) throw new Error("datos de prueba no válidos");
+    const r = await guardarDatosAltaNucleo(
+      fakeDb(),
+      { ...SOBRE_PRUEBA_FIRMADO, signed_at: null, estado: "verificado", customer_id: null, direccion_id: null, datos_guardados_at: null } as never,
+      v.datos,
+      { ip: "1.2.3.4", userAgent: "test" },
+    );
+    expect(r).toMatchObject({ ok: true, contractId: null });
+    expect(crearContratoDesdePropuestaNucleo).not.toHaveBeenCalled();
+    expect(consultas.some((c) => c.tabla === "proposals")).toBe(false);
+    expect(consultas.some((c) => c.tabla === "contracts")).toBe(false);
+    expect(consultas.some((c) => c.tabla === "customer_bank_accounts")).toBe(false);
+    expect(updatesDe("contract_remote_signatures")).toContainEqual(
+      expect.objectContaining({ customer_id: "cu-nuevo", direccion_id: "dir-nueva", estado: "datos_completos" }),
+    );
+  });
+
+  it("al CONFIRMAR crea la prueba (borrador, a nombre del cliente, del comercial) sin contrato ni efectos", async () => {
+    resolver = (c) => {
+      const esUpdate = c.ops.some((o) => o.metodo === "update");
+      const esInsert = c.ops.some((o) => o.metodo === "insert");
+      if (c.tabla === "contract_remote_signatures" && !esUpdate) return { data: SOBRE_PRUEBA_FIRMADO, error: null };
+      if (c.tabla === "contract_remote_signatures") return { data: [{ id: "s-1" }], error: null };
+      if (c.tabla === "products") return { data: [], error: null }; // ningún producto marcado: valen todos
+      if (c.tabla === "free_trials" && esInsert) return { data: { id: "ft-1" }, error: null };
+      if (c.tabla === "user_profiles") return { data: { full_name: "Luis Comercial" }, error: null };
+      return { data: esUpdate ? [{ id: "x" }] : null, error: null };
+    };
+    const { confirmarAltaNucleo } = await import("./alta-servidor");
+    const r = await confirmarAltaNucleo(fakeDb(), { companyId: "co-1", sobreId: "s-1", usuarioId: "adm-1" });
+    expect(r).toEqual({ ok: true });
+
+    const prueba = insertsDe("free_trials")[0] as Record<string, unknown>;
+    expect(prueba).toMatchObject({
+      company_id: "co-1",
+      customer_id: "cu-1",
+      lead_id: null,
+      installation_address_id: "dir-1",
+      status: "draft",
+      duration_days: 10,
+      created_by: "com-1",
+    });
+    expect(insertsDe("free_trial_items")[0]).toEqual([
+      { free_trial_id: "ft-1", company_id: "co-1", product_id: "pr-osmo", product_name_snapshot: "Ósmosis Basic", quantity: 2 },
+    ]);
+    expect(updatesDe("contract_remote_signatures")).toContainEqual({ free_trial_id: "ft-1" });
+    // Aviso a quien agenda, como al crearla un comercial.
+    expect(notifyByRoles).toHaveBeenCalledWith(
+      "co-1",
+      ["company_admin", "technical_director"],
+      expect.objectContaining({ action_url: "/pruebas-gratuitas/ft-1#agendar" }),
+    );
+    // Sin contrato ni efectos de contrato.
+    expect(consultas.some((c) => c.tabla === "contracts")).toBe(false);
+    expect(runPostSignSideEffects).not.toHaveBeenCalled();
+    // Cliente confirmado y lead mínimo fuera.
+    expect(updatesDe("customers")).toContainEqual({ alta_remota_estado: "confirmado" });
+    expect(updatesDe("leads")[0]).toMatchObject({ status: "converted", converted_to_customer_id: "cu-1" });
+  });
+
+  it("si la prueba no se puede crear, deshace la confirmación y no toca cliente ni lead", async () => {
+    resolver = (c) => {
+      const esUpdate = c.ops.some((o) => o.metodo === "update");
+      const esInsert = c.ops.some((o) => o.metodo === "insert");
+      if (c.tabla === "contract_remote_signatures" && !esUpdate) return { data: SOBRE_PRUEBA_FIRMADO, error: null };
+      if (c.tabla === "contract_remote_signatures") return { data: [{ id: "s-1" }], error: null };
+      if (c.tabla === "products") return { data: [], error: null };
+      if (c.tabla === "free_trials" && esInsert) return { data: null, error: { message: "fallo" } };
+      return { data: esUpdate ? [{ id: "x" }] : null, error: null };
+    };
+    const { confirmarAltaNucleo } = await import("./alta-servidor");
+    const r = await confirmarAltaNucleo(fakeDb(), { companyId: "co-1", sobreId: "s-1", usuarioId: "adm-1" });
+    expect(r.ok).toBe(false);
+    expect(updatesDe("contract_remote_signatures")).toContainEqual({ estado: "firmado", confirmado_at: null, confirmado_por: null });
+    expect(updatesDe("customers")).toHaveLength(0);
+    expect(updatesDe("leads")).toHaveLength(0);
+  });
+
+  it("rechazar una prueba: no crea prueba y bloquea el lead", async () => {
+    resolverAlta(SOBRE_PRUEBA_FIRMADO);
+    const { rechazarAltaNucleo } = await import("./alta-servidor");
+    const r = await rechazarAltaNucleo(fakeDb(), { companyId: "co-1", sobreId: "s-1", usuarioId: "adm-1", motivo: "No es zona" });
+    expect(r).toEqual({ ok: true });
+    expect(insertsDe("free_trials")).toHaveLength(0);
+    expect(updatesDe("leads")[0]).toMatchObject({ bloqueado_por: "adm-1" });
+  });
+});
+
+describe("alta firmada: anular y corregir antes de decidir", () => {
+  it("anular una firmada cancela el contrato y da de baja el cliente de este envío", async () => {
+    resolverAlta(null);
+    const { anularAltaFirmadaNucleo } = await import("./alta-servidor");
+    const r = await anularAltaFirmadaNucleo(fakeDb(), {
+      companyId: "co-1",
+      sobre: SOBRE_FIRMADO as never,
+      usuarioId: "com-1",
+      motivo: "Se equivocó de equipo",
+    });
+    expect(r).toEqual({ ok: true });
+    expect(updatesDe("contract_remote_signatures")[0]).toMatchObject({ estado: "anulado", anulado_por: "com-1" });
+    expect(updatesDe("contracts")).toContainEqual(expect.objectContaining({ status: "cancelled", cancelled_by_user_id: "com-1" }));
+    const baja = consultas.find((c) => c.tabla === "customers" && c.ops.some((o) => o.metodo === "update"))!;
+    expect(filtroEq(baja, "alta_remota_sobre_id")).toBe("s-1");
+    expect((baja.ops.find((o) => o.metodo === "update")!.args[0] as Record<string, unknown>).deleted_at).toBeTruthy();
+    expect(registrarEventoFirmaSeguro).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ tipo: "anulado", datos: { motivo: "Se equivocó de equipo", tras_firma: true } }),
+    );
+    expect(runPostSignSideEffects).not.toHaveBeenCalled();
+    // El documento firmado se conserva.
+    expect(consultas.some((c) => c.ops.some((o) => o.metodo === "delete"))).toBe(false);
+  });
+
+  it("no se anula ni se corrige una vez decidida (confirmada o rechazada)", async () => {
+    resolverAlta(null);
+    const { anularAltaFirmadaNucleo, corregirAltaFirmadaNucleo } = await import("./alta-servidor");
+    for (const decidida of [
+      { ...SOBRE_FIRMADO, estado: "confirmado", confirmado_at: "2026-12-05T10:00:00Z" },
+      { ...SOBRE_FIRMADO, estado: "rechazado", rechazado_at: "2026-12-05T10:00:00Z" },
+    ]) {
+      const a = await anularAltaFirmadaNucleo(fakeDb(), { companyId: "co-1", sobre: decidida as never, usuarioId: "com-1", motivo: "x x x" });
+      expect(a.ok).toBe(false);
+      const c = await corregirAltaFirmadaNucleo(fakeDb(), {
+        sobre: decidida as never,
+        usuarioId: "com-1",
+        usuarioNombre: null,
+        propuesta: {} as never,
+      });
+      expect(c.ok).toBe(false);
+    }
+    expect(consultas.filter((c) => c.ops.some((o) => o.metodo === "update"))).toHaveLength(0);
+  });
+
+  const CLIENTE = {
+    id: "cu-1",
+    party_kind: "individual",
+    first_name: "Ana",
+    last_name: "Pérez",
+    legal_name: null,
+    tax_id: "12345678Z",
+    phone_primary: "+34612345678",
+    alta_remota_sobre_id: "s-1",
+  };
+  const DIRECCION = {
+    id: "dir-1",
+    street_type: "calle",
+    street: "Mayor",
+    street_number: "1",
+    floor: null,
+    door: null,
+    postal_code: "28001",
+    city: "Madrid",
+    province: "Madrid",
+  };
+  function resolverCorreccion(cliente: Record<string, unknown>) {
+    resolver = (c) => {
+      const esUpdate = c.ops.some((o) => o.metodo === "update");
+      if (c.tabla === "customers" && !esUpdate) return { data: cliente, error: null };
+      if (c.tabla === "addresses" && !esUpdate) return { data: DIRECCION, error: null };
+      return { data: esUpdate ? [{ id: "x" }] : null, error: null };
+    };
+  }
+  const propuesta = (cambios: Record<string, unknown>) => ({
+    party_kind: "individual",
+    first_name: "Ana",
+    last_name: "Pérez",
+    legal_name: "",
+    tax_id: "12345678Z",
+    phone: "612345678",
+    iban: "",
+    direccion: { street_type: "calle", street: "Mayor", street_number: "1", floor: "", door: "", postal_code: "28001", city: "Madrid", province: "Madrid" },
+    ...cambios,
+  });
+
+  it("corregir el teléfono: se aplica, queda en la pista y como aviso; el documento no se toca", async () => {
+    resolverCorreccion(CLIENTE);
+    const { corregirAltaFirmadaNucleo } = await import("./alta-servidor");
+    const r = await corregirAltaFirmadaNucleo(fakeDb(), {
+      sobre: SOBRE_FIRMADO as never,
+      usuarioId: "com-1",
+      usuarioNombre: "Luis",
+      propuesta: propuesta({ phone: "698765432" }) as never,
+    });
+    expect(r).toEqual({ ok: true, campos: ["phone"] });
+    expect(updatesDe("customers")).toContainEqual({ phone_primary: "+34698765432" });
+    const avisos = updatesDe("contract_remote_signatures").find((u) => "avisos" in u)?.avisos as Array<{ tipo: string }>;
+    expect(avisos.map((a) => a.tipo)).toContain("correccion");
+    expect(registrarEventoFirmaSeguro).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ tipo: "datos_corregidos", actor: "empresa", actorUserId: "com-1" }),
+    );
+    // Nada de documentos ni de contrato.
+    expect(consultas.some((c) => c.tabla === "documents" || c.tabla === "contracts")).toBe(false);
+  });
+
+  it("corregir el DNI o el IBAN no se aplica: obliga a volver a firmar", async () => {
+    resolverCorreccion(CLIENTE);
+    const { corregirAltaFirmadaNucleo } = await import("./alta-servidor");
+    const r = await corregirAltaFirmadaNucleo(fakeDb(), {
+      sobre: SOBRE_FIRMADO as never,
+      usuarioId: "com-1",
+      usuarioNombre: null,
+      propuesta: propuesta({ tax_id: "87654321X", phone: "698765432" }) as never,
+    });
+    expect(r).toMatchObject({ ok: false, requiere_reenvio: true, campos: ["tax_id"] });
+    expect(consultas.filter((c) => c.ops.some((o) => o.metodo === "update"))).toHaveLength(0);
+  });
+
+  it("una ficha que ya existía antes del envío no se corrige desde aquí", async () => {
+    resolverCorreccion({ ...CLIENTE, alta_remota_sobre_id: null });
+    const { corregirAltaFirmadaNucleo } = await import("./alta-servidor");
+    const r = await corregirAltaFirmadaNucleo(fakeDb(), {
+      sobre: SOBRE_FIRMADO as never,
+      usuarioId: "com-1",
+      usuarioNombre: null,
+      propuesta: propuesta({ phone: "698765432" }) as never,
+    });
+    expect(r.ok).toBe(false);
+    expect(consultas.filter((c) => c.ops.some((o) => o.metodo === "update"))).toHaveLength(0);
   });
 });

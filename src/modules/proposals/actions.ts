@@ -449,6 +449,11 @@ async function crearPropuesta(input: unknown): Promise<string> {
   rateLimit(`proposal_create:${session.user_id}`, 20, 60_000);
 
   const parsed = parseOrFriendly(proposalCreateSchema, input, "Propuesta");
+  if (parsed.lead_id) {
+    // Lead bloqueado (alta a distancia rechazada): no se le propone nada.
+    const { exigirLeadNoBloqueado } = await import("@/modules/leads/bloqueo-servidor");
+    await exigirLeadNoBloqueado(createAdminClient(), session.company_id, parsed.lead_id);
+  }
   parsed.items = await prepararLineasPropuesta(session.company_id, parsed.items);
   // Fase 14 (varias direcciones): sin direcciones en las líneas no hace nada.
   parsed.items = heredarDireccionDelPrincipal(parsed.items);

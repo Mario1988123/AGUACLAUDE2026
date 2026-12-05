@@ -31,6 +31,12 @@ export const MODULO_ALTA_REMOTA = "firma_remota_alta";
 // ---------------------------------------------------------------------------
 export const PLANES_ALTA_REMOTA = ["rental"] as const;
 
+// Mario 2026-12-05 (segunda tanda): el comercial TAMBIÉN puede enviar a
+// distancia una PRUEBA GRATUITA. El cliente no firma contrato: rellena sus
+// datos y marca que está CONFORME con las condiciones de la prueba (con las
+// mismas evidencias). La prueba se crea al confirmar la oficina.
+export type ModalidadAlta = "alquiler" | "prueba";
+
 export function planAltaPermitido(plan: string | null | undefined): { ok: true } | { ok: false; motivo: string } {
   if (plan === "rental") return { ok: true };
   if (plan === "renting") {
@@ -88,6 +94,63 @@ export interface CondicionesAlta {
   nombre_previsto: string | null;
   telefono_previsto: string | null;
   party_kind_previsto: "individual" | "company" | null;
+}
+
+/** Lo que elige el comercial en una PRUEBA GRATUITA a distancia (condiciones_snapshot). */
+export interface LineaPrueba {
+  product_id: string;
+  nombre: string;
+  cantidad: number;
+}
+
+export interface CondicionesPrueba {
+  plan: "free_trial";
+  lineas: LineaPrueba[];
+  duracion_dias: number;
+  /** Texto de condiciones de la empresa CONGELADO al enviar (es lo que acepta el cliente). */
+  condiciones_texto: string;
+  /** Días y horas en que se le puede instalar (ver free-trials/disponibilidad.ts). */
+  disponibilidad: unknown;
+  notas: string | null;
+  nombre_previsto: string | null;
+  telefono_previsto: string | null;
+  party_kind_previsto: "individual" | "company" | null;
+}
+
+export function esCondicionesPrueba(v: unknown): boolean {
+  return !!v && typeof v === "object" && (v as { plan?: unknown }).plan === "free_trial";
+}
+
+/** Lee las condiciones de una prueba a distancia; null si el sobre no es de prueba o están mal. */
+export function leerCondicionesPrueba(v: unknown): CondicionesPrueba | null {
+  if (!esCondicionesPrueba(v)) return null;
+  const c = v as Record<string, unknown>;
+  const lineas = (Array.isArray(c.lineas) ? c.lineas : [])
+    .map((l) => l as Record<string, unknown>)
+    .filter((l) => typeof l.product_id === "string" && typeof l.nombre === "string")
+    .map((l) => ({
+      product_id: l.product_id as string,
+      nombre: l.nombre as string,
+      cantidad: Math.max(1, Math.floor(Number(l.cantidad) || 1)),
+    }));
+  const dias = Math.floor(Number(c.duracion_dias));
+  if (lineas.length === 0 || !Number.isFinite(dias) || dias < 1) return null;
+  const pk = c.party_kind_previsto;
+  return {
+    plan: "free_trial",
+    lineas,
+    duracion_dias: dias,
+    condiciones_texto: typeof c.condiciones_texto === "string" ? c.condiciones_texto : "",
+    disponibilidad: c.disponibilidad ?? null,
+    notas: typeof c.notas === "string" && c.notas.trim() ? c.notas.trim() : null,
+    nombre_previsto: typeof c.nombre_previsto === "string" ? c.nombre_previsto : null,
+    telefono_previsto: typeof c.telefono_previsto === "string" ? c.telefono_previsto : null,
+    party_kind_previsto: pk === "individual" || pk === "company" ? pk : null,
+  };
+}
+
+export function modalidadDeCondiciones(v: unknown): ModalidadAlta {
+  return esCondicionesPrueba(v) ? "prueba" : "alquiler";
 }
 
 export const FORMAS_PAGO_ALTA = [
@@ -204,7 +267,8 @@ export function leerDatosAlta(entrada: unknown): DatosAltaEntrada {
  */
 export function validarDatosAlta(
   d: DatosAltaEntrada,
-  opciones: { formaPago: FormaPagoAlta },
+  /** formaPago null = prueba gratuita: no hay cuotas ni cuenta bancaria (se ignora el IBAN). */
+  opciones: { formaPago: FormaPagoAlta | null },
 ): { ok: true; datos: DatosAltaValidos } | { ok: false; errores: ErrorAlta[] } {
   const errores: ErrorAlta[] = [];
   const empresa = d.party_kind === "company";
@@ -253,14 +317,20 @@ export function validarDatosAlta(
     if (!d.iban) errores.push({ campo: "iban", texto: "Escribe el IBAN de la cuenta donde se cargarán los recibos." });
     else if (!validateIBAN(d.iban) || /^ES00/.test(d.iban)) errores.push({ campo: "iban", texto: "El IBAN no es válido. Revísalo." });
     if (d.titular_iban.length < 3) errores.push({ campo: "titular_iban", texto: "Escribe el titular de la cuenta." });
-  } else if (d.iban && !validateIBAN(d.iban)) {
+  } else if (opciones.formaPago === "transfer" && d.iban && !validateIBAN(d.iban)) {
     errores.push({ campo: "iban", texto: "El IBAN no es válido. Revísalo o déjalo vacío." });
   }
 
   if (errores.length > 0) return { ok: false, errores };
+  const sinCuenta = opciones.formaPago === null;
   return {
     ok: true,
-    datos: { ...d, phone_normalizado: normalizeSpanishPhone(d.phone) ?? d.phone, iban_normalizado: d.iban },
+    datos: {
+      ...d,
+      ...(sinCuenta ? { iban: "", titular_iban: "" } : {}),
+      phone_normalizado: normalizeSpanishPhone(d.phone) ?? d.phone,
+      iban_normalizado: sinCuenta ? "" : d.iban,
+    },
   };
 }
 
@@ -287,7 +357,9 @@ export type TipoAviso =
   | "duplicado_contacto"
   | "ubicacion"
   | "iban_pendiente"
-  | "mandato_sin_acreedor";
+  | "mandato_sin_acreedor"
+  /** El comercial corrigió datos después de la firma (no se borra al recalcular). */
+  | "correccion";
 
 export interface AvisoAlta {
   tipo: TipoAviso;
@@ -458,7 +530,8 @@ export interface SobreAltaEstado {
 export function estadoAlta(s: SobreAltaEstado, ahora: Date): EstadoAlta {
   if (s.rechazado_at || s.estado === "rechazado") return "rechazado";
   if (s.confirmado_at || s.estado === "confirmado") return "confirmado";
-  if (s.signed_at) return "firmado";
+  // Anulada tras firmar por el comercial (Mario 2026-12-05): ya no se decide.
+  if (s.signed_at) return s.cancelled_at || s.estado === "anulado" ? "anulado" : "firmado";
   if (s.cancelled_at || s.estado === "anulado") return "anulado";
   if (s.estado === "borrador") return "borrador";
   if (new Date(s.expires_at).getTime() <= ahora.getTime() || s.estado === "caducado") return "caducado";
@@ -502,6 +575,90 @@ export function puedeRechazarEstado(e: EstadoAlta): boolean {
   return e === "firmado";
 }
 
+// ---------------------------------------------------------------------------
+// Tras firmar y ANTES de decidir la oficina (Mario 2026-12-05): el comercial
+// que hizo el envío (o admin/director) puede corregir datos o anular.
+// ---------------------------------------------------------------------------
+export function puedeGestionarEnvio(s: RolesSesion & { user_id: string }, enviadoPor: string | null): boolean {
+  return veTodasLasAltas(s) || (puedeEnviarAlta(s) && !!enviadoPor && enviadoPor === s.user_id);
+}
+
+/** Firmada y sin decidir (ni confirmada, ni rechazada, ni anulada). */
+export function puedeTocarAltaFirmada(e: EstadoAlta): boolean {
+  return e === "firmado";
+}
+
+/** Campos que el comercial puede corregir después de la firma. */
+export type CampoCorreccion =
+  | "phone"
+  | "direccion"
+  | "party_kind"
+  | "first_name"
+  | "last_name"
+  | "legal_name"
+  | "tax_id"
+  | "iban";
+
+export const ETIQUETA_CAMPO_CORRECCION: Record<CampoCorreccion, string> = {
+  phone: "Teléfono",
+  direccion: "Dirección de instalación",
+  party_kind: "Tipo de titular",
+  first_name: "Nombre",
+  last_name: "Apellidos",
+  legal_name: "Razón social",
+  tax_id: "DNI/CIF",
+  iban: "IBAN",
+};
+
+/**
+ * Lo que firmó el cliente: quién contrata (titular y documento) y la cuenta
+ * del mandato SEPA. Cambiarlo obliga a volver a firmar. El teléfono y la
+ * dirección son datos de contacto: se corrigen sin tocar el documento.
+ */
+const AFECTAN_A_LO_FIRMADO: readonly CampoCorreccion[] = ["party_kind", "first_name", "last_name", "legal_name", "tax_id", "iban"];
+
+export function afectaALoFirmado(campos: readonly CampoCorreccion[]): CampoCorreccion[] {
+  return campos.filter((c) => AFECTAN_A_LO_FIRMADO.includes(c));
+}
+
+export interface DatosCorregibles {
+  party_kind: "individual" | "company";
+  first_name: string;
+  last_name: string;
+  legal_name: string;
+  tax_id: string;
+  phone: string;
+  direccion: DireccionAlta;
+  /** Vacío = no se cambia la cuenta. */
+  iban: string;
+}
+
+const norm = (v: string | null | undefined) => (v ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+
+/** Qué campos cambian entre lo guardado y lo que propone el comercial. */
+export function camposCorregidos(antes: DatosCorregibles, despues: DatosCorregibles): CampoCorreccion[] {
+  const out: CampoCorreccion[] = [];
+  if (antes.party_kind !== despues.party_kind) out.push("party_kind");
+  for (const k of ["first_name", "last_name", "legal_name", "tax_id"] as const) {
+    if (norm(antes[k]) !== norm(despues[k])) out.push(k);
+  }
+  if ((normalizeSpanishPhone(antes.phone) ?? norm(antes.phone)) !== (normalizeSpanishPhone(despues.phone) ?? norm(despues.phone))) {
+    out.push("phone");
+  }
+  const da = antes.direccion;
+  const dd = despues.direccion;
+  const camposDir = ["street_type", "street", "street_number", "floor", "door", "postal_code", "city", "province"] as const;
+  if (camposDir.some((k) => norm(da[k]) !== norm(dd[k]))) out.push("direccion");
+  if (despues.iban.replace(/\s/g, "") !== "") out.push("iban");
+  return out;
+}
+
+/** Texto para la oficina (aviso) de lo que corrigió el comercial. */
+export function textoCorreccion(campos: readonly CampoCorreccion[], quien: string | null): string {
+  const lista = campos.map((c) => ETIQUETA_CAMPO_CORRECCION[c]).join(", ");
+  return `Corregido después de la firma${quien ? ` por ${quien}` : " por el comercial"}: ${lista}. El documento firmado no cambia.`;
+}
+
 /** Grupos de «Mis envíos». */
 export type FiltroEnvios = "pendientes" | "firmados" | "cerrados";
 
@@ -537,6 +694,19 @@ export function lanzaEfectosAlConfirmar(tipo: TipoSobre): boolean {
 export function cambiosLeadAlConfirmar(customerId: string, ahora: Date): Record<string, unknown> {
   const iso = ahora.toISOString();
   return { status: "converted", converted_at: iso, converted_to_customer_id: customerId, deleted_at: iso };
+}
+
+/**
+ * Alta RECHAZADA por la oficina (Mario 2026-12-05): el lead mínimo queda
+ * BLOQUEADO (no se trabaja ni se envía nada desde él) hasta que admin o
+ * director lo desbloquee o lo borre.
+ */
+export function cambiosLeadAlRechazar(usuarioId: string, motivo: string, ahora: Date): Record<string, unknown> {
+  return {
+    bloqueado_at: ahora.toISOString(),
+    bloqueado_motivo: `Alta a distancia rechazada: ${motivo}`.slice(0, 500),
+    bloqueado_por: usuarioId,
+  };
 }
 
 /** Datos guardados en el borrador cifrado (lo que el cliente tecleó). */

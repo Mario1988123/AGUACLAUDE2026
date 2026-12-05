@@ -274,6 +274,16 @@ export async function listLeads(filters?: {
     }
   }
 
+  // Leads bloqueados (alta a distancia rechazada): etiqueta en la lista.
+  let bloqueados = new Set<string>();
+  if (rows.length > 0 && session.company_id) {
+    const { idsLeadsBloqueados } = await import("./bloqueo-servidor");
+    bloqueados = await idsLeadsBloqueados(
+      createAdminClient(),
+      session.company_id,
+      rows.map((r) => r.id),
+    );
+  }
   const now = Date.now();
   return rows.map((r) => {
     const addr =
@@ -321,6 +331,7 @@ export async function listLeads(filters?: {
       trial_days_left: leadsWithActiveTrial.has(r.id)
         ? (trialOfLead.get(r.id)?.dias ?? null)
         : null,
+      bloqueado: bloqueados.has(r.id),
     };
   });
 }
@@ -537,6 +548,11 @@ export async function createLeadAction(formData: FormData) {
 export async function convertLeadToCustomerAction(leadId: string): Promise<string> {
   const session = await requireSession();
   if (!session.company_id) throw new Error("Usuario sin empresa");
+  // Lead bloqueado (alta a distancia rechazada): no se trabaja (Mario 2026-12-05).
+  {
+    const { exigirLeadNoBloqueado } = await import("./bloqueo-servidor");
+    await exigirLeadNoBloqueado(createAdminClient(), session.company_id, leadId);
+  }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const supabase = (await createClient()) as any;
 
@@ -726,6 +742,11 @@ const STATUS_ORDER: Record<LeadStatus, number> = {
 export async function bumpLeadStatus(leadId: string, target: LeadStatus): Promise<void> {
   const session = await requireSession();
   if (!session.company_id) return;
+  {
+    // Un lead bloqueado no avanza solo en el embudo.
+    const { leadBloqueado } = await import("./bloqueo-servidor");
+    if (await leadBloqueado(createAdminClient(), session.company_id, leadId)) return;
+  }
   // Admin client: la policy leads_update_by_scope filtra por scope (admin /
   // sales+tmk department / assigned+created_by own). Si el lead no es
   // del usuario que ejecuta (típico en bumps automáticos disparados desde
@@ -769,6 +790,11 @@ export async function logLeadContactAction(
 ): Promise<void> {
   const session = await requireSession();
   if (!session.company_id) throw new Error("Sin empresa");
+  // Lead bloqueado (alta a distancia rechazada): no se trabaja (Mario 2026-12-05).
+  {
+    const { exigirLeadNoBloqueado } = await import("./bloqueo-servidor");
+    await exigirLeadNoBloqueado(createAdminClient(), session.company_id, leadId);
+  }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const supabase = (await createClient()) as any;
   const now = new Date().toISOString();
@@ -830,6 +856,11 @@ export async function updateLeadAction(
 ): Promise<void> {
   const session = await requireSession();
   if (!session.company_id) throw new Error("Sin empresa");
+  // Lead bloqueado (alta a distancia rechazada): no se trabaja (Mario 2026-12-05).
+  {
+    const { exigirLeadNoBloqueado } = await import("./bloqueo-servidor");
+    await exigirLeadNoBloqueado(createAdminClient(), session.company_id, leadId);
+  }
   // I13: solo columnas de la lista blanca (nunca status, assigned_user_id,
   // deleted_at, company_id…), y los enums se validan aquí porque el update
   // va con el admin client.
@@ -959,6 +990,14 @@ export async function updateLeadAction(
 export async function deleteLeadAction(leadId: string): Promise<void> {
   const session = await requireSession();
   if (!session.company_id) throw new Error("Sin empresa");
+  {
+    // Un lead bloqueado solo lo borran admin o director (desde su aviso).
+    const { puedeGestionarLeadBloqueado } = await import("./bloqueo");
+    if (!puedeGestionarLeadBloqueado(session)) {
+      const { exigirLeadNoBloqueado } = await import("./bloqueo-servidor");
+      await exigirLeadNoBloqueado(createAdminClient(), session.company_id, leadId);
+    }
+  }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const admin = createAdminClient() as any;
   // Comprobamos primero que no tiene propuestas vivas
@@ -996,6 +1035,11 @@ export async function markLeadAsLostAction(
 ): Promise<void> {
   const session = await requireSession();
   if (!session.company_id) throw new Error("Sin empresa");
+  // Lead bloqueado (alta a distancia rechazada): no se trabaja (Mario 2026-12-05).
+  {
+    const { exigirLeadNoBloqueado } = await import("./bloqueo-servidor");
+    await exigirLeadNoBloqueado(createAdminClient(), session.company_id, leadId);
+  }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const admin = createAdminClient() as any;
 
@@ -1062,6 +1106,11 @@ export async function updateLeadStatus(id: string, status: LeadStatus, lostReaso
   const supabase = (await createClient()) as any;
 
   if (!session.company_id) throw new Error("Sin empresa");
+  // Lead bloqueado (alta a distancia rechazada): no se trabaja (Mario 2026-12-05).
+  {
+    const { exigirLeadNoBloqueado } = await import("./bloqueo-servidor");
+    await exigirLeadNoBloqueado(createAdminClient(), session.company_id, id);
+  }
   const update: Record<string, unknown> = { status };
   if (status === "lost") {
     update.lost_at = new Date().toISOString();

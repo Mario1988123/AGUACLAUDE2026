@@ -45,9 +45,11 @@ export async function guardarDatosAltaAction(
     if (!puedeGuardarDatos(estadoAlta(alta, new Date()))) {
       return { ok: false, error: "Ya no se pueden cambiar los datos de este envío." };
     }
-    const cond = srv.leerCondiciones(alta.condiciones_snapshot);
-    if (!cond) return { ok: false, error: "Este envío no tiene condiciones. Avisa a la empresa." };
-    const v = validarDatosAlta(leerDatosAlta(entrada), { formaPago: cond.forma_pago });
+    // Prueba gratuita a distancia: sin cuotas ni cuenta bancaria.
+    const prueba = srv.esAltaDePrueba(alta);
+    const cond = prueba ? null : srv.leerCondiciones(alta.condiciones_snapshot);
+    if (!prueba && !cond) return { ok: false, error: "Este envío no tiene condiciones. Avisa a la empresa." };
+    const v = validarDatosAlta(leerDatosAlta(entrada), { formaPago: cond ? cond.forma_pago : null });
     if (!v.ok) return { ok: false, error: "Revisa los datos marcados.", errores: v.errores };
     const pet = await datosPeticion();
     const g = await srv.guardarDatosAltaNucleo(admin, alta, v.datos, pet);

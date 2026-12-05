@@ -7,9 +7,13 @@ import {
   estadoAlta,
   grupoDeEstado,
   leerAvisos,
+  leerCondicionesPrueba,
+  modalidadDeCondiciones,
   veTodasLasAltas,
   type AvisoAlta,
   type CondicionesAlta,
+  type CondicionesPrueba,
+  type ModalidadAlta,
   type EstadoAlta,
   type FiltroEnvios,
 } from "./alta";
@@ -43,6 +47,10 @@ export interface EnvioAltaVista {
   expires_at: string;
   signed_at: string | null;
   condiciones: CondicionesAlta | null;
+  /** «alquiler» o «prueba» (prueba gratuita a distancia, sin contrato). */
+  modalidad: ModalidadAlta;
+  prueba: CondicionesPrueba | null;
+  free_trial_id: string | null;
   contract_id: string | null;
   customer_id: string | null;
   lead_id: string | null;
@@ -79,6 +87,9 @@ async function eventosDe(admin: Admin, companyId: string, ids: string[]): Promis
     "caducado",
     "confirmado",
     "rechazado",
+    "conforme",
+    "datos_corregidos",
+    "prueba_creada",
   ]);
   for (let i = 0; i < ids.length; i += 150) {
     const tramo = ids.slice(i, i + 150);
@@ -147,6 +158,9 @@ export async function listarEnviosAlta(admin: Admin, session: SessionClaims): Pr
       expires_at: f.expires_at,
       signed_at: f.signed_at,
       condiciones: leerCondiciones(f.condiciones_snapshot),
+      modalidad: modalidadDeCondiciones(f.condiciones_snapshot),
+      prueba: leerCondicionesPrueba(f.condiciones_snapshot),
+      free_trial_id: f.free_trial_id,
       contract_id: f.contract_id,
       customer_id: f.customer_id,
       lead_id: f.lead_id,
@@ -191,6 +205,7 @@ export async function listarAltasPorConfirmar(admin: Admin, session: SessionClai
         .not("signed_at", "is", null)
         .is("confirmado_at", null)
         .is("rechazado_at", null)
+        .is("cancelled_at", null)
         .order("signed_at", { ascending: true })
         .order("id")
         .range(d, h),
@@ -199,7 +214,8 @@ export async function listarAltasPorConfirmar(admin: Admin, session: SessionClai
   if (filas.length === 0) return [];
   const idsCliente = filas.map((f) => f.customer_id).filter((x): x is string => !!x);
   const idsContrato = filas.map((f) => f.contract_id).filter((x): x is string => !!x);
-  const [nombres, eventos, clientes, direcciones, cuentas, contratos] = await Promise.all([
+  const idsDireccion = filas.map((f) => f.direccion_id).filter((x): x is string => !!x);
+  const [nombres, eventos, clientes, direcciones, cuentas, contratos, direccionesPrueba] = await Promise.all([
     nombresDeUsuarios(admin, filas.map((f) => f.sent_by_user_id ?? "")),
     eventosDe(
       admin,
@@ -229,6 +245,11 @@ export async function listarAltasPorConfirmar(admin: Admin, session: SessionClai
       .select("id, reference_code, status, monthly_cents, duration_months")
       .eq("company_id", companyId)
       .in("id", idsContrato.length ? idsContrato : ["00000000-0000-0000-0000-000000000000"]),
+    admin
+      .from("addresses")
+      .select("id, street_type, street, street_number, floor, door, postal_code, city, province")
+      .eq("company_id", companyId)
+      .in("id", idsDireccion.length ? idsDireccion : ["00000000-0000-0000-0000-000000000000"]),
   ]);
   type Cli = {
     id: string;
@@ -250,6 +271,15 @@ export async function listarAltasPorConfirmar(admin: Admin, session: SessionClai
         .join(", "),
     );
   }
+  const dirPorId = new Map<string, string>();
+  for (const a of (direccionesPrueba.data ?? []) as Array<Record<string, string | null>>) {
+    dirPorId.set(
+      a.id!,
+      [`${a.street_type ?? ""} ${a.street ?? ""}`.trim(), a.street_number, a.floor, a.door, a.postal_code, a.city, a.province]
+        .filter(Boolean)
+        .join(", "),
+    );
+  }
   const cuenta = new Map<string, { iban: string; is_validated: boolean }>();
   for (const b of (cuentas.data ?? []) as Array<{ customer_id: string; iban: string; is_validated: boolean; is_primary: boolean }>) {
     if (!cuenta.has(b.customer_id) || b.is_primary) cuenta.set(b.customer_id, b);
@@ -263,6 +293,7 @@ export async function listarAltasPorConfirmar(admin: Admin, session: SessionClai
   return filas.map((f) => {
     const estado = estadoAlta(f, ahora);
     const c = f.customer_id ? cli.get(f.customer_id) : undefined;
+    const dirPrueba = f.direccion_id ? dirPorId.get(f.direccion_id) : undefined;
     const b = f.customer_id ? cuenta.get(f.customer_id) : undefined;
     const ct = f.contract_id ? con.get(f.contract_id) : undefined;
     const geo =
@@ -283,6 +314,9 @@ export async function listarAltasPorConfirmar(admin: Admin, session: SessionClai
       expires_at: f.expires_at,
       signed_at: f.signed_at,
       condiciones: leerCondiciones(f.condiciones_snapshot),
+      modalidad: modalidadDeCondiciones(f.condiciones_snapshot),
+      prueba: leerCondicionesPrueba(f.condiciones_snapshot),
+      free_trial_id: f.free_trial_id,
       contract_id: f.contract_id,
       customer_id: f.customer_id,
       lead_id: f.lead_id,
@@ -297,7 +331,7 @@ export async function listarAltasPorConfirmar(admin: Admin, session: SessionClai
             documento: c.tax_id,
             telefono: c.phone_primary,
             email: c.email,
-            direccion: dir.get(c.id) ?? null,
+            direccion: dirPrueba ?? dir.get(c.id) ?? null,
             iban_final: b && !/^ES00/.test(b.iban) ? b.iban.replace(/\s/g, "").slice(-4) : null,
             iban_pendiente: !b || /^ES00/.test(b.iban) || !b.is_validated,
           }
@@ -334,6 +368,78 @@ export async function contarAltasPorConfirmar(admin: Admin, companyId: string): 
     .eq("tipo", "alta")
     .not("signed_at", "is", null)
     .is("confirmado_at", null)
-    .is("rechazado_at", null);
+    .is("rechazado_at", null)
+    .is("cancelled_at", null);
   return count ?? 0;
+}
+
+// ---------------------------------------------------------------------------
+// Prueba gratuita a distancia: equipos que se pueden elegir y condiciones
+// ---------------------------------------------------------------------------
+export interface DatosEnvioPrueba {
+  productos: Array<{ id: string; nombre: string; categoria: string | null; foto: string | null }>;
+  hayMarcados: boolean;
+  duracionDias: number;
+}
+
+/**
+ * Lo mismo que carga el paso «Equipos» de la prueba del asistente
+ * (asistente/paso-prueba-servidor.ts): productos activos de la empresa
+ * filtrados por la marca «Disponible en prueba gratuita» y la duración de la
+ * configuración. Paginado (crece con el catálogo).
+ */
+export async function leerDatosEnvioPrueba(admin: Admin, companyId: string): Promise<DatosEnvioPrueba> {
+  const { ROL_PRUEBA_GRATUITA, productosParaPrueba } = await import("@/modules/free-trials/productos-prueba");
+  const { getFreeTrialsConfigParaAlta } = await import("@/modules/config/free-trials/actions");
+  const { DEFAULT_FREE_TRIAL_DURATION_DAYS } = await import("@/modules/config/free-trials/defaults");
+  type FilaProducto = { id: string; name: string; main_image_url: string | null; category_id: string | null };
+  const [productos, marcadosRes, config] = await Promise.all([
+    fetchAllRows<FilaProducto>(
+      (d, h) =>
+        admin
+          .from("products")
+          .select("id, name, main_image_url, category_id")
+          .eq("company_id", companyId)
+          .eq("is_active", true)
+          .is("deleted_at", null)
+          .order("name")
+          .order("id")
+          .range(d, h),
+      { label: "alta-remota prueba productos" },
+    ),
+    fetchAllRows<{ id: string }>(
+      (d, h) =>
+        admin
+          .from("products")
+          .select("id")
+          .eq("company_id", companyId)
+          .is("deleted_at", null)
+          .contains("roles", [ROL_PRUEBA_GRATUITA])
+          .order("id")
+          .range(d, h),
+      { label: "alta-remota prueba marcados" },
+    ),
+    getFreeTrialsConfigParaAlta().catch(() => ({ duration_days: DEFAULT_FREE_TRIAL_DURATION_DAYS })),
+  ]);
+  const { productos: dePrueba, hayMarcados } = productosParaPrueba(productos, new Set(marcadosRes.map((r) => r.id)));
+  const idsCat = [...new Set(dePrueba.map((p) => p.category_id).filter((x): x is string => !!x))];
+  const cats = new Map<string, string>();
+  for (let i = 0; i < idsCat.length; i += 200) {
+    const { data } = await admin
+      .from("product_categories")
+      .select("id, name")
+      .eq("company_id", companyId)
+      .in("id", idsCat.slice(i, i + 200));
+    for (const c of (data ?? []) as Array<{ id: string; name: string }>) cats.set(c.id, c.name);
+  }
+  return {
+    productos: dePrueba.map((p) => ({
+      id: p.id,
+      nombre: p.name,
+      categoria: (p.category_id && cats.get(p.category_id)) || null,
+      foto: p.main_image_url ?? null,
+    })),
+    hayMarcados,
+    duracionDias: config.duration_days,
+  };
 }

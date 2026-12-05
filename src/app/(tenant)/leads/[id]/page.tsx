@@ -24,6 +24,8 @@ import { ReassignLeadButton } from "@/modules/leads/reassign-button";
 import { Plus, MapPin } from "lucide-react";
 import { Button } from "@/shared/ui/button";
 import { requireSession } from "@/shared/lib/auth/session";
+import { AvisoLeadBloqueado } from "@/modules/leads/aviso-lead-bloqueado";
+import { puedeGestionarLeadBloqueado } from "@/modules/leads/bloqueo";
 import { listTeamMembers } from "@/modules/agenda/actions";
 import { CreateAgendaButton } from "@/modules/agenda/create-form";
 import { BackButton } from "@/shared/components/back-button";
@@ -165,6 +167,13 @@ export default async function LeadDetailPage({
           <h1 className="min-w-0 break-words text-2xl font-bold sm:text-3xl">{displayName}</h1>
           <Badge variant={STATUS_VARIANT[lead.status]}>{STATUS_LABEL[lead.status]}</Badge>
         </div>
+        {(lead as { bloqueado_at?: string | null }).bloqueado_at && (
+          <AvisoLeadBloqueado
+            leadId={lead.id}
+            motivo={(lead as { bloqueado_motivo?: string | null }).bloqueado_motivo ?? null}
+            puedeGestionar={puedeGestionarLeadBloqueado(session)}
+          />
+        )}
         {pruebaLead && (
           <ChipPruebaLead
             grande

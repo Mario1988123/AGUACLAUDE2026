@@ -23,13 +23,18 @@ const ACCENT = rgb(15 / 255, 130 / 255, 133 / 255);
 export interface DatosCertificado {
   codigo: string;
   contratoRef: string;
+  /**
+   * «prueba»: conformidad con las condiciones de una prueba gratuita a
+   * distancia (Mario 2026-12-05): casilla marcada, sin firma dibujada.
+   */
+  tipoDocumento?: "contrato" | "prueba";
   empresa: { nombre: string; cif: string | null };
   comercial: string | null;
   documentoPresentadoSha256: string;
   firmante: { nombre: string; documento: string | null; email: string };
-  /** data URL PNG de la firma dibujada. */
-  firmaPng: string;
-  firmaSha256: string;
+  /** data URL PNG de la firma dibujada (null en la conformidad de una prueba). */
+  firmaPng: string | null;
+  firmaSha256: string | null;
   firmadoAt: string;
   dispositivo: { tipo: string; sistema: string; navegador: string };
   userAgent: string | null;
@@ -178,29 +183,32 @@ export async function montarDocumentoFinal(
   const paginasCuerpo = pdf.getPageCount();
 
   // 1) Sello al pie de cada página del documento presentado (no se toca el cuerpo).
-  const sello = `Firmado electrónicamente · Sobre ${d.codigo} · Documento ${d.documentoPresentadoSha256.slice(0, 16)}…`;
+  const esPrueba = d.tipoDocumento === "prueba";
+  const sello = `${esPrueba ? "Aceptado a distancia" : "Firmado electrónicamente"} · Sobre ${d.codigo} · Documento ${d.documentoPresentadoSha256.slice(0, 16)}…`;
   for (const p of pdf.getPages()) {
     const { width } = p.getSize();
     const w = font.widthOfTextAtSize(sello, 6.5);
     p.drawText(sello, { x: width / 2 - w / 2, y: 4, size: 6.5, font, color: ACCENT });
   }
 
-  const l: Lienzo = { pdf, page: pdf.getPages()[0]!, y: 0, font, bold, mono, titulo: `Sobre ${d.codigo} · Contrato ${d.contratoRef}` };
+  const l: Lienzo = { pdf, page: pdf.getPages()[0]!, y: 0, font, bold, mono, titulo: esPrueba ? `Sobre ${d.codigo} · ${d.contratoRef}` : `Sobre ${d.codigo} · Contrato ${d.contratoRef}` };
 
   // 2) Hoja de firma.
   nuevaPagina(l);
-  l.page.drawText("HOJA DE FIRMA", { x: MARGIN, y: l.y, size: 16, font: bold, color: TEXT });
+  l.page.drawText(esPrueba ? "HOJA DE CONFORMIDAD" : "HOJA DE FIRMA", { x: MARGIN, y: l.y, size: 16, font: bold, color: TEXT });
   l.y -= 24;
   parrafo(
     l,
-    `${d.firmante.nombre} firma electrónicamente el contrato ${d.contratoRef} con ${d.empresa.nombre}, presentado en las ${paginasCuerpo} páginas anteriores.`,
+    esPrueba
+      ? `${d.firmante.nombre} declara a distancia que está conforme con las condiciones de la ${d.contratoRef.toLowerCase()} de ${d.empresa.nombre}, presentadas en las ${paginasCuerpo} páginas anteriores. No firma un contrato ni asume ningún pago.`
+      : `${d.firmante.nombre} firma electrónicamente el contrato ${d.contratoRef} con ${d.empresa.nombre}, presentado en las ${paginasCuerpo} páginas anteriores.`,
     10,
   );
   fila(l, "Firmante", d.firmante.nombre);
   if (d.firmante.documento) fila(l, "Documento", d.firmante.documento);
   fila(l, "Correo verificado", d.firmante.email);
   fila(l, "Fecha y hora", `${horaMadrid(d.firmadoAt)} (Madrid) · ${horaUtc(d.firmadoAt)}`);
-  const png = decodificarPng(d.firmaPng);
+  const png = d.firmaPng ? decodificarPng(d.firmaPng) : null;
   if (png) {
     try {
       const img = await pdf.embedPng(png);
@@ -216,7 +224,8 @@ export async function montarDocumentoFinal(
       fila(l, "Firma", "No se pudo incrustar la imagen de la firma (su huella figura abajo).");
     }
   }
-  fila(l, "Huella de la firma", d.firmaSha256, { mono: true });
+  if (d.firmaSha256) fila(l, "Huella de la firma", d.firmaSha256, { mono: true });
+  else fila(l, "Forma", "Casilla de conformidad marcada y nombre escrito por el cliente (sin firma manuscrita).");
 
   // 3) Certificado de evidencias.
   nuevaPagina(l);
@@ -224,7 +233,9 @@ export async function montarDocumentoFinal(
   l.y -= 20;
   parrafo(
     l,
-    "Firma electrónica con evidencias: enlace personal, código de un solo uso enviado al correo del firmante y firma manuscrita digitalizada. Este certificado lo emite el sistema de la empresa; no es una firma avanzada ni cualificada.",
+    esPrueba
+      ? "Conformidad a distancia con evidencias: enlace personal, código de un solo uso enviado al correo del cliente y casilla de conformidad marcada. Este certificado lo emite el sistema de la empresa; no es una firma avanzada ni cualificada."
+      : "Firma electrónica con evidencias: enlace personal, código de un solo uso enviado al correo del firmante y firma manuscrita digitalizada. Este certificado lo emite el sistema de la empresa; no es una firma avanzada ni cualificada.",
   );
 
   seccion(l, "Envío");
@@ -233,7 +244,7 @@ export async function montarDocumentoFinal(
   fila(l, "Enviado por", d.comercial ?? "—");
 
   seccion(l, "Documento");
-  fila(l, "Contrato", d.contratoRef);
+  fila(l, esPrueba ? "Documento" : "Contrato", d.contratoRef);
   fila(l, "Páginas presentadas", String(paginasCuerpo));
   fila(l, "SHA-256 presentado", d.documentoPresentadoSha256, { mono: true });
 

@@ -21,7 +21,7 @@ import {
 type Admin = any;
 
 export const COLUMNAS_SOBRE =
-  "id, company_id, contract_id, codigo, estado, signer_email, signer_name, sent_at, sent_by_user_id, opened_at, signed_at, expires_at, cancelled_at, verificado_email_at, documento_presentado_id, documento_presentado_sha256, documento_final_id, documento_final_sha256, cadena_sha256, recordatorios_enviados, tipo, customer_id, datos_guardados_at";
+  "id, company_id, contract_id, codigo, estado, signer_email, signer_name, sent_at, sent_by_user_id, opened_at, signed_at, expires_at, cancelled_at, verificado_email_at, documento_presentado_id, documento_presentado_sha256, documento_final_id, documento_final_sha256, cadena_sha256, recordatorios_enviados, tipo, customer_id, datos_guardados_at, condiciones_snapshot";
 
 export interface Sobre {
   id: string;
@@ -49,6 +49,8 @@ export interface Sobre {
   tipo: string | null;
   customer_id: string | null;
   datos_guardados_at: string | null;
+  /** Alta a distancia: lo que eligió el comercial (alquiler o prueba gratuita). */
+  condiciones_snapshot?: unknown;
 }
 
 /** Busca el sobre por el hash del token. null ante cualquier cosa rara (respuesta genérica). */

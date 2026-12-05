@@ -3,7 +3,10 @@ import "server-only";
 import {
   MODULO_ALTA_REMOTA,
   cambiosLeadAlConfirmar,
+  cambiosLeadAlRechazar,
   clasificarDuplicados,
+  esCondicionesPrueba,
+  leerCondicionesPrueba,
   estadoAlta,
   firmanteDeDatos,
   leerAvisos,
@@ -11,8 +14,15 @@ import {
   nombreDeDatos,
   puedeConfirmarEstado,
   puedeRechazarEstado,
+  puedeTocarAltaFirmada,
+  afectaALoFirmado,
+  camposCorregidos,
+  textoCorreccion,
+  ETIQUETA_CAMPO_CORRECCION,
   sinAvisosDeDatos,
   type AvisoAlta,
+  type CampoCorreccion,
+  type DatosCorregibles,
   type CondicionesAlta,
   type DatosAltaValidos,
   type EstadoAlta,
@@ -87,7 +97,7 @@ export async function plantillaAltaDeEmpresa(admin: Admin, companyId: string): P
 // Sobre de alta
 // ---------------------------------------------------------------------------
 export const COLS_SOBRE_ALTA =
-  "id, company_id, tipo, contract_id, customer_id, lead_id, proposal_id, codigo, estado, signer_email, signer_name, telefono_destino, party_kind_previsto, sent_at, sent_by_user_id, opened_at, signed_at, expires_at, cancelled_at, cancellation_reason, confirmado_at, confirmado_por, rechazado_at, rechazado_por, motivo_rechazo, datos_guardados_at, condiciones_snapshot, avisos, plantilla, documento_presentado_id, documento_final_id, documento_final_sha256, geo_estado, geo_motivo, signer_ip, ip_ciudad, ip_pais, dispositivo, firmante";
+  "id, company_id, tipo, contract_id, customer_id, lead_id, proposal_id, codigo, estado, signer_email, signer_name, telefono_destino, party_kind_previsto, sent_at, sent_by_user_id, opened_at, signed_at, expires_at, cancelled_at, cancellation_reason, confirmado_at, confirmado_por, rechazado_at, rechazado_por, motivo_rechazo, datos_guardados_at, condiciones_snapshot, avisos, plantilla, documento_presentado_id, documento_final_id, documento_final_sha256, geo_estado, geo_motivo, signer_ip, ip_ciudad, ip_pais, dispositivo, firmante, direccion_id, free_trial_id";
 
 export interface SobreAlta {
   id: string;
@@ -129,6 +139,20 @@ export interface SobreAlta {
   ip_pais: string | null;
   dispositivo: { tipo?: string; sistema?: string; navegador?: string } | null;
   firmante: { nombre?: string; documento?: string | null; cargo?: string | null } | null;
+  /** Prueba gratuita a distancia: dirección de instalación que dejó el cliente. */
+  direccion_id: string | null;
+  /** Prueba gratuita a distancia: la prueba creada al confirmar. */
+  free_trial_id: string | null;
+}
+
+/** ¿Es un alta de PRUEBA GRATUITA (sin contrato)? */
+export function esAltaDePrueba(s: Pick<SobreAlta, "condiciones_snapshot">): boolean {
+  return esCondicionesPrueba(s.condiciones_snapshot);
+}
+
+/** ¿Ya rellenó el cliente sus datos? Alquiler: hay contrato. Prueba: hay dirección. */
+export function datosDelAltaGuardados(s: Pick<SobreAlta, "contract_id" | "direccion_id" | "condiciones_snapshot">): boolean {
+  return esAltaDePrueba(s) ? !!s.direccion_id : !!s.contract_id;
 }
 
 export async function leerSobreAlta(admin: Admin, companyId: string, sobreId: string): Promise<SobreAlta | null> {
@@ -374,7 +398,7 @@ async function crearMandatoBorrador(
 }
 
 export type ResultadoDatosAlta =
-  | { ok: true; contractId: string; avisos: AvisoAlta[] }
+  | { ok: true; contractId: string | null; avisos: AvisoAlta[] }
   | { ok: false; error: string };
 
 /**
@@ -391,6 +415,7 @@ export async function guardarDatosAltaNucleo(
   d: DatosAltaValidos,
   pet: { ip: string | null; userAgent: string | null },
 ): Promise<ResultadoDatosAlta> {
+  if (esAltaDePrueba(sobre)) return guardarDatosPruebaNucleo(admin, sobre, d, pet);
   const cond = leerCondiciones(sobre.condiciones_snapshot);
   if (!cond || !sobre.proposal_id) return { ok: false, error: "Este envío no tiene condiciones. Avisa a la empresa." };
   const comercial = sobre.sent_by_user_id;
@@ -406,113 +431,7 @@ export async function guardarDatosAltaNucleo(
     const dup = await avisosDeDuplicados(admin, sobre, d, sobre.customer_id);
     const avisos = [...dup.avisos];
 
-    // 1) Cliente.
-    let customerId = sobre.customer_id;
-    let fichaExistente = false;
-    if (!customerId && dup.usarClienteId) {
-      customerId = dup.usarClienteId;
-      fichaExistente = true;
-    }
-    if (!customerId) {
-      let dueno = comercial;
-      if (sobre.lead_id && comercial) {
-        try {
-          const { resolverDuenoCliente } = await import("@/modules/leads/dueno-cliente");
-          dueno = await resolverDuenoCliente(admin, {
-            leadId: sobre.lead_id,
-            companyId,
-            asignado: comercial,
-            creador: comercial,
-            convierte: comercial,
-          });
-        } catch {
-          /* se queda el comercial que envió */
-        }
-      }
-      const { data: creado, error } = await admin
-        .from("customers")
-        .insert({
-          company_id: companyId,
-          ...payloadCliente(d),
-          email: sobre.signer_email,
-          is_active: true,
-          source_lead_id: sobre.lead_id,
-          assigned_user_id: dueno,
-          assigned_at: new Date().toISOString(),
-          created_by: comercial,
-          alta_remota_estado: "sin_firmar",
-          alta_remota_sobre_id: sobre.id,
-        })
-        .select("id")
-        .single();
-      if (error) throw new Error(`No se pudo guardar el cliente: ${error.message}`);
-      customerId = (creado as { id: string }).id;
-      await admin
-        .from("contract_remote_signatures")
-        .update({ customer_id: customerId })
-        .eq("id", sobre.id)
-        .eq("company_id", companyId);
-      try {
-        await admin.from("events").insert({
-          company_id: companyId,
-          subject_type: "customer",
-          subject_id: customerId,
-          kind: "customer.created",
-          payload: { from_lead: sobre.lead_id, alta_remota: sobre.codigo },
-          actor_user_id: null,
-        });
-      } catch {
-        /* informativo */
-      }
-    }
-
-    // 2) Dirección de instalación (en la ficha existente se AÑADE, no se pisa).
-    const { data: principal } = await admin
-      .from("addresses")
-      .select("id")
-      .eq("company_id", companyId)
-      .eq("customer_id", customerId)
-      .eq("is_primary", true)
-      .is("deleted_at", null)
-      .limit(1)
-      .maybeSingle();
-    const esPrincipal = !principal;
-    // Reintento tras un fallo a medias (cliente ya creado por este envío):
-    // se corrige su dirección y su cuenta en vez de añadir otras.
-    const reintento = !!sobre.customer_id;
-    if (reintento && principal) {
-      await admin
-        .from("addresses")
-        .update(payloadDireccion(d))
-        .eq("id", (principal as { id: string }).id)
-        .eq("company_id", companyId);
-      await admin
-        .from("customer_bank_accounts")
-        .update({ deleted_at: new Date().toISOString(), is_primary: false })
-        .eq("customer_id", customerId)
-        .eq("company_id", companyId)
-        .is("deleted_at", null);
-    } else {
-      const { error } = await admin.from("addresses").insert({
-        company_id: companyId,
-        customer_id: customerId,
-        kind: fichaExistente && !esPrincipal ? "installation" : d.party_kind === "company" ? "office" : "home",
-        label: fichaExistente && !esPrincipal ? `Alta a distancia ${sobre.codigo ?? ""}`.trim() : null,
-        is_primary: esPrincipal,
-        ...payloadDireccion(d),
-        geo_source: "none",
-        created_by: comercial,
-      });
-      if (error) throw new Error(`No se pudo guardar la dirección: ${error.message}`);
-      if (fichaExistente && !esPrincipal) {
-        avisos.push({
-          tipo: "ficha_existente",
-          texto: "La dirección que ha escrito se ha añadido a su ficha como dirección de instalación (la principal no se ha cambiado).",
-          importante: true,
-          ficha: { entidad: "customer", id: customerId },
-        });
-      }
-    }
+    const { customerId, fichaExistente } = await clienteYDireccion(admin, sobre, d, dup.usarClienteId, avisos);
 
     // 3) Cuenta bancaria (en la ficha existente, sin quitar la principal).
     const { count: cuentas } = await admin
@@ -656,6 +575,134 @@ export async function guardarDatosAltaNucleo(
     await soltarBloqueo(admin, sobre);
     return { ok: false, error: e instanceof Error ? e.message : "No se pudieron guardar tus datos." };
   }
+}
+
+/**
+ * Pasos 1 y 2 de «Tus datos» (comunes al alquiler y a la prueba gratuita):
+ * cliente (nuevo o la ficha con su mismo DNI y correo) y dirección de
+ * instalación (en la ficha existente se AÑADE, no se pisa). Empuja a
+ * `avisos` los que salgan.
+ */
+async function clienteYDireccion(
+  admin: Admin,
+  sobre: SobreAlta,
+  d: DatosAltaValidos,
+  usarClienteId: string | null,
+  avisos: AvisoAlta[],
+): Promise<{ customerId: string; fichaExistente: boolean; direccionId: string | null }> {
+  const comercial = sobre.sent_by_user_id;
+  const companyId = sobre.company_id;
+  let direccionId: string | null = null;
+  // 1) Cliente.
+  let customerId = sobre.customer_id;
+  let fichaExistente = false;
+  if (!customerId && usarClienteId) {
+    customerId = usarClienteId;
+    fichaExistente = true;
+  }
+  if (!customerId) {
+    let dueno = comercial;
+    if (sobre.lead_id && comercial) {
+      try {
+        const { resolverDuenoCliente } = await import("@/modules/leads/dueno-cliente");
+        dueno = await resolverDuenoCliente(admin, {
+          leadId: sobre.lead_id,
+          companyId,
+          asignado: comercial,
+          creador: comercial,
+          convierte: comercial,
+        });
+      } catch {
+        /* se queda el comercial que envió */
+      }
+    }
+    const { data: creado, error } = await admin
+      .from("customers")
+      .insert({
+        company_id: companyId,
+        ...payloadCliente(d),
+        email: sobre.signer_email,
+        is_active: true,
+        source_lead_id: sobre.lead_id,
+        assigned_user_id: dueno,
+        assigned_at: new Date().toISOString(),
+        created_by: comercial,
+        alta_remota_estado: "sin_firmar",
+        alta_remota_sobre_id: sobre.id,
+      })
+      .select("id")
+      .single();
+    if (error) throw new Error(`No se pudo guardar el cliente: ${error.message}`);
+    customerId = (creado as { id: string }).id;
+    await admin
+      .from("contract_remote_signatures")
+      .update({ customer_id: customerId })
+      .eq("id", sobre.id)
+      .eq("company_id", companyId);
+    try {
+      await admin.from("events").insert({
+        company_id: companyId,
+        subject_type: "customer",
+        subject_id: customerId,
+        kind: "customer.created",
+        payload: { from_lead: sobre.lead_id, alta_remota: sobre.codigo },
+        actor_user_id: null,
+      });
+    } catch {
+      /* informativo */
+    }
+  }
+
+  // 2) Dirección de instalación (en la ficha existente se AÑADE, no se pisa).
+  const { data: principal } = await admin
+    .from("addresses")
+    .select("id")
+    .eq("company_id", companyId)
+    .eq("customer_id", customerId)
+    .eq("is_primary", true)
+    .is("deleted_at", null)
+    .limit(1)
+    .maybeSingle();
+  const esPrincipal = !principal;
+  // Reintento tras un fallo a medias (cliente ya creado por este envío):
+  // se corrige su dirección y su cuenta en vez de añadir otras.
+  const reintento = !!sobre.customer_id;
+  if (reintento && principal) {
+    direccionId = (principal as { id: string }).id;
+    await admin
+      .from("addresses")
+      .update(payloadDireccion(d))
+      .eq("id", (principal as { id: string }).id)
+      .eq("company_id", companyId);
+    await admin
+      .from("customer_bank_accounts")
+      .update({ deleted_at: new Date().toISOString(), is_primary: false })
+      .eq("customer_id", customerId)
+      .eq("company_id", companyId)
+      .is("deleted_at", null);
+  } else {
+    const { data: nueva, error } = await admin.from("addresses").insert({
+      company_id: companyId,
+      customer_id: customerId,
+      kind: fichaExistente && !esPrincipal ? "installation" : d.party_kind === "company" ? "office" : "home",
+      label: fichaExistente && !esPrincipal ? `Alta a distancia ${sobre.codigo ?? ""}`.trim() : null,
+      is_primary: esPrincipal,
+      ...payloadDireccion(d),
+      geo_source: "none",
+      created_by: comercial,
+    }).select("id").single();
+    if (error) throw new Error(`No se pudo guardar la dirección: ${error.message}`);
+    direccionId = (nueva as { id: string } | null)?.id ?? null;
+    if (fichaExistente && !esPrincipal) {
+      avisos.push({
+        tipo: "ficha_existente",
+        texto: "La dirección que ha escrito se ha añadido a su ficha como dirección de instalación (la principal no se ha cambiado).",
+        importante: true,
+        ficha: { entidad: "customer", id: customerId },
+      });
+    }
+  }
+  return { customerId: customerId!, fichaExistente, direccionId };
 }
 
 /** Marca de alta, forma de pago, fecha de inicio (hoy) y 1.ª cuota, como el paso 4 del asistente. */
@@ -813,6 +860,210 @@ async function corregirDatosAlta(
     datos: { party_kind: d.party_kind, correccion: true, con_iban: !!d.iban_normalizado, avisos: avisos.length },
   });
   return { ok: true, contractId, avisos };
+}
+
+// ---------------------------------------------------------------------------
+// PRUEBA GRATUITA a distancia (Mario 2026-12-05): «Tus datos» crea o usa el
+// cliente y la dirección de instalación (mismos pasos que el alquiler), sin
+// IBAN, propuesta ni contrato. La prueba se crea al CONFIRMAR la oficina.
+// ---------------------------------------------------------------------------
+async function guardarDatosPruebaNucleo(
+  admin: Admin,
+  sobre: SobreAlta,
+  d: DatosAltaValidos,
+  pet: { ip: string | null; userAgent: string | null },
+): Promise<ResultadoDatosAlta> {
+  if (!leerCondicionesPrueba(sobre.condiciones_snapshot)) {
+    return { ok: false, error: "Este envío no tiene condiciones. Avisa a la empresa." };
+  }
+  if (sobre.direccion_id) return corregirDatosPrueba(admin, sobre, d, pet);
+  const companyId = sobre.company_id;
+  if (!(await bloquearGuardado(admin, sobre))) {
+    return { ok: false, error: "Estamos guardando tus datos. Espera unos segundos y vuelve a intentarlo." };
+  }
+  try {
+    const dup = await avisosDeDuplicados(admin, sobre, d, sobre.customer_id);
+    const avisos = [...dup.avisos];
+    const { customerId, fichaExistente, direccionId } = await clienteYDireccion(admin, sobre, d, dup.usarClienteId, avisos);
+    if (!direccionId) throw new Error("No se pudo guardar la dirección de instalación.");
+
+    const todos = mezclarAvisos(sinAvisosDeDatos(leerAvisos(sobre.avisos)), avisos);
+    const firmante = firmanteDeDatos(d);
+    const { error: sErr } = await admin
+      .from("contract_remote_signatures")
+      .update({
+        customer_id: customerId,
+        direccion_id: direccionId,
+        estado: "datos_completos",
+        signer_name: firmante.nombre,
+        party_kind_previsto: d.party_kind,
+        firmante: { nombre: firmante.nombre, documento: firmante.documento, cargo: firmante.cargo },
+        borrador_cifrado: await cifrarBorrador(d),
+        avisos: todos,
+        documento_presentado_id: null,
+        documento_presentado_sha256: null,
+      })
+      .eq("id", sobre.id)
+      .eq("company_id", companyId)
+      .is("signed_at", null);
+    if (sErr) throw new Error(sErr.message);
+
+    await registrarEventoFirmaSeguro(admin, {
+      companyId,
+      sobreId: sobre.id,
+      tipo: "datos_guardados",
+      actor: "firmante",
+      ip: pet.ip,
+      userAgent: pet.userAgent,
+      datos: { party_kind: d.party_kind, ficha_existente: fichaExistente, prueba_gratuita: true, avisos: todos.length },
+    });
+    for (const a of dup.avisos) {
+      await registrarEventoFirmaSeguro(admin, {
+        companyId,
+        sobreId: sobre.id,
+        tipo: "duplicado_detectado",
+        actor: "sistema",
+        datos: { tipo: a.tipo, entidad: a.ficha?.entidad ?? null, id: a.ficha?.id ?? null },
+      });
+    }
+    return { ok: true, contractId: null, avisos: todos };
+  } catch (e) {
+    await soltarBloqueo(admin, sobre);
+    return { ok: false, error: e instanceof Error ? e.message : "No se pudieron guardar tus datos." };
+  }
+}
+
+/** «Hay un dato mal» antes de aceptar la prueba: corrige la ficha creada por este envío. */
+async function corregirDatosPrueba(
+  admin: Admin,
+  sobre: SobreAlta,
+  d: DatosAltaValidos,
+  pet: { ip: string | null; userAgent: string | null },
+): Promise<ResultadoDatosAlta> {
+  const companyId = sobre.company_id;
+  const customerId = sobre.customer_id;
+  if (!customerId || !sobre.direccion_id) return { ok: false, error: "Este envío no tiene cliente. Avisa a la empresa." };
+  if (sobre.signed_at) return { ok: false, error: "Ya has aceptado las condiciones: no se pueden cambiar los datos." };
+  const { data: cu } = await admin
+    .from("customers")
+    .select("id, alta_remota_sobre_id")
+    .eq("id", customerId)
+    .eq("company_id", companyId)
+    .maybeSingle();
+  // Mismo criterio que el alquiler: una ficha que ya existía no se toca desde aquí.
+  if ((cu as { alta_remota_sobre_id: string | null } | null)?.alta_remota_sobre_id !== sobre.id) {
+    return {
+      ok: false,
+      error: "Tus datos ya estaban en una ficha de la empresa. Para corregirlos, avisa a la empresa: no aceptes con datos incorrectos.",
+    };
+  }
+  const dup = await avisosDeDuplicados(admin, sobre, d, customerId);
+  const avisos = mezclarAvisos(sinAvisosDeDatos(leerAvisos(sobre.avisos)), dup.avisos.filter((a) => a.tipo !== "ficha_existente"));
+  const { error: uErr } = await admin.from("customers").update(payloadCliente(d)).eq("id", customerId).eq("company_id", companyId);
+  if (uErr) return { ok: false, error: `No se pudieron guardar tus datos: ${uErr.message}` };
+  // La dirección de instalación es la de este envío (en una ficha existente se añadió aparte).
+  await admin.from("addresses").update(payloadDireccion(d)).eq("id", sobre.direccion_id).eq("company_id", companyId);
+
+  const firmante = firmanteDeDatos(d);
+  await admin
+    .from("contract_remote_signatures")
+    .update({
+      signer_name: firmante.nombre,
+      party_kind_previsto: d.party_kind,
+      firmante: { nombre: firmante.nombre, documento: firmante.documento, cargo: firmante.cargo },
+      borrador_cifrado: await cifrarBorrador(d),
+      avisos,
+      estado: "datos_completos",
+      documento_presentado_id: null,
+      documento_presentado_sha256: null,
+    })
+    .eq("id", sobre.id)
+    .eq("company_id", companyId)
+    .is("signed_at", null);
+  if (sobre.documento_presentado_id) {
+    await registrarEventoFirmaSeguro(admin, {
+      companyId,
+      sobreId: sobre.id,
+      tipo: "documento_sustituido",
+      actor: "firmante",
+      ip: pet.ip,
+      userAgent: pet.userAgent,
+      datos: { document_id: sobre.documento_presentado_id, motivo: "datos corregidos" },
+    });
+  }
+  await registrarEventoFirmaSeguro(admin, {
+    companyId,
+    sobreId: sobre.id,
+    tipo: "datos_guardados",
+    actor: "firmante",
+    ip: pet.ip,
+    userAgent: pet.userAgent,
+    datos: { party_kind: d.party_kind, correccion: true, prueba_gratuita: true, avisos: avisos.length },
+  });
+  return { ok: true, contractId: null, avisos };
+}
+
+/** Tras la conformidad con la prueba (sin efectos: la prueba se crea al confirmar). */
+export async function trasAceptarPrueba(
+  admin: Admin,
+  sobre: SobreAlta,
+  a: { geoObtenida: boolean; geoMotivo: string | null; comunicaciones: boolean; ip: string | null },
+): Promise<void> {
+  const companyId = sobre.company_id;
+  await admin
+    .from("customers")
+    .update({ alta_remota_estado: "pendiente_confirmacion" })
+    .eq("company_id", companyId)
+    .eq("alta_remota_sobre_id", sobre.id)
+    .eq("alta_remota_estado", "sin_firmar");
+  if (sobre.customer_id) {
+    try {
+      await admin.from("customer_consents").insert([
+        {
+          company_id: companyId,
+          customer_id: sobre.customer_id,
+          kind: "data_processing",
+          granted: true,
+          source: "free_trial_remote",
+          source_ref_id: sobre.id,
+          evidence: { firma_remota: sobre.codigo, ip: a.ip },
+          recorded_by: null,
+        },
+        {
+          company_id: companyId,
+          customer_id: sobre.customer_id,
+          kind: "commercial",
+          granted: a.comunicaciones,
+          source: "free_trial_remote",
+          source_ref_id: sobre.id,
+          evidence: { firma_remota: sobre.codigo, ip: a.ip },
+          recorded_by: null,
+        },
+      ]);
+    } catch (e) {
+      console.error("[alta-remota] consentimientos (prueba):", e);
+    }
+  }
+  if (!a.geoObtenida) {
+    const avisos = mezclarAvisos(leerAvisos(sobre.avisos), [
+      { tipo: "ubicacion", texto: `Aceptado sin ubicación: ${a.geoMotivo ?? "no disponible"}.`, importante: true },
+    ]);
+    await admin.from("contract_remote_signatures").update({ avisos }).eq("id", sobre.id).eq("company_id", companyId);
+  }
+  try {
+    const { notifyByRoles } = await import("@/modules/notifications/notifier");
+    await notifyByRoles(companyId, ["company_admin", "commercial_director"], {
+      kind: "firma_remota.alta_firmada",
+      severity: "info",
+      title: "Prueba gratuita a distancia por confirmar",
+      body: `${sobre.signer_name ?? sobre.signer_email} ha aceptado las condiciones de la prueba (${sobre.codigo ?? "envío"}). Revisa y confirma el alta.`,
+      subject_type: "customer",
+      subject_id: sobre.customer_id,
+      action_url: "/altas-por-confirmar",
+    });
+  } catch (e) {
+    console.error("[alta-remota] aviso a la oficina (prueba):", e);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1064,6 +1315,7 @@ export async function confirmarAltaNucleo(
   const sobre = await leerSobreAlta(admin, a.companyId, a.sobreId);
   if (!sobre) return { ok: false, error: "Alta no encontrada" };
   if (!puedeConfirmarEstado(estadoDeSobreAlta(sobre))) return { ok: false, error: "Esta alta no está firmada o ya se decidió." };
+  if (esAltaDePrueba(sobre)) return confirmarPruebaNucleo(admin, sobre, a);
   if (!sobre.contract_id || !sobre.customer_id) return { ok: false, error: "El alta no tiene contrato o cliente." };
   const ahora = new Date();
 
@@ -1076,6 +1328,7 @@ export async function confirmarAltaNucleo(
     .not("signed_at", "is", null)
     .is("confirmado_at", null)
     .is("rechazado_at", null)
+    .is("cancelled_at", null)
     .select("id");
   if (error) return { ok: false, error: error.message };
   if (!(marcado ?? []).length) return { ok: false, error: "Otra persona acaba de decidir esta alta. Recarga la página." };
@@ -1150,6 +1403,119 @@ export async function confirmarAltaNucleo(
   return { ok: true };
 }
 
+/** Confirmar una PRUEBA GRATUITA a distancia: crea la prueba con el flujo de siempre. */
+async function confirmarPruebaNucleo(
+  admin: Admin,
+  sobre: SobreAlta,
+  a: { companyId: string; usuarioId: string },
+): Promise<ResultadoDecision> {
+  const cond = leerCondicionesPrueba(sobre.condiciones_snapshot);
+  if (!cond || !sobre.customer_id || !sobre.direccion_id) {
+    return { ok: false, error: "El alta no tiene cliente, dirección o condiciones de la prueba." };
+  }
+  const ahora = new Date();
+  const { data: marcado, error } = await admin
+    .from("contract_remote_signatures")
+    .update({ estado: "confirmado", confirmado_at: ahora.toISOString(), confirmado_por: a.usuarioId })
+    .eq("id", sobre.id)
+    .eq("company_id", a.companyId)
+    .not("signed_at", "is", null)
+    .is("confirmado_at", null)
+    .is("rechazado_at", null)
+    .is("cancelled_at", null)
+    .select("id");
+  if (error) return { ok: false, error: error.message };
+  if (!(marcado ?? []).length) return { ok: false, error: "Otra persona acaba de decidir esta alta. Recarga la página." };
+
+  let pruebaId = sobre.free_trial_id;
+  if (!pruebaId) {
+    let comercialNombre: string | null = null;
+    if (sobre.sent_by_user_id) {
+      const { data: up } = await admin
+        .from("user_profiles")
+        .select("full_name")
+        .eq("user_id", sobre.sent_by_user_id)
+        .eq("company_id", a.companyId)
+        .maybeSingle();
+      comercialNombre = (up as { full_name: string | null } | null)?.full_name ?? null;
+    }
+    const { crearPruebaDesdeAltaNucleo } = await import("@/modules/free-trials/crear-desde-alta-servidor");
+    const r = await crearPruebaDesdeAltaNucleo(admin, {
+      companyId: a.companyId,
+      customerId: sobre.customer_id,
+      direccionId: sobre.direccion_id,
+      comercialId: sobre.sent_by_user_id,
+      comercialNombre,
+      clienteNombre: sobre.firmante?.nombre ?? sobre.signer_name,
+      duracionDias: cond.duracion_dias,
+      condicionesTexto: cond.condiciones_texto,
+      disponibilidad: cond.disponibilidad,
+      notas: cond.notas,
+      codigoSobre: sobre.codigo,
+      items: cond.lineas.map((l) => ({ product_id: l.product_id, product_name_snapshot: l.nombre, quantity: l.cantidad })),
+    });
+    if (!r.ok) {
+      // Sin prueba no hay alta: se deshace la marca para poder reintentar.
+      await admin
+        .from("contract_remote_signatures")
+        .update({ estado: "firmado", confirmado_at: null, confirmado_por: null })
+        .eq("id", sobre.id)
+        .eq("company_id", a.companyId)
+        .is("free_trial_id", null);
+      return { ok: false, error: r.error };
+    }
+    pruebaId = r.id;
+    await admin.from("contract_remote_signatures").update({ free_trial_id: pruebaId }).eq("id", sobre.id).eq("company_id", a.companyId);
+    await registrarEventoFirmaSeguro(admin, {
+      companyId: a.companyId,
+      sobreId: sobre.id,
+      tipo: "prueba_creada",
+      actor: "empresa",
+      actorUserId: a.usuarioId,
+      datos: { free_trial_id: pruebaId },
+    });
+  }
+
+  await admin
+    .from("customers")
+    .update({ alta_remota_estado: "confirmado" })
+    .eq("id", sobre.customer_id)
+    .eq("company_id", a.companyId)
+    .eq("alta_remota_sobre_id", sobre.id);
+  if (sobre.lead_id) {
+    await admin
+      .from("leads")
+      .update(cambiosLeadAlConfirmar(sobre.customer_id, ahora))
+      .eq("id", sobre.lead_id)
+      .eq("company_id", a.companyId);
+  }
+  await registrarEventoFirmaSeguro(admin, {
+    companyId: a.companyId,
+    sobreId: sobre.id,
+    tipo: "confirmado",
+    actor: "empresa",
+    actorUserId: a.usuarioId,
+  });
+  try {
+    await admin.from("events").insert({
+      company_id: a.companyId,
+      subject_type: "free_trial",
+      subject_id: pruebaId,
+      kind: "free_trial.alta_remota_confirmada",
+      payload: { sobre: sobre.codigo },
+      actor_user_id: a.usuarioId,
+    });
+  } catch {
+    /* informativo */
+  }
+  await avisarComercial(admin, { ...sobre, free_trial_id: pruebaId }, {
+    kind: "firma_remota.alta_confirmada",
+    title: "Prueba gratuita confirmada",
+    body: `La oficina ha confirmado la prueba gratuita de ${sobre.signer_name ?? sobre.signer_email}. Queda por agendar la instalación.`,
+  });
+  return { ok: true };
+}
+
 export async function rechazarAltaNucleo(
   admin: Admin,
   a: { companyId: string; sobreId: string; usuarioId: string; motivo: string },
@@ -1166,6 +1532,7 @@ export async function rechazarAltaNucleo(
     .not("signed_at", "is", null)
     .is("confirmado_at", null)
     .is("rechazado_at", null)
+    .is("cancelled_at", null)
     .select("id");
   if (error) return { ok: false, error: error.message };
   if (!(marcado ?? []).length) return { ok: false, error: "Otra persona acaba de decidir esta alta. Recarga la página." };
@@ -1205,6 +1572,29 @@ export async function rechazarAltaNucleo(
       .eq("company_id", a.companyId)
       .eq("alta_remota_sobre_id", sobre.id);
   }
+  // El lead mínimo queda BLOQUEADO (Mario 2026-12-05): ni se trabaja ni se
+  // envía nada desde él hasta que admin o director lo desbloquee o lo borre.
+  if (sobre.lead_id) {
+    const { error: lErr } = await admin
+      .from("leads")
+      .update(cambiosLeadAlRechazar(a.usuarioId, a.motivo, new Date(ahora)))
+      .eq("id", sobre.lead_id)
+      .eq("company_id", a.companyId)
+      .is("deleted_at", null);
+    if (lErr) console.error("[alta-remota] bloquear lead:", lErr.message);
+    try {
+      await admin.from("events").insert({
+        company_id: a.companyId,
+        subject_type: "lead",
+        subject_id: sobre.lead_id,
+        kind: "lead.bloqueado",
+        payload: { sobre: sobre.codigo, motivo: a.motivo },
+        actor_user_id: a.usuarioId,
+      });
+    } catch {
+      /* informativo */
+    }
+  }
   await registrarEventoFirmaSeguro(admin, {
     companyId: a.companyId,
     sobreId: sobre.id,
@@ -1213,22 +1603,24 @@ export async function rechazarAltaNucleo(
     actorUserId: a.usuarioId,
     datos: { motivo: a.motivo },
   });
-  try {
-    await admin.from("events").insert({
-      company_id: a.companyId,
-      subject_type: "contract",
-      subject_id: sobre.contract_id,
-      kind: "contract.alta_remota_rechazada",
-      payload: { sobre: sobre.codigo, motivo: a.motivo },
-      actor_user_id: a.usuarioId,
-    });
-  } catch {
-    /* informativo */
+  if (sobre.contract_id) {
+    try {
+      await admin.from("events").insert({
+        company_id: a.companyId,
+        subject_type: "contract",
+        subject_id: sobre.contract_id,
+        kind: "contract.alta_remota_rechazada",
+        payload: { sobre: sobre.codigo, motivo: a.motivo },
+        actor_user_id: a.usuarioId,
+      });
+    } catch {
+      /* informativo */
+    }
   }
   await avisarComercial(admin, sobre, {
     kind: "firma_remota.alta_rechazada",
     title: "Alta rechazada",
-    body: `La oficina ha rechazado el alta de ${sobre.signer_name ?? sobre.signer_email}: ${a.motivo}`,
+    body: `La oficina ha rechazado el alta de ${sobre.signer_name ?? sobre.signer_email}: ${a.motivo}${sobre.lead_id ? ". El lead queda bloqueado." : ""}`,
   });
   return { ok: true };
 }
@@ -1239,6 +1631,12 @@ async function avisarComercial(
   n: { kind: string; title: string; body: string },
 ): Promise<void> {
   if (!sobre.sent_by_user_id) return;
+  // Prueba gratuita: sin contrato; el aviso apunta a la prueba (si ya existe) o al cliente.
+  const sujeto = sobre.contract_id
+    ? { subject_type: "contract", subject_id: sobre.contract_id }
+    : sobre.free_trial_id
+      ? { subject_type: "free_trial", subject_id: sobre.free_trial_id }
+      : { subject_type: "customer", subject_id: sobre.customer_id };
   try {
     await admin.from("notifications").insert({
       company_id: sobre.company_id,
@@ -1247,8 +1645,7 @@ async function avisarComercial(
       severity: "info",
       title: n.title,
       body: n.body.slice(0, 300),
-      subject_type: "contract",
-      subject_id: sobre.contract_id,
+      ...sujeto,
       action_url: "/asistente/a-distancia?ver=envios",
     });
   } catch {
@@ -1295,4 +1692,267 @@ export async function limpiarAltaCaducada(admin: Admin, companyId: string, sobre
   const sobre = await leerSobreAlta(admin, companyId, sobreId);
   if (!sobre) return; // no es un alta
   await deshacerAltaSinFirmar(admin, companyId, sobre, "Alta a distancia caducada sin firmar");
+}
+
+// ---------------------------------------------------------------------------
+// Tras firmar y ANTES de decidir la oficina (Mario 2026-12-05): el comercial
+// del envío (o admin/director; la acción lo comprueba) puede anular o
+// corregir datos. El documento firmado NUNCA se toca.
+// ---------------------------------------------------------------------------
+export async function anularAltaFirmadaNucleo(
+  admin: Admin,
+  a: { companyId: string; sobre: SobreAlta; usuarioId: string; motivo: string },
+): Promise<ResultadoDecision> {
+  const sobre = a.sobre;
+  if (!puedeTocarAltaFirmada(estadoDeSobreAlta(sobre))) {
+    return { ok: false, error: "Solo se puede anular un alta firmada que la oficina aún no ha decidido." };
+  }
+  const ahora = new Date().toISOString();
+  const { data: marcado, error } = await admin
+    .from("contract_remote_signatures")
+    .update({ cancelled_at: ahora, cancellation_reason: a.motivo, estado: "anulado", anulado_por: a.usuarioId })
+    .eq("id", sobre.id)
+    .eq("company_id", a.companyId)
+    .not("signed_at", "is", null)
+    .is("confirmado_at", null)
+    .is("rechazado_at", null)
+    .is("cancelled_at", null)
+    .select("id");
+  if (error) return { ok: false, error: error.message };
+  if (!(marcado ?? []).length) return { ok: false, error: "La oficina acaba de decidir esta alta o ya estaba anulada. Recarga la página." };
+
+  const razon = `Alta a distancia anulada tras la firma: ${a.motivo}`;
+  if (sobre.contract_id) {
+    await admin
+      .from("contract_payments")
+      .update({ status: "cancelled", notes: razon })
+      .eq("contract_id", sobre.contract_id)
+      .eq("company_id", a.companyId)
+      .eq("status", "pending");
+    await admin
+      .from("contracts")
+      .update({
+        status: "cancelled",
+        cancelled_at: ahora,
+        cancelled_by_user_id: a.usuarioId,
+        cancellation_reason: razon,
+        // [decide] La oficina no llegó a decidir; «rechazado» = no confirmado (el check no tiene «anulado»).
+        confirmacion_estado: "rechazado",
+      })
+      .eq("id", sobre.contract_id)
+      .eq("company_id", a.companyId);
+    await admin
+      .from("sepa_mandates")
+      .update({ status: "cancelled", cancelled_at: ahora, cancelled_by: a.usuarioId, cancellation_reason: "Alta a distancia anulada" })
+      .eq("contract_id", sobre.contract_id)
+      .eq("company_id", a.companyId)
+      .in("status", ["draft", "active"]);
+  }
+  // El cliente creado por ESTE envío se da de baja, como en la caducidad.
+  await admin
+    .from("customers")
+    .update({ deleted_at: ahora, deleted_reason: razon })
+    .eq("company_id", a.companyId)
+    .eq("alta_remota_sobre_id", sobre.id)
+    .in("alta_remota_estado", ["sin_firmar", "pendiente_confirmacion"]);
+
+  await registrarEventoFirmaSeguro(admin, {
+    companyId: a.companyId,
+    sobreId: sobre.id,
+    tipo: "anulado",
+    actor: "empresa",
+    actorUserId: a.usuarioId,
+    datos: { motivo: a.motivo, tras_firma: true },
+  });
+  try {
+    await admin.from("events").insert({
+      company_id: a.companyId,
+      subject_type: sobre.contract_id ? "contract" : "customer",
+      subject_id: sobre.contract_id ?? sobre.customer_id,
+      kind: "firma_remota.alta_anulada_tras_firma",
+      payload: { sobre: sobre.codigo, motivo: a.motivo },
+      actor_user_id: a.usuarioId,
+    });
+  } catch {
+    /* informativo */
+  }
+  return { ok: true };
+}
+
+/** Lo que el comercial puede corregir: ficha creada por ESTE envío y su dirección de instalación. */
+export async function leerDatosCorregibles(
+  admin: Admin,
+  sobre: SobreAlta,
+): Promise<{ ok: true; datos: DatosCorregibles; direccionId: string } | { ok: false; error: string }> {
+  if (!sobre.customer_id) return { ok: false, error: "Este envío no tiene cliente." };
+  const { data: cu } = await admin
+    .from("customers")
+    .select("id, party_kind, first_name, last_name, legal_name, tax_id, phone_primary, alta_remota_sobre_id")
+    .eq("id", sobre.customer_id)
+    .eq("company_id", sobre.company_id)
+    .maybeSingle();
+  const c = cu as {
+    party_kind: string;
+    first_name: string | null;
+    last_name: string | null;
+    legal_name: string | null;
+    tax_id: string | null;
+    phone_primary: string | null;
+    alta_remota_sobre_id: string | null;
+  } | null;
+  if (!c) return { ok: false, error: "Cliente no encontrado." };
+  if (c.alta_remota_sobre_id !== sobre.id) {
+    return { ok: false, error: "El cliente ya tenía ficha antes del envío: corrige sus datos desde su ficha cuando se confirme el alta." };
+  }
+  let q = admin
+    .from("addresses")
+    .select("id, street_type, street, street_number, floor, door, postal_code, city, province")
+    .eq("company_id", sobre.company_id)
+    .eq("customer_id", sobre.customer_id)
+    .is("deleted_at", null);
+  q = sobre.direccion_id ? q.eq("id", sobre.direccion_id) : q.eq("is_primary", true);
+  const { data: dir } = await q.limit(1).maybeSingle();
+  const d = dir as (Record<string, string | null> & { id: string }) | null;
+  if (!d) return { ok: false, error: "No se encontró la dirección de instalación." };
+  return {
+    ok: true,
+    direccionId: d.id,
+    datos: {
+      party_kind: c.party_kind === "company" ? "company" : "individual",
+      first_name: c.first_name ?? "",
+      last_name: c.last_name ?? "",
+      legal_name: c.legal_name ?? "",
+      tax_id: c.tax_id ?? "",
+      phone: c.phone_primary ?? "",
+      iban: "",
+      direccion: {
+        street_type: d.street_type ?? "calle",
+        street: d.street ?? "",
+        street_number: d.street_number ?? "",
+        floor: d.floor ?? "",
+        door: d.door ?? "",
+        postal_code: d.postal_code ?? "",
+        city: d.city ?? "",
+        province: d.province ?? "",
+      },
+    },
+  };
+}
+
+export type ResultadoCorreccion =
+  | { ok: true; campos: CampoCorreccion[] }
+  | { ok: false; error: string; requiere_reenvio?: boolean; campos?: CampoCorreccion[] };
+
+function textoDireccion(d: DatosCorregibles["direccion"]): string {
+  return [`${d.street_type} ${d.street}`.trim(), d.street_number, d.floor, d.door, d.postal_code, d.city, d.province]
+    .filter(Boolean)
+    .join(", ");
+}
+
+function telefonoTapado(t: string): string {
+  const cifras = t.replace(/\D/g, "");
+  return cifras.length >= 3 ? `…${cifras.slice(-3)}` : "—";
+}
+
+/**
+ * Corrige datos de contacto de un alta FIRMADA sin decidir. Si lo cambiado es
+ * parte de lo firmado (titular, documento o IBAN), no se aplica: hay que
+ * volver a firmar (anular y enviar de nuevo). Lo aplicado queda en la pista
+ * y como aviso para la oficina; el documento firmado no cambia.
+ */
+export async function corregirAltaFirmadaNucleo(
+  admin: Admin,
+  a: { sobre: SobreAlta; usuarioId: string; usuarioNombre: string | null; propuesta: DatosCorregibles },
+): Promise<ResultadoCorreccion> {
+  const sobre = a.sobre;
+  if (!puedeTocarAltaFirmada(estadoDeSobreAlta(sobre))) {
+    return { ok: false, error: "Solo se puede corregir un alta firmada que la oficina aún no ha decidido." };
+  }
+  const actual = await leerDatosCorregibles(admin, sobre);
+  if (!actual.ok) return actual;
+  const campos = camposCorregidos(actual.datos, a.propuesta);
+  if (campos.length === 0) return { ok: false, error: "No has cambiado ningún dato." };
+  const firmados = afectaALoFirmado(campos);
+  if (firmados.length > 0) {
+    return {
+      ok: false,
+      requiere_reenvio: true,
+      campos: firmados,
+      error: `Eso cambia lo que firmó el cliente (${firmados.map((c) => ETIQUETA_CAMPO_CORRECCION[c]).join(", ")}): anula este envío y mándale uno nuevo para que vuelva a firmar.`,
+    };
+  }
+  const { validateSpanishPhone, normalizeSpanishPhone, validateSpanishPostalCode } = await import(
+    "@/shared/lib/validations/spanish"
+  );
+  const p = a.propuesta;
+  if (campos.includes("phone") && !validateSpanishPhone(p.phone)) return { ok: false, error: "El teléfono no es válido (9 cifras)." };
+  if (campos.includes("direccion")) {
+    const dd = p.direccion;
+    if (dd.street.trim().length < 2) return { ok: false, error: "Escribe la calle." };
+    if (!validateSpanishPostalCode(dd.postal_code)) return { ok: false, error: "El código postal son 5 cifras." };
+    if (dd.city.trim().length < 2 || dd.province.trim().length < 2) return { ok: false, error: "Escribe población y provincia." };
+  }
+
+  const companyId = sobre.company_id;
+  if (campos.includes("phone")) {
+    const { error } = await admin
+      .from("customers")
+      .update({ phone_primary: normalizeSpanishPhone(p.phone) ?? p.phone })
+      .eq("id", sobre.customer_id)
+      .eq("company_id", companyId)
+      .eq("alta_remota_sobre_id", sobre.id);
+    if (error) return { ok: false, error: `No se pudo guardar el teléfono: ${error.message}` };
+  }
+  if (campos.includes("direccion")) {
+    const dd = p.direccion;
+    const { error } = await admin
+      .from("addresses")
+      .update({
+        street_type: dd.street_type || "calle",
+        street: dd.street.trim(),
+        street_number: dd.street_number.trim() || null,
+        floor: dd.floor.trim() || null,
+        door: dd.door.trim() || null,
+        postal_code: dd.postal_code.trim(),
+        city: dd.city.trim(),
+        province: dd.province.trim(),
+      })
+      .eq("id", actual.direccionId)
+      .eq("company_id", companyId);
+    if (error) return { ok: false, error: `No se pudo guardar la dirección: ${error.message}` };
+  }
+
+  const avisos = mezclarAvisos(leerAvisos(sobre.avisos), [
+    { tipo: "correccion", texto: textoCorreccion(campos, a.usuarioNombre), importante: true },
+  ]);
+  await admin.from("contract_remote_signatures").update({ avisos }).eq("id", sobre.id).eq("company_id", companyId);
+  await registrarEventoFirmaSeguro(admin, {
+    companyId,
+    sobreId: sobre.id,
+    tipo: "datos_corregidos",
+    actor: "empresa",
+    actorUserId: a.usuarioId,
+    // Sin DNI ni IBAN (no se aplican aquí); teléfono tapado.
+    datos: {
+      campos,
+      ...(campos.includes("phone") ? { telefono: { antes: telefonoTapado(actual.datos.phone), despues: telefonoTapado(p.phone) } } : {}),
+      ...(campos.includes("direccion")
+        ? { direccion: { antes: textoDireccion(actual.datos.direccion), despues: textoDireccion(p.direccion) } }
+        : {}),
+      documento_firmado_sin_cambios: true,
+    },
+  });
+  try {
+    await admin.from("events").insert({
+      company_id: companyId,
+      subject_type: "customer",
+      subject_id: sobre.customer_id,
+      kind: "firma_remota.datos_corregidos",
+      payload: { sobre: sobre.codigo, campos },
+      actor_user_id: a.usuarioId,
+    });
+  } catch {
+    /* informativo */
+  }
+  return { ok: true, campos };
 }

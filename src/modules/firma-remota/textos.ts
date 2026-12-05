@@ -54,6 +54,31 @@ export const CASILLA_PRIVACIDAD = {
 } as const;
 
 /** Comunicaciones comerciales: casilla aparte y desmarcada. */
+/**
+ * PRUEBA GRATUITA a distancia (Mario 2026-12-05): el cliente no firma un
+ * contrato; marca que está conforme con las condiciones de la prueba.
+ */
+export const CASILLA_CONFORME_PRUEBA = {
+  clave: "conforme_prueba_gratuita",
+  version: "2026-12-05",
+  texto:
+    "He leído las condiciones de la prueba gratuita y estoy conforme con ellas. Entiendo que no tiene coste y que al terminar el plazo devolveré el equipo o decidiré quedármelo.",
+} as const;
+
+export const AVISO_EVIDENCIAS_PRUEBA = {
+  clave: "aviso_evidencias_prueba",
+  version: "2026-12-05",
+  texto:
+    "Para dejar constancia de tu conformidad guardamos la fecha y hora, tu dirección IP, el dispositivo y navegador y, si nos lo permites, tu ubicación en este momento. Aparecerán en el certificado adjunto a las condiciones.",
+} as const;
+
+export const CASILLA_PRIVACIDAD_PRUEBA = {
+  clave: "privacidad_informada_prueba",
+  version: "2026-12-05",
+  texto:
+    "He leído la información sobre protección de datos: la empresa trata mis datos para gestionar esta prueba gratuita y para probar mi conformidad y prevenir el fraude; puedo ejercer mis derechos escribiendo a la empresa.",
+} as const;
+
 export const CASILLA_COMUNICACIONES = {
   clave: "comunicaciones_comerciales",
   version: "2026-12-05",
@@ -97,4 +122,7 @@ export const TIPO_EVENTO_LABEL: Record<string, string> = {
   confirmado: "Alta confirmada por la oficina",
   rechazado: "Alta rechazada por la oficina",
   evidencias_consultadas: "Evidencias consultadas",
+  conforme: "Conformidad con las condiciones de la prueba",
+  datos_corregidos: "Datos corregidos por la empresa tras la firma",
+  prueba_creada: "Prueba gratuita creada",
 };

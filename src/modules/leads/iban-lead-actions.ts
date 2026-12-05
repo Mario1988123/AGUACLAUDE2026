@@ -55,6 +55,11 @@ export async function guardarIbanLeadAction(leadId: string, ibanBruto: string): 
     if (lead.status === "converted") {
       return { ok: false, error: "El lead ya es cliente: la cuenta se gestiona en la ficha del cliente." };
     }
+    {
+      const { leadBloqueado } = await import("./bloqueo-servidor");
+      const { MENSAJE_LEAD_BLOQUEADO } = await import("./bloqueo");
+      if (await leadBloqueado(admin, companyId, lead.id)) return { ok: false, error: MENSAJE_LEAD_BLOQUEADO };
+    }
     const iban = normalizarIban(ibanBruto);
     if (!validateIBAN(iban)) return { ok: false, error: "IBAN no válido" };
     const guardado = await guardarIbanLead(admin, { companyId, leadId: lead.id, iban, userId: session.user_id });
