@@ -28,6 +28,7 @@ import {
   sobrePorToken,
   type Sobre,
 } from "./sesion-servidor";
+import { CASILLA_SOLICITUD_EXPRESA } from "./textos";
 import { registrarEventoFirma, registrarEventoFirmaSeguro } from "./eventos-servidor";
 
 /**
@@ -246,6 +247,8 @@ export async function firmarContratoRemotoAction(input: {
   nombre_firmante: string;
   firma_png: string;
   acepta_contrato: boolean;
+  /** Casilla OPCIONAL de solicitud expresa de inicio (art. 98.8 TRLGDCU). */
+  solicita_inicio_anticipado?: boolean;
   geo: unknown;
 }): Promise<{ ok: true; sha256: string | null; codigo: string | null } | { ok: false; error: string }> {
   try {
@@ -339,6 +342,23 @@ export async function firmarContratoRemotoAction(input: {
       userAgent: pet.userAgent,
       datos: { clave: CASILLA_ACEPTO.clave, version: CASILLA_ACEPTO.version, texto_sha256: sha256Hex(CASILLA_ACEPTO.texto) },
     });
+    // Se anota SIEMPRE (marcada o no): la oficina necesita saber si puede
+    // instalar dentro de los 14 días del desistimiento.
+    const solicitaInicio = input.solicita_inicio_anticipado === true;
+    await registrarEventoFirma(admin, {
+      companyId: sobre.company_id,
+      sobreId: sobre.id,
+      tipo: "solicitud_expresa",
+      actor: "firmante",
+      ip: pet.ip,
+      userAgent: pet.userAgent,
+      datos: {
+        clave: CASILLA_SOLICITUD_EXPRESA.clave,
+        version: CASILLA_SOLICITUD_EXPRESA.version,
+        texto_sha256: sha256Hex(CASILLA_SOLICITUD_EXPRESA.texto),
+        solicitada: solicitaInicio,
+      },
+    });
     await registrarEventoFirma(admin, {
       companyId: sobre.company_id,
       sobreId: sobre.id,
@@ -429,7 +449,7 @@ export async function firmarContratoRemotoAction(input: {
         subject_type: "contract",
         subject_id: sobre.contract_id,
         kind: "contract.signed_remote",
-        payload: { sobre: sobre.codigo, ip: pet.ip, geo: geo.estado },
+        payload: { sobre: sobre.codigo, ip: pet.ip, geo: geo.estado, solicitud_expresa_inicio: solicitaInicio },
       });
     } catch {
       /* informativo */

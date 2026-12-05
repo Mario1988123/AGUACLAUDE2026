@@ -211,7 +211,12 @@ export async function GET(req: NextRequest) {
     const { madridParts } = await import("@/shared/lib/format-date");
     const { tareasFirmaRemota } = await import("@/modules/firma-remota/cron-servidor");
     const r = await tareasFirmaRemota(admin, EN, madridParts(new Date()).hour);
-    firmaRemota = { caducados: r.caducados, recordatorios: r.recordatorios, sellados: r.sellados };
+    firmaRemota = {
+      caducados: r.caducados,
+      recordatorios: r.recordatorios,
+      sellados: r.sellados,
+      sellos_tiempo: r.sellosTiempo,
+    };
     for (const err of r.errores) tracker.error("firma-remota", new Error(err));
   } catch (e) {
     tracker.error("firma-remota", e);

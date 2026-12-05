@@ -10,6 +10,24 @@ export const CASILLA_ACEPTO = {
   texto: "He leído el contrato completo y acepto sus condiciones.",
 } as const;
 
+/**
+ * Solicitud expresa de inicio durante el plazo de desistimiento (art. 98.8
+ * TRLGDCU; respuesta P9 de Mario: se instala dentro de los 15 días).
+ * Opcional: si no se marca, la instalación espera a que acabe el plazo.
+ */
+export const CASILLA_SOLICITUD_EXPRESA = {
+  clave: "solicitud_expresa_inicio",
+  version: "2026-12-05",
+  texto:
+    "Solicito expresamente que la instalación y el servicio empiecen antes de que termine el plazo de desistimiento de 14 días naturales. Sé que, si desisto después, pagaré la parte del servicio ya prestada.",
+} as const;
+
+export const AYUDA_SOLICITUD_EXPRESA =
+  "Es opcional. Si no la marcas, la instalación no se hará hasta que pasen 14 días naturales desde la firma.";
+
+export const AVISO_DESISTIMIENTO_FIRMA =
+  "Tienes 14 días naturales desde la firma para desistir del contrato sin dar explicaciones. La información y el formulario de desistimiento están en las últimas páginas del contrato.";
+
 export const AVISO_EVIDENCIAS = {
   clave: "aviso_evidencias",
   version: "2026-12-05",
@@ -42,4 +60,8 @@ export const TIPO_EVENTO_LABEL: Record<string, string> = {
   reenviado: "Enlace reenviado",
   anulado: "Envío anulado",
   caducado: "Enlace caducado",
+  solicitud_expresa: "Solicitud expresa de inicio en el plazo de desistimiento",
+  sello_tiempo: "Sello de tiempo obtenido",
+  sello_tiempo_pendiente: "Sello de tiempo pendiente (se reintenta)",
+  sello_tiempo_fallido: "Sello de tiempo no obtenido",
 };

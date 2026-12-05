@@ -8,7 +8,14 @@ import {
   solicitarCodigoFirmaAction,
   verificarCodigoFirmaAction,
 } from "@/modules/firma-remota/publico-actions";
-import { AVISO_EVIDENCIAS, CASILLA_ACEPTO, TEXTO_UBICACION } from "@/modules/firma-remota/textos";
+import {
+  AVISO_DESISTIMIENTO_FIRMA,
+  AVISO_EVIDENCIAS,
+  AYUDA_SOLICITUD_EXPRESA,
+  CASILLA_ACEPTO,
+  CASILLA_SOLICITUD_EXPRESA,
+  TEXTO_UBICACION,
+} from "@/modules/firma-remota/textos";
 
 export interface VistaFirma {
   empresa: { nombre: string; cif: string | null; logo: string | null };
@@ -242,6 +249,16 @@ function YaFirmado({ vista, huella }: { vista: VistaFirma; huella?: string | nul
               Descargar mi copia (PDF)
             </a>
             <p className="break-all text-left font-mono text-[11px] text-slate-500">Huella SHA-256: {sha}</p>
+            {vista.codigoSobre && (
+              <a
+                href={`/verificar/${encodeURIComponent(vista.codigoSobre)}`}
+                target="_blank"
+                rel="noopener"
+                className="block min-h-11 py-2 text-sm font-semibold text-emerald-800 underline"
+              >
+                Comprobar este documento
+              </a>
+            )}
           </>
         ) : (
           <p className="text-sm text-slate-500">Estamos preparando tu copia firmada; te llegará por correo en unos minutos.</p>
@@ -257,6 +274,7 @@ function YaFirmado({ vista, huella }: { vista: VistaFirma; huella?: string | nul
 function Firma({ token, vista }: { token: string; vista: VistaFirma }) {
   const c = vista.contrato!;
   const [acepta, setAcepta] = useState(false);
+  const [solicitaInicio, setSolicitaInicio] = useState(false);
   const [nombre, setNombre] = useState("");
   const [geo, setGeo] = useState<Geo>({ estado: "pendiente" });
   const [error, setError] = useState<string | null>(null);
@@ -343,6 +361,7 @@ function Firma({ token, vista }: { token: string; vista: VistaFirma }) {
         nombre_firmante: nombre.trim(),
         firma_png: dataUrl,
         acepta_contrato: acepta,
+        solicita_inicio_anticipado: solicitaInicio,
         geo: g.estado === "pendiente" || g.estado === "pidiendo" ? { estado: "no_disponible" } : g,
       });
       if (!r.ok) {
@@ -438,6 +457,20 @@ function Firma({ token, vista }: { token: string; vista: VistaFirma }) {
           />
           <span>{CASILLA_ACEPTO.texto}</span>
         </label>
+
+        <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+          <p className="text-sm text-slate-700">{AVISO_DESISTIMIENTO_FIRMA}</p>
+          <label className="mt-3 flex items-start gap-3 text-base text-slate-800">
+            <input
+              type="checkbox"
+              checked={solicitaInicio}
+              onChange={(e) => setSolicitaInicio(e.target.checked)}
+              className="mt-1 h-5 w-5 shrink-0"
+            />
+            <span>{CASILLA_SOLICITUD_EXPRESA.texto}</span>
+          </label>
+          <p className="mt-2 text-xs text-slate-500">{AYUDA_SOLICITUD_EXPRESA}</p>
+        </div>
 
         <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
           <div className="flex items-center gap-2 text-sm font-bold text-slate-900">

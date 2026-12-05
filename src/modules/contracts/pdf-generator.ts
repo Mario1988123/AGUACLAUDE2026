@@ -17,6 +17,8 @@ import { createClient } from "@/shared/lib/supabase/server";
 import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { requireSession } from "@/shared/lib/auth/session";
 import { getContract, getContractItems, getContractPayments } from "./actions";
+import { domicilioEmpresa, textosDesistimientoParaPdf } from "./desistimiento";
+import { leerDesistimientoGuardado } from "./desistimiento-servidor";
 
 // ============================================================================
 // Constantes de diseño
@@ -824,6 +826,31 @@ function drawClauses(
 }
 
 /**
+ * Texto de un anexo (desistimiento): párrafos separados por saltos de línea;
+ * la primera línea de cada bloque corto sin punto final va en negrita.
+ */
+function drawTextoAnexo(d: Doc, texto: string): void {
+  for (const parrafo of texto.split(/\r?\n/)) {
+    const limpio = parrafo.trimEnd();
+    if (!limpio.trim()) {
+      d.cursorY -= 8;
+      continue;
+    }
+    const esTitulo = limpio.length <= 60 && !/[.:;)]$/.test(limpio) && !limpio.startsWith("-");
+    const fuente = esTitulo ? d.bold : d.font;
+    const size = esTitulo ? 10.5 : 9.5;
+    if (esTitulo) d.cursorY -= 4;
+    for (const ln of wrap(fuente, limpio, size, CONTENT_W)) {
+      if (!ln) continue;
+      ensure(d, 13);
+      d.page.drawText(ln, { x: MARGIN, y: d.cursorY, size, font: fuente, color: TEXT });
+      d.cursorY -= 12.5;
+    }
+    d.cursorY -= 4;
+  }
+}
+
+/**
  * Bloque firmas: dos columnas grandes con imagen de firma embebida.
  */
 function drawSignatures(
@@ -1603,6 +1630,24 @@ async function construirPdfContrato(
       signedDate: custSig ? fmtDateShort(custSig.signed_at) : null,
     },
   });
+
+  // ---------- DESISTIMIENTO (SIEMPRE, respuesta P9 de Mario) ----------
+  // Información y formulario editables en /configuracion/contratos. Van en
+  // páginas propias al final para que el formulario se pueda imprimir suelto.
+  // También entran en el PDF presentado (congelado) de la firma a distancia.
+  const desistimiento = textosDesistimientoParaPdf(await leerDesistimientoGuardado(supabase, companyId), {
+    empresa: companyDisplay,
+    cif: cs.fiscal_tax_id,
+    domicilio: domicilioEmpresa(cs),
+    email: cs.contact_email,
+    telefono: cs.contact_phone,
+  });
+  newPage(doc);
+  drawSection(doc, "Anexo · Información sobre el desistimiento");
+  drawTextoAnexo(doc, desistimiento.informacion);
+  newPage(doc);
+  drawSection(doc, "Anexo · Formulario de desistimiento");
+  drawTextoAnexo(doc, desistimiento.formulario);
 
   // ---------- FOOTER ----------
   drawFooters(doc, {

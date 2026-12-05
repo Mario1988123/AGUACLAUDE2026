@@ -10,6 +10,8 @@ import { recordatorioQueToca } from "./nucleo";
  *  2) Recordatorios a los días 2 y 5 (máx. 2), solo de 10 a 19 h de Madrid.
  *  3) Red de seguridad: sella los sobres firmados que se quedaron sin
  *     documento final (fallo puntual al firmar).
+ *  4) Sello de tiempo RFC 3161 (fase 3): reintenta los pendientes (la TSA
+ *     gratuita falló o tardó más de 8 s al firmar).
  * Solo empresas en servicio. Lotes acotados: lo que no quepa, a la hora siguiente.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -21,8 +23,8 @@ export async function tareasFirmaRemota(
   admin: Admin,
   empresas: string[],
   horaMadrid: number,
-): Promise<{ caducados: number; recordatorios: number; sellados: number; errores: string[] }> {
-  const out = { caducados: 0, recordatorios: 0, sellados: 0, errores: [] as string[] };
+): Promise<{ caducados: number; recordatorios: number; sellados: number; sellosTiempo: number; errores: string[] }> {
+  const out = { caducados: 0, recordatorios: 0, sellados: 0, sellosTiempo: 0, errores: [] as string[] };
   if (empresas.length === 0) return out;
   const ahora = new Date();
 
@@ -160,12 +162,22 @@ export async function tareasFirmaRemota(
     if (error) throw new Error(error.message);
     const { sellarSobre } = await import("./documento-servidor");
     for (const s of (data ?? []) as Array<{ id: string; company_id: string }>) {
-      const r = await sellarSobre(admin, s.company_id, s.id);
+      const r = await sellarSobre(admin, s.company_id, s.id, { selloTiempo: false });
       if (r.ok && !r.yaSellado) out.sellados++;
       if (!r.ok) out.errores.push(`sellar ${s.id}: ${r.error}`);
     }
   } catch (e) {
     out.errores.push(`sellar: ${e instanceof Error ? e.message : String(e)}`);
+  }
+
+  // 4) Sellos de tiempo pendientes.
+  try {
+    const { reintentarSellosTiempo } = await import("./sello-tiempo-servidor");
+    const r = await reintentarSellosTiempo(admin, empresas);
+    out.sellosTiempo = r.sellados;
+    out.errores.push(...r.errores);
+  } catch (e) {
+    out.errores.push(`sellos de tiempo: ${e instanceof Error ? e.message : String(e)}`);
   }
 
   return out;

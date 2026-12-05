@@ -2,6 +2,7 @@ import "server-only";
 
 import { registrarEventoFirma, registrarEventoFirmaSeguro, leerEventosFirma } from "./eventos-servidor";
 import { CASILLA_ACEPTO, sha256Hex, describirDispositivo, MOTIVO_GEO, type GeoEstado } from "./nucleo";
+import { CASILLA_SOLICITUD_EXPRESA } from "./textos";
 import type { Sobre } from "./sesion-servidor";
 
 /**
@@ -160,7 +161,9 @@ export async function documentoPresentado(
     sobreId: sobre.id,
     tipo: "documento_congelado",
     actor: "sistema",
-    datos: { sha256, document_id: documentId, paginas },
+    // El generador del contrato añade SIEMPRE la información y el formulario
+    // de desistimiento (P9): queda constancia de que se presentaron.
+    datos: { sha256, document_id: documentId, paginas, desistimiento_incluido: true },
   });
   return { bytes, sha256, documentId };
 }
@@ -198,6 +201,7 @@ function detalleEvento(tipo: string, datos: Record<string, unknown>, ip: string 
   if (tipo === "firmado") return ip ? `IP ${ip}` : null;
   if (tipo === "ubicacion_no_disponible" && typeof datos.motivo === "string") return datos.motivo;
   if (tipo === "casilla_aceptada" && typeof datos.clave === "string") return `${datos.clave} v${String(datos.version ?? "")}`;
+  if (tipo === "solicitud_expresa") return datos.solicitada === true ? "Solicitada" : "No solicitada";
   return null;
 }
 
@@ -210,6 +214,7 @@ export async function sellarSobre(
   admin: Admin,
   companyId: string,
   sobreId: string,
+  opts?: { selloTiempo?: boolean },
 ): Promise<{ ok: true; sha256: string | null; yaSellado: boolean } | { ok: false; error: string }> {
   const { data, error } = await admin
     .from("contract_remote_signatures")
@@ -254,6 +259,16 @@ export async function sellarSobre(
     if (!ultimo) throw new Error("La pista de auditoría está vacía");
     const firmanteNombre = s.firmante?.nombre || s.signer_name || s.signer_email;
     const geoEstado = s.geo_estado ?? "no_disponible";
+    // Solicitud expresa de inicio (art. 98.8 TRLGDCU) y anexo de desistimiento,
+    // según la pista (los sobres anteriores no tienen estos eventos).
+    const evSolicitud = eventos.find((e) => e.tipo === "solicitud_expresa");
+    const solicitudExpresa = evSolicitud ? evSolicitud.datos?.solicitada === true : null;
+    const desistimientoIncluido = eventos.some(
+      (e) => e.tipo === "documento_congelado" && e.datos?.desistimiento_incluido === true && e.datos?.sha256 === h0,
+    );
+    const { siteBaseUrl } = await import("@/shared/lib/site-url");
+    const { tsaConfigurada } = await import("./sello-tiempo-servidor");
+    const urlVerificacion = s.codigo ? `${siteBaseUrl()}/verificar/${s.codigo}` : null;
 
     const { montarDocumentoFinal } = await import("./certificado-pdf");
     const { bytes: finalGenerado, paginas } = await montarDocumentoFinal(presentado, {
@@ -279,7 +294,15 @@ export async function sellarSobre(
         leida_at: s.geo_leida_at,
         motivo: s.geo_motivo ?? (geoEstado === "obtenida" ? null : MOTIVO_GEO[geoEstado]),
       },
-      casillas: [{ texto: CASILLA_ACEPTO.texto, version: CASILLA_ACEPTO.version }],
+      casillas: [
+        { texto: CASILLA_ACEPTO.texto, version: CASILLA_ACEPTO.version },
+        ...(solicitudExpresa == null
+          ? []
+          : [{ texto: CASILLA_SOLICITUD_EXPRESA.texto, version: CASILLA_SOLICITUD_EXPRESA.version, aceptada: solicitudExpresa }]),
+      ],
+      urlVerificacion,
+      tsaNombre: tsaConfigurada()?.nombre ?? null,
+      desistimientoIncluido,
       cronologia: eventos.map((e) => ({
         ocurrido_at: e.ocurrido_at,
         tipo: e.tipo,
@@ -339,6 +362,8 @@ export async function sellarSobre(
       pdf: bytes,
       firmante: { email: s.signer_email, nombre: firmanteNombre },
       comercialUserId: s.sent_by_user_id,
+      urlVerificacion,
+      solicitudExpresa,
     });
     await registrarEventoFirmaSeguro(admin, {
       companyId,
@@ -363,6 +388,15 @@ export async function sellarSobre(
         sin_destinatario: copias.empresa.length === 0,
       },
     });
+
+    // Sello de tiempo RFC 3161 sobre H1 (fase 3). Después de las copias para
+    // que una TSA lenta no las retrase; nunca lanza ni bloquea (máx. 8 s) y,
+    // si falla, el cron horario reintenta.
+    // El cron pasa selloTiempo:false (solo deja la fila pendiente y lo pide en
+    // su paso 4, con un único intento por hora si la TSA está caída).
+    const { sellarTiempoSobre, dejarSelloPendiente } = await import("./sello-tiempo-servidor");
+    if (opts?.selloTiempo === false) await dejarSelloPendiente(admin, { companyId, sobreId: s.id, huella: h1 });
+    else await sellarTiempoSobre(admin, { companyId, sobreId: s.id, huella: h1 });
     return { ok: true, sha256: h1, yaSellado: false };
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);

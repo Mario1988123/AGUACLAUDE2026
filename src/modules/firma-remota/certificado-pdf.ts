@@ -44,9 +44,16 @@ export interface DatosCertificado {
     leida_at: string | null;
     motivo: string | null;
   };
-  casillas: Array<{ texto: string; version: string }>;
+  /** `aceptada: false` = casilla opcional que el firmante NO marcó. */
+  casillas: Array<{ texto: string; version: string; aceptada?: boolean }>;
   cronologia: Array<{ ocurrido_at: string; tipo: string; detalle?: string | null }>;
   cadenaSha256: string;
+  /** Página pública de verificación (/verificar/[codigo]). */
+  urlVerificacion?: string | null;
+  /** Servicio de sello de tiempo al que se envía la huella del documento. */
+  tsaNombre?: string | null;
+  /** El PDF presentado incluía la información y el formulario de desistimiento. */
+  desistimientoIncluido?: boolean | null;
 }
 
 function horaMadrid(iso: string): string {
@@ -252,7 +259,16 @@ export async function montarDocumentoFinal(
   }
 
   seccion(l, "Textos aceptados");
-  for (const c of d.casillas) parrafo(l, `[x] ${c.texto} (versión ${c.version})`);
+  for (const c of d.casillas) {
+    const marca = c.aceptada === false ? "[ ] NO marcada:" : "[x]";
+    parrafo(l, `${marca} ${c.texto} (versión ${c.version})`);
+  }
+  if (d.desistimientoIncluido) {
+    parrafo(
+      l,
+      "El documento presentado incluye, en sus últimas páginas, la información sobre el derecho de desistimiento y el formulario de desistimiento.",
+    );
+  }
 
   seccion(l, "Cronología (hora del servidor)");
   for (const e of d.cronologia) {
@@ -267,6 +283,24 @@ export async function montarDocumentoFinal(
     "La huella SHA-256 de este documento completo se envía en el correo de la copia y queda registrada en el sistema. Cualquier cambio en el fichero cambia esa huella.",
     7.5,
   );
+
+  seccion(l, "Sello de tiempo y verificación");
+  if (d.tsaNombre) {
+    fila(l, "Sello de tiempo", `RFC 3161 · ${d.tsaNombre}`);
+    parrafo(
+      l,
+      "Tras cerrar este documento, su huella SHA-256 (y solo ella, sin ningún dato personal) se envía al servicio de sello de tiempo, que certifica la hora a la que existía. Un documento no puede contener su propio sello: la fecha, el número de serie y el fichero del sello (.tsr) se consultan en la página de verificación. Es un servicio gratuito y no cualificado; si no responde, se reintenta cada hora y la firma sigue siendo válida.",
+      7.5,
+    );
+  }
+  if (d.urlVerificacion) {
+    fila(l, "Verificación", d.urlVerificacion, { mono: true });
+    parrafo(
+      l,
+      "En esa página se puede comprobar si un PDF es exactamente este documento: se calcula su huella en el propio dispositivo y se compara con la registrada. Solo muestra el código, la fecha de firma, la huella y el estado del sello.",
+      7.5,
+    );
+  }
 
   // Numeración de las páginas añadidas.
   const total = pdf.getPageCount();

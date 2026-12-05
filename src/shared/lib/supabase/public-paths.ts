@@ -59,6 +59,11 @@ export const PUBLIC_PATHS: readonly string[] = [
   // token (24 bytes aleatorios, 192 bits) de la tabla `valoraciones`; con
   // plazo de 30 días y una sola respuesta. Sin token válido no enseña nada.
   "/valorar/",
+  // Verificación pública de documentos firmados a distancia (fase 3):
+  // /verificar/[codigo], /verificar/[codigo]/sello (.tsr) y /verificar/huella.
+  // Solo enseñan código, fecha de firma, huellas y estado del sello de
+  // tiempo; nunca datos personales. Con barra final: NO abre /verificar-acceso.
+  "/verificar/",
 ];
 
 /** ¿Se puede abrir esta ruta sin sesión? Comparación por prefijo. */

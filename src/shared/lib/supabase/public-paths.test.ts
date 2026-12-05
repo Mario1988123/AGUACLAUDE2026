@@ -20,6 +20,9 @@ describe("isPublicPath (auditoría 2026-10-01 I19)", () => {
       "/api/gocardless/callback",
       "/domiciliacion-firmada",
       "/valorar/AbCdEfGhIjKlMnOpQrStUvWxYz012345",
+      "/verificar/FR-2026-ABC234",
+      "/verificar/FR-2026-ABC234/sello",
+      "/verificar/huella",
     ]) {
       expect(isPublicPath(p), p).toBe(true);
     }
@@ -48,6 +51,7 @@ describe("isPublicPath (auditoría 2026-10-01 I19)", () => {
       "/pruebas",
       "/valorar", // sin token no hay nada que ver
       "/valoraciones",
+      "/verificar-acceso", // segundo factor: exige sesión
     ]) {
       expect(isPublicPath(p), p).toBe(false);
     }

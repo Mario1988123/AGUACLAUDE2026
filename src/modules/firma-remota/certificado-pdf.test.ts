@@ -58,4 +58,16 @@ describe("documento final de la firma", () => {
     const { paginas } = await montarDocumentoFinal(presentado, d);
     expect(paginas).toBeGreaterThanOrEqual(3);
   });
+
+  it("con solicitud expresa no marcada, desistimiento y enlace de verificación", async () => {
+    const presentado = await pdfDePrueba(2);
+    const d = datos(sha256Hex(presentado));
+    d.casillas.push({ texto: "Solicito expresamente que la instalación empiece antes…", version: "2026-12-05", aceptada: false });
+    d.urlVerificacion = "https://ejemplo.es/verificar/FR-2026-ABC234";
+    d.tsaNombre = "FreeTSA (freetsa.org), gratuita y no cualificada";
+    d.desistimientoIncluido = true;
+    const { bytes, paginas } = await montarDocumentoFinal(presentado, d);
+    expect(paginas).toBeGreaterThanOrEqual(4);
+    expect((await PDFDocument.load(bytes)).getPageCount()).toBe(paginas);
+  });
 });

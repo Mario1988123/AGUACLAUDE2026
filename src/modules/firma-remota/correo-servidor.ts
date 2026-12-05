@@ -175,13 +175,39 @@ export async function enviarCorreoCodigo(
   });
 }
 
-function bloqueHuella(codigo: string, sha: string): string {
+function bloqueHuella(codigo: string, sha: string, urlVerificacion: string | null): string {
+  const verificar = urlVerificacion
+    ? `<br><span style="color: #64748b;">Puedes comprobarlo en <a href="${esc(urlVerificacion)}">${esc(urlVerificacion)}</a>.</span>`
+    : "";
   return `
     <p style="background: #f8fafc; border: 1px solid #e2e8f0; padding: 12px 16px; margin: 16px 0; font-size: 12px; color: #334155;">
       <strong>Sobre:</strong> ${esc(codigo)}<br>
       <strong>Huella SHA-256 del PDF adjunto:</strong><br>
       <span style="font-family: monospace; word-break: break-all;">${esc(sha)}</span><br>
-      <span style="color: #64748b;">El PDF adjunto incluye la hoja de firma y el certificado de evidencias. Si alguien cambia el fichero, su huella deja de coincidir con esta.</span>
+      <span style="color: #64748b;">El PDF adjunto incluye la hoja de firma y el certificado de evidencias. Si alguien cambia el fichero, su huella deja de coincidir con esta.</span>${verificar}
+    </p>`;
+}
+
+/**
+ * Desistimiento en el correo de copia (P9 de Mario; arts. 98.7 y 102
+ * TRLGDCU). La información completa y el formulario van en el PDF adjunto.
+ */
+export function bloqueDesistimiento(a: {
+  emailEmpresa: string | null;
+  solicitudExpresa: boolean | null;
+}): string {
+  const como = a.emailEmpresa
+    ? `envíanos el formulario (o cualquier declaración clara) a <a href="mailto:${esc(a.emailEmpresa)}">${esc(a.emailEmpresa)}</a>`
+    : "envíanos el formulario o cualquier declaración clara por escrito";
+  const inicio =
+    a.solicitudExpresa === true
+      ? "<br>Has pedido que la instalación empiece antes de que acabe ese plazo: si desistes después, pagarás solo la parte del servicio ya prestada."
+      : a.solicitudExpresa === false
+        ? "<br>No has pedido empezar antes: la instalación se hará cuando acabe ese plazo."
+        : "";
+  return `
+    <p style="border-left: 3px solid #0f8285; padding: 4px 12px; margin: 16px 0; font-size: 13px; color: #334155;">
+      <strong>Derecho de desistimiento.</strong> Tienes 14 días naturales para desistir del contrato sin dar explicaciones. Las últimas páginas del PDF adjunto contienen la información completa y el formulario de desistimiento. Para desistir, ${como} antes de que acabe el plazo.${inicio}
     </p>`;
 }
 
@@ -200,6 +226,9 @@ export async function enviarCopiasFirmadas(
     pdf: Uint8Array;
     firmante: { email: string; nombre: string | null };
     comercialUserId: string | null;
+    urlVerificacion?: string | null;
+    /** Solicitud expresa de inicio en el plazo de desistimiento (null = sobre antiguo). */
+    solicitudExpresa?: boolean | null;
   },
 ): Promise<{
   firmante: ResultadoCorreo;
@@ -225,7 +254,10 @@ export async function enviarCopiasFirmadas(
         ...vars,
         company_name: ctx.company.legal_name,
       }),
-      bodyHtml: renderTemplate(tpl?.body ?? "<p>Adjuntamos tu contrato firmado.</p>", vars) + bloqueHuella(a.codigo, a.sha256),
+      bodyHtml:
+        renderTemplate(tpl?.body ?? "<p>Adjuntamos tu contrato firmado.</p>", vars) +
+        bloqueDesistimiento({ emailEmpresa: ctx.company.email ?? null, solicitudExpresa: a.solicitudExpresa ?? null }) +
+        bloqueHuella(a.codigo, a.sha256, a.urlVerificacion ?? null),
       triggerEvent: "contract_signed",
       contractId: a.contractId,
       templateKey: "contract_signed_copy",
@@ -262,7 +294,14 @@ export async function enviarCopiasFirmadas(
           <h2 style="margin: 0 0 16px 0; color: #222;">Contrato firmado a distancia</h2>
           <p>${esc(a.firmante.nombre ?? a.firmante.email)} (${esc(enmascararCorreo(a.firmante.email))}) ha firmado el contrato <strong>${esc(a.contratoRef)}</strong>.</p>
           <p>Adjuntamos la misma copia que ha recibido el cliente.</p>
-          ${bloqueHuella(a.codigo, a.sha256)}`,
+          ${
+            a.solicitudExpresa === true
+              ? "<p><strong>Ha solicitado expresamente</strong> que la instalación empiece durante el plazo de desistimiento (14 días).</p>"
+              : a.solicitudExpresa === false
+                ? "<p><strong>NO ha solicitado</strong> empezar durante el plazo de desistimiento: no se puede instalar hasta que pasen 14 días naturales desde la firma.</p>"
+                : ""
+          }
+          ${bloqueHuella(a.codigo, a.sha256, a.urlVerificacion ?? null)}`,
         triggerEvent: "contract_signed",
         contractId: a.contractId,
         templateKey: "firma_remota_copia_empresa",
