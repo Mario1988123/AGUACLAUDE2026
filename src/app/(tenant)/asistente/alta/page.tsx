@@ -109,9 +109,20 @@ export default async function AsistenteAltaPage({
     }
   }
 
+  // Alta a distancia (fase 4 de la firma a distancia): solo con el módulo.
+  let distanciaHref: string | null = null;
+  if (!customer_id) {
+    const { altaRemotaActiva } = await import("@/modules/firma-remota/alta-servidor");
+    const { puedeEnviarAlta } = await import("@/modules/firma-remota/alta");
+    if (puedeEnviarAlta(session) && (await altaRemotaActiva(createAdminClient(), session.company_id))) {
+      distanciaHref = "/asistente/a-distancia";
+    }
+  }
+
   return (
     <Suspense fallback={null}>
       <AltaAsistente
+        distanciaHref={distanciaHref}
         salirHref={cliente ? `/clientes/${cliente.id}` : "/clientes"}
         cliente={cliente}
         contexto={contexto}

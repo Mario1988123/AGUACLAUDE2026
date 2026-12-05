@@ -86,9 +86,37 @@ export default async function ContratosPage({
   ]);
   const hasMore = contractsAll.length > PAGE_SIZE;
   const contracts = contractsAll.slice(0, PAGE_SIZE);
+  // Alta a distancia (fase 6): aviso a admin y director de lo que falta por confirmar.
+  let altasPorConfirmar = 0;
+  {
+    const { puedeConfirmarAlta } = await import("@/modules/firma-remota/alta");
+    if (puedeConfirmarAlta(session) && session.company_id) {
+      const { createAdminClient } = await import("@/shared/lib/supabase/admin");
+      const { altaRemotaActiva } = await import("@/modules/firma-remota/alta-servidor");
+      const { contarAltasPorConfirmar } = await import("@/modules/firma-remota/alta-lecturas-servidor");
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const admin = createAdminClient() as any;
+      if (await altaRemotaActiva(admin, session.company_id)) {
+        altasPorConfirmar = await contarAltasPorConfirmar(admin, session.company_id).catch(() => 0);
+      }
+    }
+  }
 
   return (
     <div className="space-y-6">
+      {altasPorConfirmar > 0 && (
+        <Link
+          href={"/altas-por-confirmar" as never}
+          className="flex min-h-12 items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-900"
+        >
+          <span>
+            {altasPorConfirmar === 1
+              ? "1 alta a distancia firmada por confirmar"
+              : `${altasPorConfirmar} altas a distancia firmadas por confirmar`}
+          </span>
+          <span aria-hidden>→</span>
+        </Link>
+      )}
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
           <h1 className="text-2xl font-bold">Contratos</h1>

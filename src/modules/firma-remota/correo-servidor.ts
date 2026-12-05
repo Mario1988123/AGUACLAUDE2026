@@ -33,7 +33,8 @@ interface EnvioHtml {
   subject: string;
   bodyHtml: string;
   triggerEvent: TriggerEvent;
-  contractId: string;
+  /** null en el alta a distancia antes de que exista el contrato. */
+  contractId: string | null;
   templateKey: string;
   ocultar?: string[];
   attachments?: Array<{ filename: string; content: Buffer }>;
@@ -59,8 +60,8 @@ async function enviarHtml(admin: Admin, e: EnvioHtml): Promise<ResultadoCorreo> 
     html,
     sendType: "automated",
     triggerEvent: e.triggerEvent,
-    relatedType: "contract",
-    relatedId: e.contractId,
+    relatedType: e.contractId ? "contract" : undefined,
+    relatedId: e.contractId ?? undefined,
     attachments: e.attachments,
     ocultarEnRegistro: e.ocultar,
     // El enlace de firma va tapado en el registro: sin rastreo de clics, que
@@ -81,7 +82,7 @@ async function enviarHtml(admin: Admin, e: EnvioHtml): Promise<ResultadoCorreo> 
       error_message: res.ok ? null : res.error,
       sent_at: res.ok ? new Date().toISOString() : null,
       template_key: e.templateKey,
-      related_subject_type: "contract",
+      related_subject_type: e.contractId ? "contract" : null,
       related_subject_id: e.contractId,
       send_type: "automated",
       trigger_event: e.triggerEvent,
@@ -112,7 +113,7 @@ export async function enviarCorreoEnlace(
   admin: Admin,
   a: {
     companyId: string;
-    contractId: string;
+    contractId: string | null;
     to: string;
     toName: string | null;
     contratoRef: string;
@@ -153,7 +154,7 @@ export async function enviarCorreoEnlace(
 /** Código de un solo uso. */
 export async function enviarCorreoCodigo(
   admin: Admin,
-  a: { companyId: string; contractId: string; to: string; toName: string | null; codigo: string },
+  a: { companyId: string; contractId: string | null; to: string; toName: string | null; codigo: string },
 ): Promise<ResultadoCorreo> {
   const ctx = await loadCompanyEmailContext(a.companyId, admin);
   const body = `

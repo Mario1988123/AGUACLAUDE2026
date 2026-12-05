@@ -6,8 +6,8 @@ import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { requireSession, type SessionClaims } from "@/shared/lib/auth/session";
 import { parseOrFriendly } from "@/shared/lib/zod-friendly";
 import { toActionError } from "@/shared/lib/actions/safe-error";
+import { emitirEnlace, urlFirma } from "@/modules/firma-remota/enlace-servidor";
 import {
-  CADUCIDAD_DIAS,
   estadoEfectivo,
   estaPendiente,
   fechaCaducidad,
@@ -75,13 +75,14 @@ export async function firmaRemotaDisponible(
     const admin = createAdminClient() as Admin;
     const { data } = await admin
       .from("contracts")
-      .select("plan_type, status")
+      .select("plan_type, status, firma_sobre_id")
       .eq("id", contractId)
       .eq("company_id", session.company_id)
       .is("deleted_at", null)
       .maybeSingle();
-    const c = data as { plan_type: string | null; status: string } | null;
+    const c = data as { plan_type: string | null; status: string; firma_sobre_id: string | null } | null;
     if (!c) return { ok: false, motivo: "Contrato no encontrado" };
+    if (c.firma_sobre_id) return { ok: false, motivo: "Contrato de un alta a distancia: se gestiona en «Mis envíos»" };
     if (!ESTADOS_ENVIABLES.includes(c.status)) return { ok: false, motivo: "El contrato ya no está pendiente de firma" };
     return firmaRemotaPermitida({
       plan_type: c.plan_type,
@@ -90,21 +91,6 @@ export async function firmaRemotaDisponible(
   } catch {
     return { ok: false, motivo: "No disponible" };
   }
-}
-
-async function cifrarToken(token: string): Promise<string | null> {
-  try {
-    const { encryptSecret } = await import("@/modules/mailing/encryption");
-    return encryptSecret(token) || null;
-  } catch {
-    // Sin ENCRYPTION_KEY: el enlace funciona, pero no habrá recordatorios ni «Copiar enlace» después.
-    return null;
-  }
-}
-
-async function urlFirma(token: string): Promise<string> {
-  const { siteBaseUrl } = await import("@/shared/lib/site-url");
-  return `${siteBaseUrl()}/firmar-contrato/${token}`;
 }
 
 interface SobreInterno {
@@ -122,95 +108,12 @@ interface SobreInterno {
   opened_at: string | null;
   documento_presentado_id: string | null;
   token_cifrado?: string | null;
+  /** «alta» = alta a distancia (se gestiona en alta-actions.ts). */
+  tipo?: string | null;
 }
 
 const COLS_SOBRE_INTERNO =
-  "id, company_id, contract_id, codigo, estado, signer_email, signer_name, sent_by_user_id, signed_at, cancelled_at, expires_at, opened_at, documento_presentado_id";
-
-/**
- * Pone un token nuevo al sobre (el anterior deja de valer), reinicia la
- * caducidad y los recordatorios, revoca sesiones y manda el correo.
- */
-async function emitirEnlace(
-  admin: Admin,
-  session: SessionClaims,
-  sobre: SobreInterno,
-  contratoRef: string,
-  tipoEvento: "enlace_enviado" | "reenviado",
-): Promise<{ sign_url: string; correo_ok: boolean; correo_error: string | null }> {
-  const token = generarToken();
-  const ahora = new Date();
-  const expira = fechaCaducidad(ahora);
-  const { error } = await admin
-    .from("contract_remote_signatures")
-    .update({
-      token: null,
-      token_hash: hashToken(token),
-      token_cifrado: await cifrarToken(token),
-      sent_at: ahora.toISOString(),
-      expires_at: expira.toISOString(),
-      estado: "enviado",
-      opened_at: null,
-      verificado_email_at: null,
-      recordatorios_enviados: 0,
-      ultimo_recordatorio_at: null,
-      // Documento nuevo: si el contrato cambió, el firmante verá el actual.
-      documento_presentado_id: null,
-      documento_presentado_sha256: null,
-    })
-    .eq("id", sobre.id)
-    .eq("company_id", sobre.company_id)
-    .is("signed_at", null)
-    .is("cancelled_at", null);
-  if (error) throw new Error(error.message);
-
-  const { revocarSesiones } = await import("@/modules/firma-remota/sesion-servidor");
-  const { registrarEventoFirmaSeguro } = await import("@/modules/firma-remota/eventos-servidor");
-  await revocarSesiones(admin, sobre.company_id, sobre.id);
-  if (sobre.documento_presentado_id) {
-    await registrarEventoFirmaSeguro(admin, {
-      companyId: sobre.company_id,
-      sobreId: sobre.id,
-      tipo: "documento_sustituido",
-      actor: "empresa",
-      actorUserId: session.user_id,
-      datos: { document_id: sobre.documento_presentado_id },
-    });
-  }
-
-  const signUrl = await urlFirma(token);
-  const { enviarCorreoEnlace } = await import("@/modules/firma-remota/correo-servidor");
-  let correo: { ok: true; outboxId: string } | { ok: false; error: string };
-  try {
-    correo = await enviarCorreoEnlace(admin, {
-      companyId: sobre.company_id,
-      contractId: sobre.contract_id,
-      to: sobre.signer_email,
-      toName: sobre.signer_name,
-      contratoRef,
-      signUrl,
-      token,
-      diasParaCaducar: CADUCIDAD_DIAS,
-      senderUserId: session.user_id,
-    });
-  } catch (e) {
-    correo = { ok: false, error: e instanceof Error ? e.message : String(e) };
-  }
-  await registrarEventoFirmaSeguro(admin, {
-    companyId: sobre.company_id,
-    sobreId: sobre.id,
-    tipo: tipoEvento,
-    actor: "empresa",
-    actorUserId: session.user_id,
-    datos: {
-      destino: sobre.signer_email,
-      caduca: expira.toISOString(),
-      correo_ok: correo.ok,
-      ...(correo.ok ? { outbox_id: correo.outboxId } : { error: correo.error.slice(0, 200) }),
-    },
-  });
-  return { sign_url: signUrl, correo_ok: correo.ok, correo_error: correo.ok ? null : correo.error };
-}
+  "id, company_id, contract_id, codigo, estado, signer_email, signer_name, sent_by_user_id, signed_at, cancelled_at, expires_at, opened_at, documento_presentado_id, tipo";
 
 const sendSchema = z.object({
   contract_id: z.string().uuid(),
@@ -237,13 +140,22 @@ export async function sendContractForRemoteSignAction(
 
     const { data: row } = await admin
       .from("contracts")
-      .select("id, status, plan_type, reference_code")
+      .select("id, status, plan_type, reference_code, firma_sobre_id")
       .eq("id", parsed.contract_id)
       .eq("company_id", session.company_id)
       .is("deleted_at", null)
       .maybeSingle();
     if (!row) return { ok: false, error: "Contrato no encontrado" };
-    const c = row as { id: string; status: string; plan_type: string | null; reference_code: string | null };
+    const c = row as {
+      id: string;
+      status: string;
+      plan_type: string | null;
+      reference_code: string | null;
+      firma_sobre_id: string | null;
+    };
+    if (c.firma_sobre_id) {
+      return { ok: false, error: "Este contrato viene de un alta a distancia: reenvíalo o anúlalo desde «Mis envíos»." };
+    }
     if (!ESTADOS_ENVIABLES.includes(c.status)) {
       return { ok: false, error: `El contrato está en estado ${c.status}, no se puede enviar a firmar.` };
     }
@@ -259,6 +171,7 @@ export async function sendContractForRemoteSignAction(
       .select(COLS_SOBRE_INTERNO)
       .eq("contract_id", c.id)
       .eq("company_id", session.company_id)
+      .eq("tipo", "contrato")
       .is("signed_at", null)
       .is("cancelled_at", null)
       .gt("expires_at", new Date().toISOString())
@@ -313,7 +226,7 @@ export async function sendContractForRemoteSignAction(
       });
     }
 
-    const r = await emitirEnlace(admin, session, sobre, c.reference_code ?? "", sobreNuevo ? "enlace_enviado" : "reenviado");
+    const r = await emitirEnlace(admin, session.user_id, sobre, c.reference_code ?? "", sobreNuevo ? "enlace_enviado" : "reenviado");
 
     try {
       await admin.from("events").insert({
@@ -365,6 +278,7 @@ export async function reenviarFirmaRemotaAction(
     const admin = createAdminClient() as Admin;
     const sobre = await cargarSobreGestionable(admin, session, parsed.sobre_id);
     if (!sobre) return { ok: false, error: "Envío no encontrado" };
+    if (sobre.tipo === "alta") return { ok: false, error: "Es un alta a distancia: reenvíala desde «Mis envíos»." };
     const estado = estadoEfectivo(sobre, new Date());
     if (estado === "firmado") return { ok: false, error: "Ya está firmado." };
     if (estado === "anulado") return { ok: false, error: "Está anulado: envía uno nuevo." };
@@ -379,7 +293,7 @@ export async function reenviarFirmaRemotaAction(
     if (!cc || !ESTADOS_ENVIABLES.includes(cc.status)) {
       return { ok: false, error: "El contrato ya no está pendiente de firma." };
     }
-    const r = await emitirEnlace(admin, session, sobre, cc.reference_code ?? "", "reenviado");
+    const r = await emitirEnlace(admin, session.user_id, sobre, cc.reference_code ?? "", "reenviado");
     revalidatePath(`/contratos/${sobre.contract_id}`);
     return { ok: true, ...r };
   } catch (e) {
@@ -430,6 +344,7 @@ export async function anularFirmaRemotaAction(input: unknown): Promise<{ ok: tru
     const admin = createAdminClient() as Admin;
     const sobre = await cargarSobreGestionable(admin, session, parsed.sobre_id);
     if (!sobre) return { ok: false, error: "Envío no encontrado" };
+    if (sobre.tipo === "alta") return { ok: false, error: "Es un alta a distancia: anúlala desde «Mis envíos»." };
     const ok = await anularSobre(admin, session, sobre, parsed.motivo);
     if (!ok) return { ok: false, error: "Ya estaba firmado o anulado." };
     revalidatePath(`/contratos/${sobre.contract_id}`);

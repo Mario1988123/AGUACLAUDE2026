@@ -456,6 +456,22 @@ export default async function CustomerDetailPage({
               ) : (
                 <Badge variant="secondary">Inactivo</Badge>
               )}
+              {/* Alta a distancia (fase 6): hasta que la oficina la confirma. */}
+              {(customer as { alta_remota_estado?: string | null }).alta_remota_estado === "pendiente_confirmacion" && (
+                <Badge variant="warning" title="Alta firmada a distancia: falta que la oficina la confirme">
+                  Pendiente de confirmación
+                </Badge>
+              )}
+              {(customer as { alta_remota_estado?: string | null }).alta_remota_estado === "sin_firmar" && (
+                <Badge variant="secondary" title="Ha rellenado sus datos a distancia pero aún no ha firmado">
+                  Alta a distancia sin firmar
+                </Badge>
+              )}
+              {(customer as { alta_remota_estado?: string | null }).alta_remota_estado === "rechazado" && (
+                <Badge variant="destructive" title="La oficina rechazó el alta a distancia">
+                  Alta a distancia rechazada
+                </Badge>
+              )}
               {isAtRisk && (
                 <Badge variant="destructive" title="Incidencias críticas o altas abiertas con contrato activo">
                   ⚠ En riesgo ({atRiskCount})

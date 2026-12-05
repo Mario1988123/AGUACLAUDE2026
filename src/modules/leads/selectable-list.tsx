@@ -254,7 +254,7 @@ export function SelectableLeadsTable({
                         {l.display_name}
                       </Link>
                       <StatusPill
-                        label={STATUS_LABEL[l.status]}
+                        label={l.tags?.includes("enlace_enviado") ? "Enlace enviado" : STATUS_LABEL[l.status]}
                         tone={LEAD_TONE[l.status] ?? "info"}
                       />
                     </div>
@@ -479,6 +479,14 @@ export function SelectableLeadsTable({
                         {l.tags?.includes("reabierto") && (
                           <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-amber-800">
                             ↻ Reabierto
+                          </span>
+                        )}
+                        {l.tags?.includes("enlace_enviado") && (
+                          <span
+                            title="Alta a distancia: se le ha enviado el enlace para rellenar y firmar"
+                            className="rounded-full bg-sky-100 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-sky-800"
+                          >
+                            Enlace enviado
                           </span>
                         )}
                         {(l.has_active_trial || l.has_pending_trial) && (

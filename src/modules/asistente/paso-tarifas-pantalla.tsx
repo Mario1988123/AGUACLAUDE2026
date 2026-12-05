@@ -97,6 +97,7 @@ export function PasoTarifas({
   propuestaId,
   direcciones = [],
   salirHref,
+  soloModalidades,
 }: {
   productos: ProductoTarifa[];
   destinatario: DestinatarioPrecio;
@@ -113,8 +114,14 @@ export function PasoTarifas({
   direcciones?: DireccionEntrega[];
   /** Esperando aprobación: salida del asistente sin atasco (B2). */
   salirHref?: string;
+  /**
+   * Modalidades que se ofrecen (alta a distancia: solo alquiler). Sin pasar,
+   * salen todas, como siempre.
+   */
+  soloModalidades?: Modalidad[];
 }) {
   const plan = planDeModalidad(estado.modalidad);
+  const modalidades = soloModalidades ? MODALIDADES.filter((o) => soloModalidades.includes(o.modalidad)) : MODALIDADES;
   const conDirecciones = eligeDireccion(true, direcciones);
   const rentings = duracionesRenting(productos);
   const tipos = plan ? tiposDeEquipo(productos, plan, estado.duracion) : [];
@@ -170,7 +177,7 @@ export function PasoTarifas({
           aria-label="Modalidad de pago"
           className="grid grid-cols-2 gap-2 outline-none md:grid-cols-4"
         >
-          {MODALIDADES.map((o) => {
+          {modalidades.map((o) => {
             const marcado = estado.modalidad === o.modalidad;
             const deshabilitada = o.plan === null;
             return (
@@ -198,10 +205,12 @@ export function PasoTarifas({
             );
           })}
         </div>
-        <p className="mt-3 flex items-start gap-1.5 text-sm text-muted-foreground">
-          <Info aria-hidden className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>{NOTA_FINANCIADA}</span>
-        </p>
+        {!soloModalidades && (
+          <p className="mt-3 flex items-start gap-1.5 text-sm text-muted-foreground">
+            <Info aria-hidden className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{NOTA_FINANCIADA}</span>
+          </p>
+        )}
         {estado.lineas.length > 0 && (
           <p className="mt-2 text-sm text-muted-foreground">Al cambiar de modalidad se vacían los equipos elegidos.</p>
         )}

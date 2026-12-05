@@ -233,7 +233,15 @@ export function enmascararCorreo(email: string): string {
 // ---------------------------------------------------------------------------
 // Estados, caducidad y recordatorios
 // ---------------------------------------------------------------------------
-export type EstadoSobre = "enviado" | "abierto" | "verificado" | "firmado" | "caducado" | "anulado";
+export type EstadoSobre =
+  | "borrador"
+  | "enviado"
+  | "abierto"
+  | "verificado"
+  | "datos_completos"
+  | "firmado"
+  | "caducado"
+  | "anulado";
 
 export interface SobreParaEstado {
   estado?: string | null;
@@ -247,13 +255,17 @@ export interface SobreParaEstado {
 export function estadoEfectivo(s: SobreParaEstado, ahora: Date): EstadoSobre {
   if (s.signed_at) return "firmado";
   if (s.cancelled_at) return "anulado";
+  // Alta a distancia esperando aprobación de precio: aún sin enlace.
+  if (s.estado === "borrador") return "borrador";
   if (new Date(s.expires_at).getTime() <= ahora.getTime()) return "caducado";
-  if (s.estado === "verificado" || s.estado === "abierto" || s.estado === "enviado") return s.estado;
+  if (s.estado === "verificado" || s.estado === "abierto" || s.estado === "enviado" || s.estado === "datos_completos") {
+    return s.estado;
+  }
   return s.opened_at ? "abierto" : "enviado";
 }
 
 export function estaPendiente(estado: EstadoSobre): boolean {
-  return estado === "enviado" || estado === "abierto" || estado === "verificado";
+  return estado === "enviado" || estado === "abierto" || estado === "verificado" || estado === "datos_completos";
 }
 
 export function fechaCaducidad(desde: Date, dias: number = CADUCIDAD_DIAS): Date {

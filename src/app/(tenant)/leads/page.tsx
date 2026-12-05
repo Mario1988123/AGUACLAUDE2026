@@ -89,6 +89,13 @@ export default async function LeadsPage({
     verPestanaBolsa ? contarLeadsEnBolsa().catch(() => 0) : Promise.resolve(0),
   ]);
   const origenesPropios = await listarOrigenesPropios({ incluirInactivos: true });
+  // Alta a distancia (módulo firma_remota_alta, apagado por defecto).
+  const { altaRemotaActiva } = await import("@/modules/firma-remota/alta-servidor");
+  const { puedeEnviarAlta } = await import("@/modules/firma-remota/alta");
+  const distancia =
+    puedeEnviarAlta(session) &&
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (await altaRemotaActiva(createAdminClient() as any, session.company_id));
   const nombresOrigenes = Object.fromEntries(origenesPropios.map((o) => [o.id, o.nombre]));
   const verBolsa = assignedFilter === "unassigned";
 
@@ -155,6 +162,15 @@ export default async function LeadsPage({
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {isUpperLevel && <ImportLeadsButton />}
+          {distancia && (
+            <Link
+              href={"/asistente/a-distancia" as never}
+              prefetch={false}
+              className="inline-flex h-10 items-center gap-2 rounded-xl border border-border bg-card px-3 text-sm font-semibold hover:bg-muted"
+            >
+              Enviar a distancia
+            </Link>
+          )}
           <Link
             href={"/api/export/leads" as never}
             prefetch={false}

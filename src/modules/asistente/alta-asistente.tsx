@@ -76,6 +76,7 @@ export function AltaAsistente({
   firma = null,
   cobro = null,
   clienteNoEncontrado = false,
+  distanciaHref = null,
 }: {
   salirHref: string;
   /** null = alta directa de un cliente nuevo. */
@@ -90,6 +91,8 @@ export function AltaAsistente({
   /** Datos del paso 5 (solo llegan cuando la URL está en ese paso). */
   cobro?: DatosPaso5 | null;
   clienteNoEncontrado?: boolean;
+  /** Alta a distancia (módulo firma_remota_alta): enlace en la cabecera del alta directa. */
+  distanciaHref?: string | null;
 }) {
   const router = useRouter();
   const [modo, setModo] = useState<ModoAlta>("contrato");
@@ -470,6 +473,16 @@ export function AltaAsistente({
         contratoId: cobro?.contrato?.id ?? firma?.contrato?.id ?? null,
       })}
       pasoKey={`${modo}-${paso}`}
+      accionesCabecera={
+        distanciaHref && !customerId ? (
+          <Link
+            href={distanciaHref as never}
+            className="inline-flex min-h-11 items-center rounded-lg border border-border px-3 text-sm font-semibold text-foreground"
+          >
+            Enviar a distancia
+          </Link>
+        ) : undefined
+      }
       barraPasos={
         <BarraPasos pasos={pasos} actual={paso} hechos={hechos} visitados={visitados} onIr={irAPaso} />
       }

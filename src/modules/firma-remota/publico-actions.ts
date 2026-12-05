@@ -28,7 +28,14 @@ import {
   sobrePorToken,
   type Sobre,
 } from "./sesion-servidor";
-import { CASILLA_SOLICITUD_EXPRESA } from "./textos";
+import {
+  CASILLA_COMUNICACIONES,
+  CASILLA_MANDATO,
+  CASILLA_PRIVACIDAD,
+  CASILLA_SOLICITUD_EXPRESA,
+} from "./textos";
+import { tipoDeSobre } from "./alta";
+import type { SobreAlta } from "./alta-servidor";
 import { registrarEventoFirma, registrarEventoFirmaSeguro } from "./eventos-servidor";
 
 /**
@@ -116,7 +123,7 @@ export async function solicitarCodigoFirmaAction(
     const { enviarCorreoCodigo } = await import("./correo-servidor");
     const envio = await enviarCorreoCodigo(admin, {
       companyId: sobre.company_id,
-      contractId: sobre.contract_id,
+      contractId: sobre.contract_id ?? null,
       to: sobre.signer_email,
       toName: sobre.signer_name,
       codigo,
@@ -211,11 +218,13 @@ export async function verificarCodigoFirmaAction(
 
     await abrirSesionFirma(admin, sobre, pet);
     if (!sobre.signed_at) {
+      // Un alta con los datos ya rellenados no vuelve atrás de estado.
       await admin
         .from("contract_remote_signatures")
         .update({ verificado_email_at: new Date().toISOString(), estado: "verificado" })
         .eq("id", sobre.id)
         .eq("company_id", sobre.company_id)
+        .in("estado", ["enviado", "abierto", "verificado"])
         .is("signed_at", null)
         .is("cancelled_at", null);
     }
@@ -249,6 +258,12 @@ export async function firmarContratoRemotoAction(input: {
   acepta_contrato: boolean;
   /** Casilla OPCIONAL de solicitud expresa de inicio (art. 98.8 TRLGDCU). */
   solicita_inicio_anticipado?: boolean;
+  /** Alta a distancia: mandato SEPA (obligatoria si domicilia). */
+  acepta_mandato?: boolean;
+  /** Alta a distancia: información de protección de datos (obligatoria). */
+  acepta_privacidad?: boolean;
+  /** Alta a distancia: comunicaciones comerciales (opcional, desmarcada). */
+  comunicaciones?: boolean;
   geo: unknown;
 }): Promise<{ ok: true; sha256: string | null; codigo: string | null } | { ok: false; error: string }> {
   try {
@@ -265,12 +280,36 @@ export async function firmarContratoRemotoAction(input: {
     const geo = normalizarGeo(input.geo);
     const pet = await datosPeticion();
     const ahora = new Date();
+    const contractId = sobre.contract_id;
+    if (!contractId) return { ok: false, error: "Rellena antes tus datos." };
+
+    // Alta a distancia (fase 5): solo con el módulo encendido, con los datos
+    // rellenados y con las casillas propias (mandato y protección de datos).
+    const tipo = tipoDeSobre(sobre.tipo);
+    let alta: SobreAlta | null = null;
+    if (tipo === "alta") {
+      const srv = await import("./alta-servidor");
+      if (!(await srv.altaRemotaActiva(admin, sobre.company_id))) return { ok: false, error: ENLACE_NO_VALIDO };
+      alta = await srv.leerSobreAlta(admin, sobre.company_id, sobre.id);
+      if (!alta || alta.estado !== "datos_completos") return { ok: false, error: "Rellena antes tus datos." };
+      const cond = srv.leerCondiciones(alta.condiciones_snapshot);
+      if (cond?.forma_pago === "direct_debit" && input.acepta_mandato !== true) {
+        return { ok: false, error: "Marca la casilla de la orden de domiciliación SEPA para firmar." };
+      }
+      if (input.acepta_privacidad !== true) {
+        return { ok: false, error: "Marca que has leído la información sobre protección de datos." };
+      }
+      if (srv.leerPlantilla(alta.plantilla).requiere_dni) {
+        const caras = await srv.carasDniSubidas(admin, alta);
+        if (caras.length < 2) return { ok: false, error: "Sube las dos caras de tu documento de identidad." };
+      }
+    }
 
     // El contrato tiene que seguir pendiente de firma.
     const { data: cEstado } = await admin
       .from("contracts")
       .select("status, signed_at, deleted_at, customer_id, reference_code, plan_type")
-      .eq("id", sobre.contract_id)
+      .eq("id", contractId)
       .eq("company_id", sobre.company_id)
       .maybeSingle();
     const ce = cEstado as {
@@ -289,8 +328,8 @@ export async function firmarContratoRemotoAction(input: {
     const { documentoPresentado } = await import("./documento-servidor");
     const presentado = await documentoPresentado(admin, sobre);
 
-    let documentoFirmante: string | null = null;
-    if (ce.customer_id) {
+    let documentoFirmante: string | null = alta?.firmante?.documento ?? null;
+    if (!documentoFirmante && ce.customer_id) {
       const { data: cu } = await admin
         .from("customers")
         .select("tax_id")
@@ -321,7 +360,7 @@ export async function firmarContratoRemotoAction(input: {
         ip_ciudad: pet.ciudad,
         ip_pais: pet.pais,
         dispositivo,
-        firmante: { nombre, documento: documentoFirmante },
+        firmante: { nombre, documento: documentoFirmante, ...(alta?.firmante?.cargo ? { cargo: alta.firmante.cargo } : {}) },
       })
       .eq("id", sobre.id)
       .eq("company_id", sobre.company_id)
@@ -359,6 +398,24 @@ export async function firmarContratoRemotoAction(input: {
         solicitada: solicitaInicio,
       },
     });
+    if (alta) {
+      const casillas: Array<{ c: { clave: string; version: string; texto: string }; marcada: boolean }> = [
+        { c: CASILLA_PRIVACIDAD, marcada: true },
+        { c: CASILLA_COMUNICACIONES, marcada: input.comunicaciones === true },
+      ];
+      if (input.acepta_mandato === true) casillas.push({ c: CASILLA_MANDATO, marcada: true });
+      for (const x of casillas) {
+        await registrarEventoFirma(admin, {
+          companyId: sobre.company_id,
+          sobreId: sobre.id,
+          tipo: "casilla_aceptada",
+          actor: "firmante",
+          ip: pet.ip,
+          userAgent: pet.userAgent,
+          datos: { clave: x.c.clave, version: x.c.version, texto_sha256: sha256Hex(x.c.texto), marcada: x.marcada },
+        });
+      }
+    }
     await registrarEventoFirma(admin, {
       companyId: sobre.company_id,
       sobreId: sobre.id,
@@ -393,7 +450,7 @@ export async function firmarContratoRemotoAction(input: {
     try {
       await admin.from("contract_signatures").insert({
         company_id: sobre.company_id,
-        contract_id: sobre.contract_id,
+        contract_id: contractId,
         signer_role: "customer",
         signer_name: nombre,
         signer_tax_id: documentoFirmante,
@@ -404,7 +461,7 @@ export async function firmarContratoRemotoAction(input: {
     }
 
     // 4) Contrato firmado con la misma guarda de IBAN que la firma presencial.
-    const contratoFirmado = await marcarContratoFirmado(admin, sobre, ce.plan_type, ce.customer_id);
+    const contratoFirmado = await marcarContratoFirmado(admin, sobre, contractId, ce.plan_type, ce.customer_id);
     if (!contratoFirmado.ok) {
       return {
         ok: false,
@@ -412,31 +469,27 @@ export async function firmarContratoRemotoAction(input: {
       };
     }
 
-    // 5) Efectos post-firma: MISMO momento que hoy (fase 6 los moverá).
-    if (contratoFirmado.estado === "signed") {
-      try {
-        const { activarContratoSiYaInstalado } = await import("@/modules/contracts/activacion-al-instalar-servidor");
-        const { claveDiaMadrid } = await import("@/modules/scheduling/fechas-madrid");
-        await activarContratoSiYaInstalado(admin, {
-          contractId: sobre.contract_id,
-          companyId: sobre.company_id,
-          hoyIso: claveDiaMadrid(new Date()),
-          actorUserId: null,
-        });
-      } catch (e) {
-        console.error("[firma-remota] activar si ya instalado:", e);
-      }
-    }
-    try {
-      const { runPostSignSideEffects } = await import("@/modules/contracts/post-sign");
-      await runPostSignSideEffects({
-        contractId: sobre.contract_id,
+    // 5) Efectos post-firma: en la firma de un contrato, ahora (como siempre);
+    // en el alta a distancia, NO: se lanzan al confirmar la oficina (P2).
+    {
+      const { efectosTrasFirmaRemota } = await import("./efectos-servidor");
+      await efectosTrasFirmaRemota({
+        tipo,
+        contractId,
         companyId: sobre.company_id,
-        actorUserId: null,
-        sendWelcomeEmail: false,
+        estadoContrato: contratoFirmado.estado,
       });
-    } catch (e) {
-      console.error("[firma-remota] efectos post-firma:", e);
+    }
+    if (alta) {
+      const { trasFirmarAlta } = await import("./alta-servidor");
+      await trasFirmarAlta(admin, alta, {
+        firmaPng: input.firma_png,
+        geoObtenida: geo.estado === "obtenida",
+        geoMotivo: geo.motivo,
+        comunicaciones: input.comunicaciones === true,
+        ip: pet.ip,
+        ciudad: pet.ciudad,
+      });
     }
 
     // 6) Documento final + copias (si falla, el cron lo reintenta).
@@ -447,15 +500,21 @@ export async function firmarContratoRemotoAction(input: {
       await admin.from("events").insert({
         company_id: sobre.company_id,
         subject_type: "contract",
-        subject_id: sobre.contract_id,
+        subject_id: contractId,
         kind: "contract.signed_remote",
-        payload: { sobre: sobre.codigo, ip: pet.ip, geo: geo.estado, solicitud_expresa_inicio: solicitaInicio },
+        payload: {
+          sobre: sobre.codigo,
+          ip: pet.ip,
+          geo: geo.estado,
+          solicitud_expresa_inicio: solicitaInicio,
+          ...(alta ? { alta_remota: true, pendiente_confirmacion: true } : {}),
+        },
       });
     } catch {
       /* informativo */
     }
 
-    revalidatePath(`/contratos/${sobre.contract_id}`);
+    revalidatePath(`/contratos/${contractId}`);
     return { ok: true, sha256: sello.ok ? sello.sha256 : null, codigo: sobre.codigo };
   } catch (e) {
     return { ok: false, error: toActionError(e) };
@@ -465,6 +524,7 @@ export async function firmarContratoRemotoAction(input: {
 async function marcarContratoFirmado(
   admin: Admin,
   sobre: Sobre,
+  contractId: string,
   planType: string | null,
   customerId: string | null,
 ): Promise<{ ok: true; estado: string } | { ok: false }> {
@@ -496,7 +556,7 @@ async function marcarContratoFirmado(
         ? { has_provisional_data: true, pending_fields: ["iban"] }
         : { has_provisional_data: false, pending_fields: [] }),
     })
-    .eq("id", sobre.contract_id)
+    .eq("id", contractId)
     .eq("company_id", sobre.company_id)
     .in("status", ESTADOS_FIRMABLES)
     .is("signed_at", null)

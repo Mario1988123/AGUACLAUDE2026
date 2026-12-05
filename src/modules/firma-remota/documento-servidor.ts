@@ -111,12 +111,15 @@ export async function documentoPresentado(
     return { bytes, sha256: sobre.documento_presentado_sha256 ?? sha256Hex(bytes), documentId: sobre.documento_presentado_id };
   }
 
+  // Alta a distancia: el contrato existe solo cuando el cliente ha rellenado sus datos.
+  const contractId = sobre.contract_id;
+  if (!contractId) throw new Error("Este envío todavía no tiene contrato");
   const { generateContractPdfForCompany } = await import("@/modules/contracts/pdf-generator");
-  const generado = await generateContractPdfForCompany(sobre.contract_id, sobre.company_id);
+  const generado = await generateContractPdfForCompany(contractId, sobre.company_id);
   const ruta = `${sobre.company_id}/${sobre.id}/presentado-${Date.now()}.pdf`;
   const { documentId, bytes } = await guardarFichero(admin, {
     companyId: sobre.company_id,
-    contractId: sobre.contract_id,
+    contractId,
     ruta,
     bytes: generado,
     kind: "contract.presented_pdf",

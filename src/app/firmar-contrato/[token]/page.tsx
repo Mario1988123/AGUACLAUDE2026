@@ -1,7 +1,8 @@
 import { createAdminClient } from "@/shared/lib/supabase/admin";
 import { sesionValida, sobrePorToken } from "@/modules/firma-remota/sesion-servidor";
 import { enmascararCorreo, estadoEfectivo } from "@/modules/firma-remota/nucleo";
-import { RemoteSignClient, type VistaFirma } from "./remote-sign-client";
+import { tipoDeSobre } from "@/modules/firma-remota/alta";
+import { RemoteSignClient, type VistaAlta, type VistaFirma } from "./remote-sign-client";
 
 export const dynamic = "force-dynamic";
 // La firma congela el PDF, sella el documento final y manda las copias en la
@@ -58,13 +59,16 @@ export default async function FirmarContratoPage({ params }: { params: Promise<{
     );
   }
 
-  const { data: c } = await admin
-    .from("contracts")
-    .select("status, signed_at, deleted_at, reference_code, plan_type, total_cash_cents, monthly_cents, duration_months")
-    .eq("id", sobre.contract_id)
-    .eq("company_id", sobre.company_id)
-    .maybeSingle();
-  const contrato = c as {
+  // Alta a distancia (fases 4–6): solo con el módulo encendido; el contrato
+  // no existe hasta que el cliente rellena sus datos.
+  const esAlta = tipoDeSobre(sobre.tipo) === "alta";
+  const srv = esAlta ? await import("@/modules/firma-remota/alta-servidor") : null;
+  const alta = srv && (await srv.altaRemotaActiva(admin, sobre.company_id))
+    ? await srv.leerSobreAlta(admin, sobre.company_id, sobre.id)
+    : null;
+  if (esAlta && !alta) return <EnlaceNoDisponible {...GENERICO} />;
+
+  type FilaContrato = {
     status: string;
     signed_at: string | null;
     deleted_at: string | null;
@@ -73,15 +77,27 @@ export default async function FirmarContratoPage({ params }: { params: Promise<{
     total_cash_cents: number | null;
     monthly_cents: number | null;
     duration_months: number | null;
-  } | null;
-  if (!contrato || contrato.deleted_at) return <EnlaceNoDisponible {...GENERICO} />;
-  if (estado !== "firmado" && (!ESTADOS_FIRMABLES.has(contrato.status) || contrato.signed_at)) {
-    return (
-      <EnlaceNoDisponible
-        titulo="Contrato no pendiente de firma"
-        motivo="Este contrato ya no está pendiente de firma. Si necesitas una copia, pídesela a la empresa."
-      />
-    );
+  };
+  let contrato: FilaContrato | null = null;
+  if (sobre.contract_id) {
+    const { data: c } = await admin
+      .from("contracts")
+      .select("status, signed_at, deleted_at, reference_code, plan_type, total_cash_cents, monthly_cents, duration_months")
+      .eq("id", sobre.contract_id)
+      .eq("company_id", sobre.company_id)
+      .maybeSingle();
+    contrato = c as FilaContrato | null;
+    if (!contrato || contrato.deleted_at) return <EnlaceNoDisponible {...GENERICO} />;
+    if (estado !== "firmado" && (!ESTADOS_FIRMABLES.has(contrato.status) || contrato.signed_at)) {
+      return (
+        <EnlaceNoDisponible
+          titulo="Contrato no pendiente de firma"
+          motivo="Este contrato ya no está pendiente de firma. Si necesitas una copia, pídesela a la empresa."
+        />
+      );
+    }
+  } else if (!esAlta) {
+    return <EnlaceNoDisponible {...GENERICO} />;
   }
 
   // Lo que se enseña ANTES del código: solo la empresa (no es dato personal).
@@ -97,13 +113,56 @@ export default async function FirmarContratoPage({ params }: { params: Promise<{
   };
 
   const conSesion = await sesionValida(admin, sobre);
+
+  // Datos del alta: SOLO con la sesión del código (lo que tecleó el propio firmante).
+  let vistaAlta: VistaAlta | null = null;
+  if (alta && srv && conSesion && estado !== "firmado") {
+    const cond = srv.leerCondiciones(alta.condiciones_snapshot);
+    const plantilla = srv.leerPlantilla(alta.plantilla);
+    const borrador = await srv.leerBorradorAlta(
+      (
+        await admin
+          .from("contract_remote_signatures")
+          .select("borrador_cifrado")
+          .eq("id", alta.id)
+          .eq("company_id", alta.company_id)
+          .maybeSingle()
+      ).data?.borrador_cifrado ?? null,
+    );
+    vistaAlta = {
+      paso: alta.contract_id ? "firma" : "datos",
+      email: alta.signer_email,
+      condiciones: cond
+        ? {
+            lineas: cond.lineas,
+            cuota_total_cents: cond.cuota_total_cents,
+            meses: cond.meses,
+            forma_pago: cond.forma_pago,
+            primera_cuota_mes_siguiente: cond.primera_cuota_mes_siguiente,
+          }
+        : null,
+      formulario: borrador ?? {
+        party_kind: alta.party_kind_previsto ?? "individual",
+        first_name: alta.party_kind_previsto === "company" ? "" : (alta.signer_name ?? ""),
+        legal_name: alta.party_kind_previsto === "company" ? (alta.signer_name ?? "") : "",
+        phone: alta.telefono_destino ?? "",
+      },
+      requiereDni: plantilla.requiere_dni,
+      motivoDni: plantilla.motivo_dni,
+      carasDni: plantilla.requiere_dni ? await srv.carasDniSubidas(admin, alta) : [],
+    };
+  }
+
   const vista: VistaFirma = {
     empresa,
     destino: enmascararCorreo(sobre.signer_email),
     firmado: estado === "firmado",
     codigoSobre: sobre.codigo,
+    conSesion,
+    esAlta,
+    alta: vistaAlta,
     // Datos del contrato y huellas: SOLO con la sesión del código.
-    contrato: conSesion
+    contrato: conSesion && contrato
       ? {
           referencia: contrato.reference_code,
           modalidad: contrato.plan_type,

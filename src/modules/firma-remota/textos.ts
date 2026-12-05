@@ -35,6 +35,33 @@ export const AVISO_EVIDENCIAS = {
     "Para dejar constancia de esta firma guardamos la fecha y hora, tu dirección IP, el dispositivo y navegador y, si nos lo permites, tu ubicación en este momento. Aparecerán en el certificado adjunto al contrato.",
 } as const;
 
+// --- Alta a distancia (fase 5) ---------------------------------------------
+
+/** Orden de domiciliación SEPA (solo si se domicilia). */
+export const CASILLA_MANDATO = {
+  clave: "mandato_sepa",
+  version: "2026-12-05",
+  texto:
+    "Autorizo a la empresa a enviar órdenes a mi banco para cargar en la cuenta indicada los recibos de este contrato, y a mi banco a cargarlos (orden de domiciliación SEPA). Puedo pedir a mi banco la devolución de un cargo en las 8 semanas siguientes.",
+} as const;
+
+/** Primera capa de protección de datos (informativa, obligatoria leerla). */
+export const CASILLA_PRIVACIDAD = {
+  clave: "privacidad_informada",
+  version: "2026-12-05",
+  texto:
+    "He leído la información sobre protección de datos: la empresa trata mis datos para gestionar este contrato y para probar la firma y prevenir el fraude; puedo ejercer mis derechos escribiendo a la empresa.",
+} as const;
+
+/** Comunicaciones comerciales: casilla aparte y desmarcada. */
+export const CASILLA_COMUNICACIONES = {
+  clave: "comunicaciones_comerciales",
+  version: "2026-12-05",
+  texto: "Quiero recibir ofertas y novedades de la empresa (opcional).",
+} as const;
+
+export const TEXTO_PODER_EMPRESA = "Declaro que tengo poder suficiente para contratar en nombre de la empresa.";
+
 export const TEXTO_UBICACION =
   "Para reforzar la validez de tu firma guardamos tu ubicación solo en este momento. Puedes firmar sin ella.";
 
@@ -64,4 +91,10 @@ export const TIPO_EVENTO_LABEL: Record<string, string> = {
   sello_tiempo: "Sello de tiempo obtenido",
   sello_tiempo_pendiente: "Sello de tiempo pendiente (se reintenta)",
   sello_tiempo_fallido: "Sello de tiempo no obtenido",
+  datos_guardados: "Datos del cliente guardados",
+  duplicado_detectado: "Posible duplicado detectado",
+  dni_adjuntado: "Foto del documento adjuntada",
+  confirmado: "Alta confirmada por la oficina",
+  rechazado: "Alta rechazada por la oficina",
+  evidencias_consultadas: "Evidencias consultadas",
 };

@@ -90,17 +90,12 @@ export async function leerPropuestaPaso2(
 }
 
 /**
- * Datos del paso 2: catálogo con precios (la misma lista que la propuesta
- * clásica, `listProductsForProposal`) + categoría de cada producto, la
- * propuesta del recorrido y los días de validez de la empresa.
+ * Catálogo con precios (la misma lista que la propuesta clásica,
+ * `listProductsForProposal`) + categoría de cada producto. Lo usan el paso 2
+ * y el alta a distancia (fase 4 de la firma a distancia).
  */
-export async function leerDatosPaso2(
-  db: Db,
-  companyId: string,
-  customerId: string,
-  desde?: string | null,
-): Promise<DatosPaso2> {
-  const [productos, categorias, filasCat, propuestaId, diasValidez, multi] = await Promise.all([
+export async function leerCatalogoTarifas(db: Db, companyId: string): Promise<ProductoTarifa[]> {
+  const [productos, categorias, filasCat] = await Promise.all([
     listProductsForProposal(),
     db.from("product_categories").select("id, name, sort_order").eq("company_id", companyId),
     fetchAllRows<{ id: string; category_id: string | null }>(
@@ -115,9 +110,6 @@ export async function leerDatosPaso2(
           .range(desde, hasta),
       { label: "asistente paso2 categorias" },
     ),
-    idPropuestaDelRecorrido(db, customerId, desde),
-    getDefaultProposalValidityDays().catch(() => 15),
-    leerMultiDireccion(db, companyId, customerId),
   ]);
   if (categorias.error) throw new Error(categorias.error.message);
 
@@ -125,7 +117,7 @@ export async function leerDatosPaso2(
     ((categorias.data ?? []) as Array<{ id: string; name: string; sort_order: number | null }>).map((c) => [c.id, c]),
   );
   const catDe = new Map(filasCat.map((f) => [f.id, f.category_id]));
-  const conCategoria: ProductoTarifa[] = productos.map((p) => {
+  return productos.map((p) => {
     const cid = catDe.get(p.id) ?? null;
     const c = cid ? cats.get(cid) : undefined;
     return {
@@ -135,6 +127,24 @@ export async function leerDatosPaso2(
       category_orden: c?.sort_order ?? 0,
     };
   });
+}
+
+/**
+ * Datos del paso 2: catálogo con precios, la propuesta del recorrido y los
+ * días de validez de la empresa.
+ */
+export async function leerDatosPaso2(
+  db: Db,
+  companyId: string,
+  customerId: string,
+  desde?: string | null,
+): Promise<DatosPaso2> {
+  const [conCategoria, propuestaId, diasValidez, multi] = await Promise.all([
+    leerCatalogoTarifas(db, companyId),
+    idPropuestaDelRecorrido(db, customerId, desde),
+    getDefaultProposalValidityDays().catch(() => 15),
+    leerMultiDireccion(db, companyId, customerId),
+  ]);
 
   const propuesta = propuestaId
     ? await leerPropuestaPaso2(db, companyId, propuestaId, multi.multiDireccion)

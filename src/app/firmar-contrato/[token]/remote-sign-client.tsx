@@ -13,14 +13,42 @@ import {
   AVISO_EVIDENCIAS,
   AYUDA_SOLICITUD_EXPRESA,
   CASILLA_ACEPTO,
+  CASILLA_COMUNICACIONES,
+  CASILLA_MANDATO,
+  CASILLA_PRIVACIDAD,
   CASILLA_SOLICITUD_EXPRESA,
   TEXTO_UBICACION,
 } from "@/modules/firma-remota/textos";
+import { DatosAlta, DniAlta, ResumenCondiciones } from "./datos-alta-client";
+
+/** Alta a distancia (fases 4–6): lo que el firmante ve tras el código. */
+export interface VistaAlta {
+  /** «datos»: aún no hay contrato; «firma»: ya rellenó y toca leer y firmar. */
+  paso: "datos" | "firma";
+  email: string;
+  condiciones: {
+    lineas: Array<{ nombre: string; cantidad: number; cuota_cents: number }>;
+    cuota_total_cents: number;
+    meses: number | null;
+    forma_pago: "direct_debit" | "transfer";
+    primera_cuota_mes_siguiente: boolean;
+  } | null;
+  /** Lo que ya tecleó (o lo que puso el comercial), para rellenar el formulario. */
+  formulario: Record<string, unknown>;
+  requiereDni: boolean;
+  motivoDni: string | null;
+  carasDni: string[];
+}
 
 export interface VistaFirma {
   empresa: { nombre: string; cif: string | null; logo: string | null };
   destino: string;
   firmado: boolean;
+  /** ¿Trae el navegador la sesión del código? */
+  conSesion: boolean;
+  /** Alta a distancia: el cliente rellena sus datos antes de firmar. */
+  esAlta: boolean;
+  alta: VistaAlta | null;
   codigoSobre: string | null;
   contrato: {
     referencia: string | null;
@@ -94,9 +122,24 @@ const BOTON =
   "flex min-h-12 w-full items-center justify-center rounded-xl px-4 py-3 text-base font-bold disabled:opacity-50";
 
 export function RemoteSignClient({ token, vista }: { token: string; vista: VistaFirma }) {
-  if (!vista.contrato) return <Verificacion token={token} vista={vista} />;
+  const [corrigiendo, setCorrigiendo] = useState(false);
+  if (!vista.conSesion) return <Verificacion token={token} vista={vista} />;
   if (vista.firmado) return <YaFirmado vista={vista} />;
-  return <Firma token={token} vista={vista} />;
+  if (vista.alta && (vista.alta.paso === "datos" || corrigiendo || !vista.contrato)) {
+    return (
+      <DatosAlta
+        token={token}
+        alta={vista.alta}
+        empresa={vista.empresa.nombre}
+        cabecera={<Cabecera vista={vista} subtitulo="Tus datos" />}
+        corrigiendo={vista.alta.paso === "firma"}
+        onCancelar={vista.alta.paso === "firma" ? () => setCorrigiendo(false) : undefined}
+        onGuardado={() => setCorrigiendo(false)}
+      />
+    );
+  }
+  if (!vista.contrato) return <Verificacion token={token} vista={vista} />;
+  return <Firma token={token} vista={vista} onCorregir={vista.alta ? () => setCorrigiendo(true) : undefined} />;
 }
 
 // ---------------------------------------------------------------------------
@@ -160,15 +203,32 @@ function Verificacion({ token, vista }: { token: string; vista: VistaFirma }) {
               <p>
                 Vas a revisar y firmar un contrato con <strong>{vista.empresa.nombre}</strong>.
               </p>
-              <ol className="list-decimal space-y-1 pl-5 text-sm">
-                <li>Comprobamos tu correo con un código.</li>
-                <li>Lees el contrato completo.</li>
-                <li>Firmas con el dedo o el ratón.</li>
-              </ol>
-              <p className="text-sm text-slate-600">
-                Tardarás unos 3 minutos. El contrato firmado se archiva y te lo enviamos por correo en PDF.
-                Si ves un dato mal, no firmes y avisa a la empresa para que lo corrija. Idioma: castellano.
-              </p>
+              {vista.esAlta ? (
+                <>
+                  <ol className="list-decimal space-y-1 pl-5 text-sm">
+                    <li>Comprobamos tu correo con un código.</li>
+                    <li>Rellenas tus datos y la dirección de instalación.</li>
+                    <li>Lees el contrato completo.</li>
+                    <li>Firmas con el dedo o el ratón.</li>
+                  </ol>
+                  <p className="text-sm text-slate-600">
+                    Tardarás unos 5 minutos. Podrás corregir tus datos antes de firmar. El contrato firmado se archiva y
+                    te lo enviamos por correo en PDF; después {vista.empresa.nombre} revisará el alta. Idioma: castellano.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <ol className="list-decimal space-y-1 pl-5 text-sm">
+                    <li>Comprobamos tu correo con un código.</li>
+                    <li>Lees el contrato completo.</li>
+                    <li>Firmas con el dedo o el ratón.</li>
+                  </ol>
+                  <p className="text-sm text-slate-600">
+                    Tardarás unos 3 minutos. El contrato firmado se archiva y te lo enviamos por correo en PDF.
+                    Si ves un dato mal, no firmes y avisa a la empresa para que lo corrija. Idioma: castellano.
+                  </p>
+                </>
+              )}
             </>
           )}
           {error && <Aviso texto={error} />}
@@ -271,8 +331,14 @@ function YaFirmado({ vista, huella }: { vista: VistaFirma; huella?: string | nul
 // ---------------------------------------------------------------------------
 // Leer y firmar
 // ---------------------------------------------------------------------------
-function Firma({ token, vista }: { token: string; vista: VistaFirma }) {
+function Firma({ token, vista, onCorregir }: { token: string; vista: VistaFirma; onCorregir?: () => void }) {
   const c = vista.contrato!;
+  const alta = vista.alta;
+  const domicilia = alta?.condiciones?.forma_pago === "direct_debit";
+  const [aceptaMandato, setAceptaMandato] = useState(false);
+  const [aceptaPrivacidad, setAceptaPrivacidad] = useState(false);
+  const [comunicaciones, setComunicaciones] = useState(false);
+  const [carasDni, setCarasDni] = useState<string[]>(alta?.carasDni ?? []);
   const [acepta, setAcepta] = useState(false);
   const [solicitaInicio, setSolicitaInicio] = useState(false);
   const [nombre, setNombre] = useState("");
@@ -347,7 +413,10 @@ function Firma({ token, vista }: { token: string; vista: VistaFirma }) {
   }
 
   function validar(): string | null {
+    if (alta?.requiereDni && carasDni.length < 2) return "Sube las dos caras de tu documento de identidad.";
     if (!acepta) return "Marca la casilla de aceptación para firmar.";
+    if (alta && domicilia && !aceptaMandato) return "Marca la casilla de la orden de domiciliación SEPA.";
+    if (alta && !aceptaPrivacidad) return "Marca que has leído la información sobre protección de datos.";
     if (nombre.trim().length < 3) return "Escribe tu nombre y apellidos.";
     if (!hayTrazo) return "Dibuja tu firma en el recuadro.";
     return null;
@@ -362,6 +431,9 @@ function Firma({ token, vista }: { token: string; vista: VistaFirma }) {
         firma_png: dataUrl,
         acepta_contrato: acepta,
         solicita_inicio_anticipado: solicitaInicio,
+        ...(alta
+          ? { acepta_mandato: domicilia ? aceptaMandato : undefined, acepta_privacidad: aceptaPrivacidad, comunicaciones }
+          : {}),
         geo: g.estado === "pendiente" || g.estado === "pidiendo" ? { estado: "no_disponible" } : g,
       });
       if (!r.ok) {
@@ -443,7 +515,22 @@ function Firma({ token, vista }: { token: string; vista: VistaFirma }) {
           Lo que firmas es exactamente este documento. Enlace válido hasta el{" "}
           {new Date(c.caduca).toLocaleDateString("es-ES", { day: "numeric", month: "long" })}.
         </p>
+        {onCorregir && (
+          <button
+            type="button"
+            onClick={onCorregir}
+            className="mt-2 min-h-11 w-full text-sm font-semibold text-slate-700 underline"
+          >
+            Hay un dato mal: corregir mis datos
+          </button>
+        )}
       </div>
+
+      {alta?.condiciones && <ResumenCondiciones condiciones={alta.condiciones} />}
+
+      {alta?.requiereDni && (
+        <DniAlta token={token} motivo={alta.motivoDni} caras={carasDni} onSubida={(cara) => setCarasDni((x) => [...new Set([...x, cara])])} />
+      )}
 
       <div className="space-y-4 rounded-2xl border bg-white p-4">
         <h2 className="text-base font-bold text-slate-900">Aceptar y firmar</h2>
@@ -457,6 +544,30 @@ function Firma({ token, vista }: { token: string; vista: VistaFirma }) {
           />
           <span>{CASILLA_ACEPTO.texto}</span>
         </label>
+
+        {alta && domicilia && (
+          <label className="flex items-start gap-3 text-base text-slate-800">
+            <input
+              type="checkbox"
+              checked={aceptaMandato}
+              onChange={(e) => setAceptaMandato(e.target.checked)}
+              className="mt-1 h-5 w-5 shrink-0"
+            />
+            <span>{CASILLA_MANDATO.texto}</span>
+          </label>
+        )}
+
+        {alta && (
+          <label className="flex items-start gap-3 text-base text-slate-800">
+            <input
+              type="checkbox"
+              checked={aceptaPrivacidad}
+              onChange={(e) => setAceptaPrivacidad(e.target.checked)}
+              className="mt-1 h-5 w-5 shrink-0"
+            />
+            <span>{CASILLA_PRIVACIDAD.texto}</span>
+          </label>
+        )}
 
         <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
           <p className="text-sm text-slate-700">{AVISO_DESISTIMIENTO_FIRMA}</p>
@@ -540,6 +651,18 @@ function Firma({ token, vista }: { token: string; vista: VistaFirma }) {
             Borrar y volver a firmar
           </button>
         </div>
+
+        {alta && (
+          <label className="flex items-start gap-3 text-base text-slate-800">
+            <input
+              type="checkbox"
+              checked={comunicaciones}
+              onChange={(e) => setComunicaciones(e.target.checked)}
+              className="mt-1 h-5 w-5 shrink-0"
+            />
+            <span>{CASILLA_COMUNICACIONES.texto}</span>
+          </label>
+        )}
 
         <p className="text-xs text-slate-500">{AVISO_EVIDENCIAS.texto}</p>
 

@@ -37,7 +37,7 @@ export async function tareasFirmaRemota(
       .is("signed_at", null)
       .is("cancelled_at", null)
       .lte("expires_at", ahora.toISOString())
-      .in("estado", ["enviado", "abierto", "verificado"])
+      .in("estado", ["enviado", "abierto", "verificado", "datos_completos"])
       .limit(LOTE);
     if (error) throw new Error(error.message);
     for (const s of (data ?? []) as Array<{ id: string; company_id: string }>) {
@@ -47,7 +47,7 @@ export async function tareasFirmaRemota(
         .eq("id", s.id)
         .eq("company_id", s.company_id)
         .is("signed_at", null)
-        .in("estado", ["enviado", "abierto", "verificado"])
+        .in("estado", ["enviado", "abierto", "verificado", "datos_completos"])
         .select("id");
       if (!hecho?.length) continue;
       await admin
@@ -57,6 +57,14 @@ export async function tareasFirmaRemota(
         .eq("company_id", s.company_id)
         .is("revocada_at", null);
       await registrarEventoFirmaSeguro(admin, { companyId: s.company_id, sobreId: s.id, tipo: "caducado", actor: "sistema" });
+      // Alta a distancia (fase 6): contrato sin firmar cancelado y cliente
+      // «sin firmar» dado de baja (borrado lógico). Fail-soft.
+      try {
+        const { limpiarAltaCaducada } = await import("./alta-servidor");
+        await limpiarAltaCaducada(admin, s.company_id, s.id);
+      } catch (e) {
+        out.errores.push(`alta caducada ${s.id}: ${e instanceof Error ? e.message : String(e)}`);
+      }
       out.caducados++;
     }
   } catch (e) {
@@ -82,7 +90,7 @@ export async function tareasFirmaRemota(
       type Fila = {
         id: string;
         company_id: string;
-        contract_id: string;
+        contract_id: string | null;
         signer_email: string;
         signer_name: string | null;
         sent_at: string;
@@ -115,12 +123,15 @@ export async function tareasFirmaRemota(
         } catch {
           continue;
         }
-        const { data: c } = await admin
-          .from("contracts")
-          .select("reference_code")
-          .eq("id", s.contract_id)
-          .eq("company_id", s.company_id)
-          .maybeSingle();
+        // Alta a distancia sin datos todavía: aún no hay contrato.
+        const { data: c } = s.contract_id
+          ? await admin
+              .from("contracts")
+              .select("reference_code")
+              .eq("id", s.contract_id)
+              .eq("company_id", s.company_id)
+              .maybeSingle()
+          : { data: null };
         const dias = Math.max(1, Math.ceil((new Date(s.expires_at).getTime() - ahora.getTime()) / 86_400_000));
         const r = await enviarCorreoEnlace(admin, {
           companyId: s.company_id,

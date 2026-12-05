@@ -17,7 +17,9 @@ import {
 import { TIPO_EVENTO_LABEL } from "./textos";
 
 const ESTADO: Record<SobreVista["estado"], { texto: string; variante: "default" | "secondary" | "destructive" | "success" | "warning" }> = {
+  borrador: { texto: "Esperando aprobación", variante: "secondary" },
   enviado: { texto: "Enviado", variante: "default" },
+  datos_completos: { texto: "Datos rellenados", variante: "warning" },
   abierto: { texto: "Abierto", variante: "warning" },
   verificado: { texto: "Correo verificado", variante: "warning" },
   firmado: { texto: "Firmado", variante: "success" },
