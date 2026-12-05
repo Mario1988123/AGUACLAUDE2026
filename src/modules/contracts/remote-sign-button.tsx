@@ -26,6 +26,7 @@ export function SendRemoteSignButton({
   const [email, setEmail] = useState(defaultEmail ?? "");
   const [name, setName] = useState(defaultName ?? "");
   const [resultUrl, setResultUrl] = useState<string | null>(null);
+  const [correoError, setCorreoError] = useState<string | null>(null);
 
   function send() {
     if (!email.trim()) {
@@ -42,7 +43,9 @@ export function SendRemoteSignButton({
         notify.error("No se pudo enviar", r.error);
         return;
       }
-      notify.success("Email enviado al cliente");
+      if (r.correo_ok) notify.success("Email enviado al cliente");
+      else notify.warning("El enlace está creado, pero el correo no ha salido");
+      setCorreoError(r.correo_ok ? null : r.correo_error);
       setResultUrl(r.sign_url);
       router.refresh();
     });
@@ -77,8 +80,10 @@ export function SendRemoteSignButton({
             </h2>
             <p className="mb-3 text-xs text-muted-foreground">
               Se enviará un email al cliente con un enlace único para firmar
-              online (sin tener que crearse cuenta). El enlace caduca a los
-              14 días.
+              online (sin tener que crearse cuenta). Al abrirlo tendrá que
+              poner un código que le llegará a ese correo. El enlace caduca a
+              los 7 días y, si ya había uno pendiente, el anterior deja de
+              valer.
             </p>
             <div className="space-y-3">
               <div className="space-y-1">
@@ -102,8 +107,11 @@ export function SendRemoteSignButton({
               {resultUrl && (
                 <div className="rounded-xl border-2 border-emerald-200 bg-emerald-50 p-3 text-sm">
                   <div className="font-bold text-emerald-900">
-                    ✓ Email enviado
+                    {correoError ? "Enlace creado (el correo no ha salido)" : "✓ Email enviado"}
                   </div>
+                  {correoError && (
+                    <p className="mt-1 text-xs text-amber-800">{correoError}</p>
+                  )}
                   <p className="mt-1 text-xs text-emerald-900">
                     Si el cliente no lo recibe, puedes copiar el enlace y
                     pasárselo manualmente:

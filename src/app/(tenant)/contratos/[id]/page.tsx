@@ -60,7 +60,7 @@ import { listFinanciers } from "@/modules/financiers/actions";
 import { FinalizeRentalButton } from "@/modules/contracts/finalize-rental-modal";
 import { SepaMandatePanel } from "@/modules/sepa/sepa-mandate-panel";
 import { getSepaMandateByContract } from "@/modules/sepa/mandate-actions";
-import { SendRemoteSignButton } from "@/modules/contracts/remote-sign-button";
+import { BotonFirmaRemota, TarjetaFirmaRemota } from "@/modules/firma-remota/tarjeta-firma-remota";
 import { ReintegrarFianzaSlot } from "@/modules/contracts/reintegrar-fianza-slot";
 import { HistorialCuotasCard } from "@/modules/contracts/historial-cuotas-card";
 import {
@@ -609,10 +609,11 @@ export default async function ContractDetailPage({
           />
           )}
           <ViewA4Button contractId={contract.id} />
-          {/* Enviar a firmar por email (DocuSign-like). Solo si NO está
-              firmado todavía (draft / pending_data / pending_signature). */}
+          {/* Enviar a firmar a distancia. Solo si NO está firmado todavía
+              (draft / pending_data / pending_signature) y es alquiler o sale
+              de una prueba gratuita (Mario 2026-12-05). */}
           {["draft", "pending_data", "pending_signature"].includes(contract.status) && (
-            <SendRemoteSignButton
+            <BotonFirmaRemota
               contractId={contract.id}
               defaultEmail={
                 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -643,6 +644,8 @@ export default async function ContractDetailPage({
           <BackButton href="/contratos" />
         </div>
       </div>
+
+      <TarjetaFirmaRemota contractId={contract.id} />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <Card className="lg:col-span-2">

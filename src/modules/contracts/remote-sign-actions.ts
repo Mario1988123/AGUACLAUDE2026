@@ -1,56 +1,215 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { headers } from "next/headers";
-import crypto from "node:crypto";
 import { z } from "zod";
 import { createAdminClient } from "@/shared/lib/supabase/admin";
-import { requireSession } from "@/shared/lib/auth/session";
+import { requireSession, type SessionClaims } from "@/shared/lib/auth/session";
 import { parseOrFriendly } from "@/shared/lib/zod-friendly";
 import { toActionError } from "@/shared/lib/actions/safe-error";
-
-function generateToken(): string {
-  // UUID + 32 random hex = 68 chars, alta entropía.
-  return `${crypto.randomUUID().replace(/-/g, "")}${crypto.randomBytes(16).toString("hex")}`;
-}
-
-export interface RemoteSignature {
-  id: string;
-  contract_id: string;
-  token: string;
-  signer_email: string;
-  signer_name: string | null;
-  sent_at: string;
-  opened_at: string | null;
-  signed_at: string | null;
-  signature_data_url: string | null;
-  expires_at: string;
-  cancelled_at: string | null;
-}
+import {
+  CADUCIDAD_DIAS,
+  estadoEfectivo,
+  estaPendiente,
+  fechaCaducidad,
+  firmaRemotaPermitida,
+  generarCodigoSobre,
+  generarToken,
+  hashToken,
+  type EstadoSobre,
+} from "@/modules/firma-remota/nucleo";
 
 /**
- * Lista las firmas remotas (enviadas) de un contrato.
+ * Firma a distancia desde la ficha del contrato (lado empresa).
+ * docs/DISENO_FIRMA_REMOTA.md fases 1 y 2: el token se guarda como hash (y
+ * cifrado, para recordatorios y «Copiar enlace»), caduca a los 7 días, se
+ * puede reenviar (el enlace anterior muere) y anular. Solo alquileres y
+ * pruebas gratuitas (Mario 2026-12-05).
+ *
+ * Escrituras con el cliente admin + company_id + comprobación de permiso.
  */
-export async function listRemoteSignaturesForContract(
-  contractId: string,
-): Promise<RemoteSignature[]> {
-  const session = await requireSession();
-  if (!session.company_id) return [];
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const admin = createAdminClient() as any;
-  try {
-    const { data } = await admin
-      .from("contract_remote_signatures")
-      .select(
-        "id, contract_id, token, signer_email, signer_name, sent_at, opened_at, signed_at, signature_data_url, expires_at, cancelled_at",
-      )
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Admin = any;
+
+const ESTADOS_ENVIABLES = ["draft", "pending_data", "pending_signature"];
+
+function puedeEnviar(s: SessionClaims): boolean {
+  return (
+    s.is_superadmin ||
+    s.roles.includes("company_admin") ||
+    s.roles.includes("commercial_director") ||
+    s.roles.includes("sales_rep")
+  );
+}
+
+/** Admin y director ven y gestionan todos; el comercial, los que envió él. */
+function veTodos(s: SessionClaims): boolean {
+  return s.is_superadmin || s.roles.includes("company_admin") || s.roles.includes("commercial_director");
+}
+
+async function esDePruebaGratuita(admin: Admin, companyId: string, contractId: string): Promise<boolean> {
+  const [{ count: porPrueba }, { count: porInstalacion }] = await Promise.all([
+    admin
+      .from("free_trials")
+      .select("id", { count: "exact", head: true })
+      .eq("company_id", companyId)
+      .eq("generated_contract_id", contractId),
+    admin
+      .from("installations")
+      .select("id", { count: "exact", head: true })
+      .eq("company_id", companyId)
       .eq("contract_id", contractId)
+      .eq("kind", "free_trial")
+      .is("deleted_at", null),
+  ]);
+  return (porPrueba ?? 0) > 0 || (porInstalacion ?? 0) > 0;
+}
+
+/** ¿Se puede mandar este contrato a firmar a distancia? (para pintar el botón) */
+export async function firmaRemotaDisponible(
+  contractId: string,
+): Promise<{ ok: true } | { ok: false; motivo: string }> {
+  try {
+    const session = await requireSession();
+    if (!session.company_id || !puedeEnviar(session)) return { ok: false, motivo: "Sin permisos" };
+    const admin = createAdminClient() as Admin;
+    const { data } = await admin
+      .from("contracts")
+      .select("plan_type, status")
+      .eq("id", contractId)
       .eq("company_id", session.company_id)
-      .order("sent_at", { ascending: false });
-    return (data ?? []) as RemoteSignature[];
+      .is("deleted_at", null)
+      .maybeSingle();
+    const c = data as { plan_type: string | null; status: string } | null;
+    if (!c) return { ok: false, motivo: "Contrato no encontrado" };
+    if (!ESTADOS_ENVIABLES.includes(c.status)) return { ok: false, motivo: "El contrato ya no está pendiente de firma" };
+    return firmaRemotaPermitida({
+      plan_type: c.plan_type,
+      de_prueba_gratuita: c.plan_type === "cash" ? await esDePruebaGratuita(admin, session.company_id, contractId) : false,
+    });
   } catch {
-    return [];
+    return { ok: false, motivo: "No disponible" };
   }
+}
+
+async function cifrarToken(token: string): Promise<string | null> {
+  try {
+    const { encryptSecret } = await import("@/modules/mailing/encryption");
+    return encryptSecret(token) || null;
+  } catch {
+    // Sin ENCRYPTION_KEY: el enlace funciona, pero no habrá recordatorios ni «Copiar enlace» después.
+    return null;
+  }
+}
+
+async function urlFirma(token: string): Promise<string> {
+  const { siteBaseUrl } = await import("@/shared/lib/site-url");
+  return `${siteBaseUrl()}/firmar-contrato/${token}`;
+}
+
+interface SobreInterno {
+  id: string;
+  company_id: string;
+  contract_id: string;
+  codigo: string | null;
+  estado: string | null;
+  signer_email: string;
+  signer_name: string | null;
+  sent_by_user_id: string | null;
+  signed_at: string | null;
+  cancelled_at: string | null;
+  expires_at: string;
+  opened_at: string | null;
+  documento_presentado_id: string | null;
+  token_cifrado?: string | null;
+}
+
+const COLS_SOBRE_INTERNO =
+  "id, company_id, contract_id, codigo, estado, signer_email, signer_name, sent_by_user_id, signed_at, cancelled_at, expires_at, opened_at, documento_presentado_id";
+
+/**
+ * Pone un token nuevo al sobre (el anterior deja de valer), reinicia la
+ * caducidad y los recordatorios, revoca sesiones y manda el correo.
+ */
+async function emitirEnlace(
+  admin: Admin,
+  session: SessionClaims,
+  sobre: SobreInterno,
+  contratoRef: string,
+  tipoEvento: "enlace_enviado" | "reenviado",
+): Promise<{ sign_url: string; correo_ok: boolean; correo_error: string | null }> {
+  const token = generarToken();
+  const ahora = new Date();
+  const expira = fechaCaducidad(ahora);
+  const { error } = await admin
+    .from("contract_remote_signatures")
+    .update({
+      token: null,
+      token_hash: hashToken(token),
+      token_cifrado: await cifrarToken(token),
+      sent_at: ahora.toISOString(),
+      expires_at: expira.toISOString(),
+      estado: "enviado",
+      opened_at: null,
+      verificado_email_at: null,
+      recordatorios_enviados: 0,
+      ultimo_recordatorio_at: null,
+      // Documento nuevo: si el contrato cambió, el firmante verá el actual.
+      documento_presentado_id: null,
+      documento_presentado_sha256: null,
+    })
+    .eq("id", sobre.id)
+    .eq("company_id", sobre.company_id)
+    .is("signed_at", null)
+    .is("cancelled_at", null);
+  if (error) throw new Error(error.message);
+
+  const { revocarSesiones } = await import("@/modules/firma-remota/sesion-servidor");
+  const { registrarEventoFirmaSeguro } = await import("@/modules/firma-remota/eventos-servidor");
+  await revocarSesiones(admin, sobre.company_id, sobre.id);
+  if (sobre.documento_presentado_id) {
+    await registrarEventoFirmaSeguro(admin, {
+      companyId: sobre.company_id,
+      sobreId: sobre.id,
+      tipo: "documento_sustituido",
+      actor: "empresa",
+      actorUserId: session.user_id,
+      datos: { document_id: sobre.documento_presentado_id },
+    });
+  }
+
+  const signUrl = await urlFirma(token);
+  const { enviarCorreoEnlace } = await import("@/modules/firma-remota/correo-servidor");
+  let correo: { ok: true; outboxId: string } | { ok: false; error: string };
+  try {
+    correo = await enviarCorreoEnlace(admin, {
+      companyId: sobre.company_id,
+      contractId: sobre.contract_id,
+      to: sobre.signer_email,
+      toName: sobre.signer_name,
+      contratoRef,
+      signUrl,
+      token,
+      diasParaCaducar: CADUCIDAD_DIAS,
+      senderUserId: session.user_id,
+    });
+  } catch (e) {
+    correo = { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+  await registrarEventoFirmaSeguro(admin, {
+    companyId: sobre.company_id,
+    sobreId: sobre.id,
+    tipo: tipoEvento,
+    actor: "empresa",
+    actorUserId: session.user_id,
+    datos: {
+      destino: sobre.signer_email,
+      caduca: expira.toISOString(),
+      correo_ok: correo.ok,
+      ...(correo.ok ? { outbox_id: correo.outboxId } : { error: correo.error.slice(0, 200) }),
+    },
+  });
+  return { sign_url: signUrl, correo_ok: correo.ok, correo_error: correo.ok ? null : correo.error };
 }
 
 const sendSchema = z.object({
@@ -60,686 +219,392 @@ const sendSchema = z.object({
 });
 
 /**
- * Genera un token único + crea fila contract_remote_signatures + envía
- * email al cliente con el link público para firmar. Idempotente solo en
- * el sentido de que si ya hay firma activa pendiente, devuelve el mismo
- * link.
+ * Crea el sobre y manda el enlace. Si ya hay uno pendiente para el contrato,
+ * se reenvía ese (token nuevo; el enlace anterior deja de valer).
  */
 export async function sendContractForRemoteSignAction(
   input: unknown,
 ): Promise<
-  | { ok: true; sign_url: string }
+  | { ok: true; sign_url: string; correo_ok: boolean; correo_error: string | null }
   | { ok: false; error: string }
 > {
   try {
     const session = await requireSession();
     if (!session.company_id) return { ok: false, error: "Sin empresa" };
-    const allowed =
-      session.is_superadmin ||
-      session.roles.includes("company_admin") ||
-      session.roles.includes("commercial_director") ||
-      session.roles.includes("sales_rep");
-    if (!allowed) return { ok: false, error: "Sin permisos" };
+    if (!puedeEnviar(session)) return { ok: false, error: "Sin permisos" };
     const parsed = parseOrFriendly(sendSchema, input, "Firma remota");
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const admin = createAdminClient() as any;
+    const admin = createAdminClient() as Admin;
 
-    // Validar contrato
     const { data: row } = await admin
       .from("contracts")
-      .select(
-        "id, status, company_id, customer_id, reference_code, has_provisional_data",
-      )
+      .select("id, status, plan_type, reference_code")
       .eq("id", parsed.contract_id)
+      .eq("company_id", session.company_id)
+      .is("deleted_at", null)
       .maybeSingle();
     if (!row) return { ok: false, error: "Contrato no encontrado" };
-    const c = row as {
-      id: string;
-      status: string;
-      company_id: string;
-      customer_id: string | null;
-      reference_code: string | null;
-      has_provisional_data: boolean;
-    };
-    if (c.company_id !== session.company_id)
-      return { ok: false, error: "Otra empresa" };
-    if (!["draft", "pending_data", "pending_signature"].includes(c.status)) {
-      return {
-        ok: false,
-        error: `El contrato está en estado ${c.status}, no se puede enviar a firmar.`,
-      };
+    const c = row as { id: string; status: string; plan_type: string | null; reference_code: string | null };
+    if (!ESTADOS_ENVIABLES.includes(c.status)) {
+      return { ok: false, error: `El contrato está en estado ${c.status}, no se puede enviar a firmar.` };
     }
+    const permitido = firmaRemotaPermitida({
+      plan_type: c.plan_type,
+      de_prueba_gratuita: c.plan_type === "cash" ? await esDePruebaGratuita(admin, session.company_id, c.id) : false,
+    });
+    if (!permitido.ok) return { ok: false, error: permitido.motivo };
 
-    // ¿Hay ya un envío activo (sin firmar y sin caducar)?
-    const { data: active } = await admin
+    // ¿Ya hay un sobre pendiente? Se reenvía ese en lugar de crear otro.
+    const { data: activos } = await admin
       .from("contract_remote_signatures")
-      .select("token, expires_at")
-      .eq("contract_id", parsed.contract_id)
+      .select(COLS_SOBRE_INTERNO)
+      .eq("contract_id", c.id)
+      .eq("company_id", session.company_id)
       .is("signed_at", null)
       .is("cancelled_at", null)
       .gt("expires_at", new Date().toISOString())
       .order("sent_at", { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    let token: string;
-    if (active) {
-      token = (active as { token: string }).token;
-    } else {
-      token = generateToken();
-      const { error } = await admin.from("contract_remote_signatures").insert({
-        company_id: session.company_id,
-        contract_id: parsed.contract_id,
-        token,
-        signer_email: parsed.signer_email.toLowerCase(),
-        signer_name: parsed.signer_name ?? null,
-        sent_by_user_id: session.user_id,
-      });
-      if (error) return { ok: false, error: error.message };
+      .limit(1);
+    let sobre = ((activos ?? []) as SobreInterno[])[0] ?? null;
+    let sobreNuevo = false;
+    const email = parsed.signer_email.toLowerCase();
+    if (sobre && !veTodos(session) && sobre.sent_by_user_id !== session.user_id) {
+      return { ok: false, error: "Ya hay un envío pendiente de otra persona para este contrato." };
+    }
+    if (sobre && sobre.signer_email !== email) {
+      // Cambio de correo: el sobre anterior se anula y se crea otro.
+      await anularSobre(admin, session, sobre, "Cambio de correo del firmante");
+      sobre = null;
     }
 
-    // URL absoluta del CRM real. Antes podía caer a aguaclaude2026.vercel.app
-    // (preview) y el cliente se topaba con el login de Vercel. El helper
-    // siteBaseUrl() detecta ese caso y lo sustituye por crm.hidromanager.es.
-    const { siteBaseUrl } = await import("@/shared/lib/site-url");
-    const signUrl = `${siteBaseUrl()}/firmar-contrato/${token}`;
-
-    // Enviar email vía sendTransactionalEmail con plantilla
-    // 'contract_send_remote_sign' (fallback system-templates).
-    try {
-      const { sendTransactionalEmail } = await import("@/modules/mailing/actions");
-      await sendTransactionalEmail({
-        template_key: "contract_send_remote_sign",
-        to_email: parsed.signer_email,
-        to_name: parsed.signer_name ?? undefined,
-        customer_id: c.customer_id,
-        variables: {
-          customer_first_name: parsed.signer_name ?? "",
-          contract_ref: c.reference_code ?? "",
-          sign_url: signUrl,
-          days_to_expire: "14",
-        },
-        related_subject_type: "contract",
-        related_subject_id: c.id,
+    if (!sobre) {
+      const { registrarEventoFirmaSeguro } = await import("@/modules/firma-remota/eventos-servidor");
+      let creado: SobreInterno | null = null;
+      for (let i = 0; i < 3 && !creado; i++) {
+        const { data, error } = await admin
+          .from("contract_remote_signatures")
+          .insert({
+            company_id: session.company_id,
+            contract_id: c.id,
+            token: null,
+            // Hash provisional: emitirEnlace pone el definitivo enseguida.
+            token_hash: hashToken(generarToken()),
+            codigo: generarCodigoSobre(),
+            estado: "enviado",
+            signer_email: email,
+            signer_name: parsed.signer_name ?? null,
+            sent_by_user_id: session.user_id,
+            expires_at: fechaCaducidad(new Date()).toISOString(),
+          })
+          .select(COLS_SOBRE_INTERNO)
+          .single();
+        if (!error) creado = data as SobreInterno;
+        else if ((error as { code?: string }).code !== "23505") return { ok: false, error: error.message };
+      }
+      if (!creado) return { ok: false, error: "No se pudo crear el envío" };
+      sobre = creado;
+      sobreNuevo = true;
+      await registrarEventoFirmaSeguro(admin, {
+        companyId: session.company_id,
+        sobreId: sobre.id,
+        tipo: "sobre_creado",
+        actor: "empresa",
+        actorUserId: session.user_id,
+        datos: { contrato: c.reference_code, plan_type: c.plan_type, destino: email },
       });
-    } catch (e) {
-      console.error("[remote-sign] email failed:", e);
-      // No fallar la action por email — admin puede copiar el URL manualmente.
     }
 
-    // Registrar evento
+    const r = await emitirEnlace(admin, session, sobre, c.reference_code ?? "", sobreNuevo ? "enlace_enviado" : "reenviado");
+
     try {
       await admin.from("events").insert({
         company_id: session.company_id,
         subject_type: "contract",
         subject_id: c.id,
         kind: "contract.remote_sign_sent",
-        payload: { email: parsed.signer_email },
+        payload: { email, sobre: sobre.codigo },
         actor_user_id: session.user_id,
       });
     } catch {
-      /* */
+      /* informativo */
     }
 
     revalidatePath(`/contratos/${c.id}`);
-    return { ok: true, sign_url: signUrl };
+    return { ok: true, ...r };
   } catch (e) {
     return { ok: false, error: toActionError(e) };
   }
 }
 
-/**
- * Devuelve los datos públicos del contrato por token (sin auth).
- * Solo expone lo necesario para que el cliente firme. NO expone datos
- * sensibles de otros contratos ni del CRM interno.
- */
-export async function getContractByRemoteToken(
-  token: string,
-): Promise<
-  | { ok: true; contract: PublicContractView }
-  | { ok: false; error: string }
-> {
+async function cargarSobreGestionable(
+  admin: Admin,
+  session: SessionClaims,
+  sobreId: string,
+): Promise<SobreInterno | null> {
+  if (!session.company_id) return null;
+  const { data } = await admin
+    .from("contract_remote_signatures")
+    .select(`${COLS_SOBRE_INTERNO}, token_cifrado`)
+    .eq("id", sobreId)
+    .eq("company_id", session.company_id)
+    .maybeSingle();
+  const s = data as SobreInterno | null;
+  if (!s) return null;
+  if (!veTodos(session) && s.sent_by_user_id !== session.user_id) return null;
+  return s;
+}
+
+const idSchema = z.object({ sobre_id: z.string().uuid() });
+
+export async function reenviarFirmaRemotaAction(
+  input: unknown,
+): Promise<{ ok: true; sign_url: string; correo_ok: boolean; correo_error: string | null } | { ok: false; error: string }> {
   try {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const admin = createAdminClient() as any;
-    const { data: signRow } = await admin
-      .from("contract_remote_signatures")
-      .select(
-        "id, contract_id, signer_email, signer_name, opened_at, signed_at, expires_at, cancelled_at",
-      )
-      .eq("token", token)
-      .maybeSingle();
-    if (!signRow) return { ok: false, error: "Enlace no válido." };
-    const s = signRow as {
-      id: string;
-      contract_id: string;
-      signer_email: string;
-      signer_name: string | null;
-      opened_at: string | null;
-      signed_at: string | null;
-      expires_at: string;
-      cancelled_at: string | null;
-    };
-    if (s.cancelled_at) return { ok: false, error: "El enlace fue cancelado." };
-    if (s.signed_at) {
-      return {
-        ok: false,
-        error:
-          "Este contrato ya fue firmado. Si crees que es un error, contacta con la empresa.",
-      };
-    }
-    if (new Date(s.expires_at) < new Date()) {
-      return {
-        ok: false,
-        error:
-          "El enlace ha caducado (14 días). Pide a la empresa que te envíe uno nuevo.",
-      };
-    }
-
-    // Marcar opened_at (primera apertura)
-    if (!s.opened_at) {
-      await admin
-        .from("contract_remote_signatures")
-        .update({ opened_at: new Date().toISOString() })
-        .eq("id", s.id);
-    }
-
-    // Datos del contrato
+    const session = await requireSession();
+    if (!session.company_id || !puedeEnviar(session)) return { ok: false, error: "Sin permisos" };
+    const parsed = parseOrFriendly(idSchema, input, "Reenviar");
+    const admin = createAdminClient() as Admin;
+    const sobre = await cargarSobreGestionable(admin, session, parsed.sobre_id);
+    if (!sobre) return { ok: false, error: "Envío no encontrado" };
+    const estado = estadoEfectivo(sobre, new Date());
+    if (estado === "firmado") return { ok: false, error: "Ya está firmado." };
+    if (estado === "anulado") return { ok: false, error: "Está anulado: envía uno nuevo." };
     const { data: c } = await admin
       .from("contracts")
-      .select(
-        "id, reference_code, plan_type, total_cash_cents, monthly_cents, duration_months, customer_id, company_id",
-      )
-      .eq("id", s.contract_id)
+      .select("status, reference_code")
+      .eq("id", sobre.contract_id)
+      .eq("company_id", session.company_id)
+      .is("deleted_at", null)
       .maybeSingle();
-    if (!c) return { ok: false, error: "Contrato no encontrado." };
-    const cc = c as {
-      id: string;
-      reference_code: string | null;
-      plan_type: string;
-      total_cash_cents: number | null;
-      monthly_cents: number | null;
-      duration_months: number | null;
-      customer_id: string | null;
-      company_id: string;
-    };
-
-    // Empresa
-    const { data: cs } = await admin
-      .from("company_settings")
-      .select("fiscal_legal_name, fiscal_logo_url")
-      .eq("company_id", cc.company_id)
-      .maybeSingle();
-    const cset = cs as {
-      fiscal_legal_name: string | null;
-      fiscal_logo_url: string | null;
-    } | null;
-
-    return {
-      ok: true,
-      contract: {
-        signature_id: s.id,
-        signer_email: s.signer_email,
-        signer_name: s.signer_name,
-        reference_code: cc.reference_code,
-        plan_type: cc.plan_type,
-        total_cash_cents: cc.total_cash_cents,
-        monthly_cents: cc.monthly_cents,
-        duration_months: cc.duration_months,
-        company_name:
-          cset?.fiscal_legal_name || "la empresa",
-        company_logo_url: cset?.fiscal_logo_url ?? null,
-        pdf_url: `/api/pdf/contract/public/${token}`,
-      },
-    };
+    const cc = c as { status: string; reference_code: string | null } | null;
+    if (!cc || !ESTADOS_ENVIABLES.includes(cc.status)) {
+      return { ok: false, error: "El contrato ya no está pendiente de firma." };
+    }
+    const r = await emitirEnlace(admin, session, sobre, cc.reference_code ?? "", "reenviado");
+    revalidatePath(`/contratos/${sobre.contract_id}`);
+    return { ok: true, ...r };
   } catch (e) {
     return { ok: false, error: toActionError(e) };
   }
 }
 
-export interface PublicContractView {
-  signature_id: string;
-  signer_email: string;
-  signer_name: string | null;
-  reference_code: string | null;
-  plan_type: string;
-  total_cash_cents: number | null;
-  monthly_cents: number | null;
-  duration_months: number | null;
-  company_name: string;
-  company_logo_url: string | null;
-  pdf_url: string;
+async function anularSobre(admin: Admin, session: SessionClaims, sobre: SobreInterno, motivo: string): Promise<boolean> {
+  const { data, error } = await admin
+    .from("contract_remote_signatures")
+    .update({
+      cancelled_at: new Date().toISOString(),
+      cancellation_reason: motivo,
+      estado: "anulado",
+      anulado_por: session.user_id,
+    })
+    .eq("id", sobre.id)
+    .eq("company_id", sobre.company_id)
+    .is("signed_at", null)
+    .is("cancelled_at", null)
+    .select("id");
+  if (error) throw new Error(error.message);
+  if (!data?.length) return false;
+  const { revocarSesiones } = await import("@/modules/firma-remota/sesion-servidor");
+  const { registrarEventoFirmaSeguro } = await import("@/modules/firma-remota/eventos-servidor");
+  await revocarSesiones(admin, sobre.company_id, sobre.id);
+  await registrarEventoFirmaSeguro(admin, {
+    companyId: sobre.company_id,
+    sobreId: sobre.id,
+    tipo: "anulado",
+    actor: "empresa",
+    actorUserId: session.user_id,
+    datos: { motivo },
+  });
+  return true;
 }
 
-const submitSchema = z.object({
-  token: z.string().min(32),
-  signer_email: z.string().trim().email(),
-  signature_data_url: z.string().min(200),
-  consent: z.boolean().nullish(),
+const anularSchema = z.object({
+  sobre_id: z.string().uuid(),
+  motivo: z.string().trim().min(3, "Escribe el motivo").max(300),
 });
 
-/**
- * Firma remota: el cliente confirma. Validamos token, email, no caducado,
- * no usado. Guardamos firma + IP + user-agent y marcamos el contrato
- * como 'signed' (mismo flujo que firma presencial pero con etiqueta de
- * origen remoto).
- */
-export async function submitRemoteSignatureAction(input: {
-  token: string;
-  signer_email: string;
-  signature_data_url: string;
-  consent?: boolean;
-  client_ip?: string | null;
-  client_ua?: string | null;
-}): Promise<{ ok: true; contract_id: string } | { ok: false; error: string }> {
+export async function anularFirmaRemotaAction(input: unknown): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
-    // Rate limit (decisión 2026-05-20): endpoint público sin auth.
-    // Max 5 intentos por (token + IP) en 60s para evitar brute-force.
-    const { checkRate } = await import("@/shared/lib/rate-limit");
-    // I21: la IP la pone el SERVIDOR (x-forwarded-for de Vercel), no el
-    // navegador: antes llegaba siempre null desde el cliente y la prueba de
-    // la firma quedaba sin IP.
-    let ipServidor: string | null = null;
-    try {
-      const h = await headers();
-      ipServidor =
-        h.get("x-forwarded-for")?.split(",")[0]?.trim() || h.get("x-real-ip")?.trim() || null;
-    } catch {
-      /* fuera de una petición */
-    }
-    input = { ...input, client_ip: ipServidor };
-    const rlKey = `remote-sign:${input.token}:${input.client_ip ?? "noip"}`;
-    if (!checkRate(rlKey, 5, 60_000)) {
-      return {
-        ok: false,
-        error: "Demasiados intentos. Espera un minuto.",
-      };
-    }
-    const parsed = parseOrFriendly(submitSchema, input, "Firma remota");
-    if (parsed.consent !== true) {
-      return {
-        ok: false,
-        error: "Debes aceptar los términos antes de firmar.",
-      };
-    }
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const admin = createAdminClient() as any;
-    const { data: signRow } = await admin
-      .from("contract_remote_signatures")
-      .select(
-        "id, contract_id, signer_email, signer_name, company_id, signed_at, cancelled_at, expires_at",
-      )
-      .eq("token", parsed.token)
-      .maybeSingle();
-    if (!signRow) return { ok: false, error: "Enlace no válido." };
-    const s = signRow as {
-      id: string;
-      contract_id: string;
-      signer_email: string;
-      signer_name: string | null;
-      company_id: string;
-      signed_at: string | null;
-      cancelled_at: string | null;
-      expires_at: string;
-    };
-    if (s.cancelled_at) return { ok: false, error: "El enlace fue cancelado." };
-    if (s.signed_at) return { ok: false, error: "Ya fue firmado." };
-    if (new Date(s.expires_at) < new Date())
-      return { ok: false, error: "El enlace ha caducado." };
-    if (
-      s.signer_email.toLowerCase() !== parsed.signer_email.toLowerCase()
-    ) {
-      return {
-        ok: false,
-        error:
-          "El email introducido no coincide con el del enlace recibido.",
-      };
-    }
-
-    // I21: el CONTRATO tiene que seguir pendiente de firma. Si ya se firmó en
-    // persona, se canceló o se completó, el enlace no sirve (antes se volvía
-    // a marcar como firmado y se relanzaban todos los efectos post-firma).
-    {
-      const { data: cEstado } = await admin
-        .from("contracts")
-        .select("status, signed_at, deleted_at")
-        .eq("id", s.contract_id)
-        .eq("company_id", s.company_id)
-        .maybeSingle();
-      const ce = cEstado as { status: string; signed_at: string | null; deleted_at: string | null } | null;
-      if (
-        !ce ||
-        ce.deleted_at ||
-        ce.signed_at ||
-        !["draft", "pending_data", "pending_signature"].includes(ce.status)
-      ) {
-        return { ok: false, error: "Este contrato ya no está pendiente de firma." };
-      }
-    }
-
-    // Guardar firma + IP + UA. Update CONDICIONAL a signed_at IS NULL: si dos
-    // POST concurrentes pasan el chequeo de arriba, solo uno hará match aquí
-    // (el otro afecta 0 filas) → evita doble firma por carrera.
-    const r1 = await admin
-      .from("contract_remote_signatures")
-      .update({
-        signed_at: new Date().toISOString(),
-        signature_data_url: parsed.signature_data_url,
-        signer_ip: input.client_ip ?? null,
-        signer_user_agent: input.client_ua ?? null,
-      })
-      .eq("id", s.id)
-      .is("signed_at", null)
-      .is("cancelled_at", null)
-      .select("id");
-    if (r1.error) return { ok: false, error: r1.error.message };
-    if (!r1.data || r1.data.length === 0) {
-      return { ok: false, error: "Ya fue firmado." };
-    }
-
-    // Consentimiento: best-effort separado para no romper la firma si la
-    // columna consent_accepted_at aún no existe en este entorno.
-    try {
-      await admin
-        .from("contract_remote_signatures")
-        .update({ consent_accepted_at: new Date().toISOString() })
-        .eq("id", s.id);
-    } catch {
-      /* migración consent_accepted_at no aplicada todavía */
-    }
-
-    // Datos del firmante (para la firma del PDF y para el email de copia).
-    let signerName = s.signer_name ?? s.signer_email;
-    let referenceCode: string | null = null;
-
-    // Insertar también una contract_signature normal (role=customer) para
-    // que aparezca en el PDF del contrato como firma del cliente.
-    try {
-      const { data: cinfo } = await admin
-        .from("contracts")
-        .select("customer_id, reference_code")
-        .eq("id", s.contract_id)
-        .maybeSingle();
-      const customerId = (
-        cinfo as { customer_id: string | null; reference_code: string | null } | null
-      )?.customer_id;
-      referenceCode =
-        (cinfo as { reference_code: string | null } | null)?.reference_code ?? null;
-      let signerTaxId: string | null = null;
-      if (customerId) {
-        const { data: cu } = await admin
-          .from("customers")
-          .select("party_kind, legal_name, trade_name, first_name, last_name, tax_id")
-          .eq("id", customerId)
-          .maybeSingle();
-        if (cu) {
-          const c = cu as {
-            party_kind: "individual" | "company";
-            legal_name: string | null;
-            trade_name: string | null;
-            first_name: string | null;
-            last_name: string | null;
-            tax_id: string | null;
-          };
-          signerName =
-            c.party_kind === "company"
-              ? c.trade_name || c.legal_name || s.signer_email
-              : `${c.first_name ?? ""} ${c.last_name ?? ""}`.trim() ||
-                s.signer_email;
-          signerTaxId = c.tax_id;
-        }
-      }
-      await admin.from("contract_signatures").insert({
-        company_id: s.company_id,
-        contract_id: s.contract_id,
-        signer_role: "customer",
-        signer_name: signerName,
-        signer_tax_id: signerTaxId,
-        signature_data_url: parsed.signature_data_url,
-      });
-    } catch (e) {
-      console.error("[remote-sign] insert contract_signature failed:", e);
-    }
-
-    // Marcar contrato como signed — con el MISMO guard de IBAN que la firma
-    // presencial (markContractSigned): si el plan es rental/renting y el IBAN
-    // del cliente es ES00 o no validado, no queda 'signed' limpio sino
-    // 'pending_data' (luego el admin valida el IBAN). Antes la firma remota se
-    // saltaba esto y dejaba contratos 'signed' sin domiciliación válida.
-    let contratoFirmado = false;
-    let estadoTrasFirma: string | null = null;
-    try {
-      let nextStatus = "signed";
-      let provisional = false;
-      try {
-        const { data: cInfo } = await admin
-          .from("contracts")
-          .select("plan_type, customer_id")
-          .eq("id", s.contract_id)
-          .maybeSingle();
-        const planType = (cInfo as { plan_type?: string | null } | null)?.plan_type;
-        const custId = (cInfo as { customer_id?: string | null } | null)?.customer_id ?? null;
-        if (custId && (planType === "rental" || planType === "renting")) {
-          const { data: bk } = await admin
-            .from("customer_bank_accounts")
-            .select("iban, is_validated")
-            .eq("customer_id", custId)
-            .order("is_primary", { ascending: false })
-            .limit(1)
-            .maybeSingle();
-          const b = bk as { iban: string | null; is_validated: boolean | null } | null;
-          if (!b?.iban || /^ES00/i.test(b.iban) || !b.is_validated) provisional = true;
-        }
-      } catch {
-        /* si no podemos comprobar el IBAN, firmamos normal */
-      }
-      if (provisional) nextStatus = "pending_data";
-      // I21: update CONDICIONAL. Si en este instante se firmó en persona o se
-      // canceló, toca 0 filas y NO se lanzan los efectos post-firma (wallet,
-      // instalación, sales_records…), que se duplicarían.
-      const { data: marcado, error: markErr } = await admin
-        .from("contracts")
-        .update({
-          status: nextStatus,
-          signed_at: new Date().toISOString(),
-          ...(provisional
-            ? { has_provisional_data: true, pending_fields: ["iban"] }
-            : { has_provisional_data: false, pending_fields: [] }),
-        })
-        .eq("id", s.contract_id)
-        .eq("company_id", s.company_id)
-        .in("status", ["draft", "pending_data", "pending_signature"])
-        .is("signed_at", null)
-        .select("id");
-      if (markErr) throw markErr;
-      contratoFirmado = ((marcado ?? []) as unknown[]).length > 0;
-      estadoTrasFirma = nextStatus;
-    } catch (e) {
-      console.error("[remote-sign] mark signed failed:", e);
-    }
-    if (!contratoFirmado) {
-      return {
-        ok: false,
-        error: "Este contrato ya no está pendiente de firma. Tu firma ha quedado registrada; contacta con la empresa.",
-      };
-    }
-
-    // Auditoría 2026-12-03 I2: misma comprobación que la firma presencial
-    // (activa solo si ya hay instalación completada y la fecha llegó).
-    if (estadoTrasFirma === "signed") {
-      try {
-        const { activarContratoSiYaInstalado } = await import("./activacion-al-instalar-servidor");
-        const { claveDiaMadrid } = await import("@/modules/scheduling/fechas-madrid");
-        await activarContratoSiYaInstalado(admin, {
-          contractId: s.contract_id,
-          companyId: s.company_id,
-          hoyIso: claveDiaMadrid(new Date()),
-          actorUserId: null,
-        });
-      } catch (e) {
-        console.error("[remote-sign] activar si ya instalado:", e);
-      }
-    }
-
-    // Disparar TODOS los efectos post-firma (paridad con la firma presencial):
-    // wallet, instalación, mantenimientos, reservas de stock, sales_records,
-    // soft-delete del lead y notificación. Sin sesión → actorUserId null. No
-    // pedimos email de bienvenida porque justo abajo enviamos la copia firmada.
-    try {
-      const { runPostSignSideEffects } = await import("./post-sign");
-      await runPostSignSideEffects({
-        contractId: s.contract_id,
-        companyId: s.company_id,
-        actorUserId: null,
-        sendWelcomeEmail: false,
-      });
-    } catch (e) {
-      console.error("[remote-sign] post-sign side effects failed:", e);
-    }
-
-    // Enviar al cliente su copia firmada en PDF (envío de sistema, sin sesión).
-    await sendSignedContractCopy(admin, {
-      companyId: s.company_id,
-      contractId: s.contract_id,
-      signerEmail: s.signer_email,
-      signerName,
-      referenceCode,
-    });
-
-    // Evento
-    try {
-      await admin.from("events").insert({
-        company_id: s.company_id,
-        subject_type: "contract",
-        subject_id: s.contract_id,
-        kind: "contract.signed_remote",
-        payload: {
-          email: parsed.signer_email,
-          ip: input.client_ip ?? null,
-        },
-      });
-    } catch {
-      /* */
-    }
-
-    revalidatePath(`/contratos/${s.contract_id}`);
-    return { ok: true, contract_id: s.contract_id };
+    const session = await requireSession();
+    if (!session.company_id || !puedeEnviar(session)) return { ok: false, error: "Sin permisos" };
+    const parsed = parseOrFriendly(anularSchema, input, "Anular");
+    const admin = createAdminClient() as Admin;
+    const sobre = await cargarSobreGestionable(admin, session, parsed.sobre_id);
+    if (!sobre) return { ok: false, error: "Envío no encontrado" };
+    const ok = await anularSobre(admin, session, sobre, parsed.motivo);
+    if (!ok) return { ok: false, error: "Ya estaba firmado o anulado." };
+    revalidatePath(`/contratos/${sobre.contract_id}`);
+    return { ok: true };
   } catch (e) {
     return { ok: false, error: toActionError(e) };
   }
 }
 
-/**
- * Envía al cliente su copia firmada del contrato en PDF. Envío de SISTEMA
- * (sin sesión: el firmante no está autenticado), por eso usa sendViaSmtp
- * directamente en lugar de sendTransactionalEmail. Fail-soft: si algo falla
- * no rompe la firma (que ya está registrada).
- */
-async function sendSignedContractCopy(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  admin: any,
-  args: {
-    companyId: string;
-    contractId: string;
-    signerEmail: string;
-    signerName: string | null;
-    referenceCode: string | null;
-  },
-): Promise<void> {
+/** «Copiar enlace» de un sobre pendiente (descifra el token; nunca se guarda en claro). */
+export async function copiarEnlaceFirmaRemotaAction(
+  input: unknown,
+): Promise<{ ok: true; sign_url: string } | { ok: false; error: string }> {
   try {
-    // Sin sesión (firma remota): la variante por empresa, no la de sesión,
-    // que fallaba siempre aquí y la copia firmada no llegaba a enviarse.
-    const { generateContractPdfForCompany } = await import("./pdf-generator");
-    const bytes = await generateContractPdfForCompany(args.contractId, args.companyId);
-
-    const { loadCompanyEmailContext } = await import(
-      "@/modules/mailing/company-context"
-    );
-    const ctx = await loadCompanyEmailContext(args.companyId, admin);
-
-    const { renderTemplate, buildEmailHtml } = await import(
-      "@/modules/mailing/templates"
-    );
-    const tplKey = "contract_signed_copy";
-    let subjectTpl = "";
-    let bodyTpl = "";
-    const { data: tplRow } = await admin
-      .from("email_templates")
-      .select("subject, body_html")
-      .eq("company_id", args.companyId)
-      .eq("key", tplKey)
-      .eq("is_active", true)
-      .maybeSingle();
-    if (tplRow) {
-      subjectTpl = (tplRow as { subject: string }).subject;
-      bodyTpl = (tplRow as { body_html: string }).body_html;
-    } else {
-      const { getSystemTemplateByKey } = await import(
-        "@/modules/mailing/system-templates"
-      );
-      const sys = getSystemTemplateByKey(tplKey);
-      if (!sys) return;
-      subjectTpl = sys.subject;
-      bodyTpl = sys.body_html;
-    }
-
-    const vars = {
-      customer_first_name: (args.signerName ?? "").split(" ")[0] ?? "",
-      company_name: ctx.company.legal_name,
-      contract_ref: args.referenceCode ?? "",
-    };
-    const subject = renderTemplate(subjectTpl, vars);
-    const html = buildEmailHtml({
-      body_html: renderTemplate(bodyTpl, vars),
-      company: ctx.company,
-      branding: ctx.branding,
-      kind: "transactional",
-    });
-
-    const { sendViaSmtp } = await import("@/modules/mailing/smtp");
-    const res = await sendViaSmtp({
-      companyId: args.companyId,
-      senderUserId: null,
-      to: args.signerEmail,
-      toName: args.signerName ?? undefined,
-      subject,
-      html,
-      sendType: "automated",
-      triggerEvent: "contract_signed",
-      relatedType: "contract",
-      relatedId: args.contractId,
-      attachments: [
-        {
-          filename: `contrato-${args.referenceCode ?? args.contractId}.pdf`,
-          content: Buffer.from(bytes),
-        },
-      ],
-    });
-
-    try {
-      await admin.from("email_sends").insert({
-        company_id: args.companyId,
-        to_email: args.signerEmail,
-        to_name: args.signerName ?? null,
-        from_email: ctx.company.email ?? "",
-        from_name: ctx.company.legal_name,
-        subject,
-        body_html: html,
-        kind: "transactional",
-        status: res.ok ? "sent" : "failed",
-        error_message: res.ok ? null : res.error,
-        sent_at: res.ok ? new Date().toISOString() : null,
-        template_key: tplKey,
-        related_subject_type: "contract",
-        related_subject_id: args.contractId,
-        send_type: "automated",
-        trigger_event: "contract_signed",
-        from_account_type: res.ok ? res.accountType : null,
-        resend_id: res.ok ? res.resend_id ?? null : null,
-      });
-    } catch {
-      /* fail-soft del registro */
-    }
+    const session = await requireSession();
+    if (!session.company_id || !puedeEnviar(session)) return { ok: false, error: "Sin permisos" };
+    const parsed = parseOrFriendly(idSchema, input, "Copiar enlace");
+    const admin = createAdminClient() as Admin;
+    const sobre = await cargarSobreGestionable(admin, session, parsed.sobre_id);
+    if (!sobre) return { ok: false, error: "Envío no encontrado" };
+    if (!estaPendiente(estadoEfectivo(sobre, new Date()))) return { ok: false, error: "El enlace ya no está activo." };
+    if (!sobre.token_cifrado) return { ok: false, error: "Este enlace no se puede recuperar: usa «Reenviar»." };
+    const { decryptSecret } = await import("@/modules/mailing/encryption");
+    return { ok: true, sign_url: await urlFirma(decryptSecret(sobre.token_cifrado)) };
   } catch (e) {
-    console.error("[remote-sign] signed copy email failed:", e);
+    return { ok: false, error: toActionError(e) };
+  }
+}
+
+export interface EventoSobreVista {
+  tipo: string;
+  ocurrido_at: string;
+  actor: string;
+  detalle: string | null;
+}
+
+export interface SobreVista {
+  id: string;
+  codigo: string | null;
+  estado: EstadoSobre;
+  signer_email: string;
+  signer_name: string | null;
+  sent_at: string;
+  expires_at: string;
+  signed_at: string | null;
+  cancelled_at: string | null;
+  cancellation_reason: string | null;
+  documento_final_sha256: string | null;
+  documento_presentado_sha256: string | null;
+  cadena_sha256: string | null;
+  tiene_final: boolean;
+  puede_gestionar: boolean;
+  /** IP y ubicación exacta: solo admin y director (§7.5). */
+  evidencias: {
+    ip: string | null;
+    zona_ip: string | null;
+    geo: string;
+    dispositivo: string | null;
+  } | null;
+  eventos: EventoSobreVista[];
+}
+
+/** Sobres del contrato para la tarjeta de la ficha (scope por rol). */
+export async function listarSobresDeContrato(contractId: string): Promise<SobreVista[]> {
+  try {
+    const session = await requireSession();
+    if (!session.company_id || !puedeEnviar(session)) return [];
+    const admin = createAdminClient() as Admin;
+    let q = admin
+      .from("contract_remote_signatures")
+      .select(
+        "id, codigo, estado, signer_email, signer_name, sent_at, sent_by_user_id, expires_at, signed_at, cancelled_at, cancellation_reason, opened_at, documento_final_id, documento_final_sha256, documento_presentado_sha256, cadena_sha256, signer_ip, ip_ciudad, ip_pais, geo_estado, geo_lat, geo_lng, geo_precision_m, geo_motivo, dispositivo",
+      )
+      .eq("contract_id", contractId)
+      .eq("company_id", session.company_id)
+      .order("sent_at", { ascending: false })
+      .limit(20);
+    if (!veTodos(session)) q = q.eq("sent_by_user_id", session.user_id);
+    const { data, error } = await q;
+    if (error) return [];
+    type Fila = {
+      id: string;
+      codigo: string | null;
+      estado: string | null;
+      signer_email: string;
+      signer_name: string | null;
+      sent_at: string;
+      sent_by_user_id: string | null;
+      expires_at: string;
+      signed_at: string | null;
+      cancelled_at: string | null;
+      cancellation_reason: string | null;
+      opened_at: string | null;
+      documento_final_id: string | null;
+      documento_final_sha256: string | null;
+      documento_presentado_sha256: string | null;
+      cadena_sha256: string | null;
+      signer_ip: string | null;
+      ip_ciudad: string | null;
+      ip_pais: string | null;
+      geo_estado: string | null;
+      geo_lat: number | null;
+      geo_lng: number | null;
+      geo_precision_m: number | null;
+      geo_motivo: string | null;
+      dispositivo: { tipo?: string; sistema?: string; navegador?: string } | null;
+    };
+    const filas = (data ?? []) as Fila[];
+    if (filas.length === 0) return [];
+    const { data: evs } = await admin
+      .from("firma_eventos")
+      .select("sobre_id, tipo, ocurrido_at, actor, datos")
+      .eq("company_id", session.company_id)
+      .in(
+        "sobre_id",
+        filas.map((f) => f.id),
+      )
+      .order("id", { ascending: true })
+      .limit(1000);
+    const porSobre = new Map<string, EventoSobreVista[]>();
+    for (const e of (evs ?? []) as Array<{ sobre_id: string; tipo: string; ocurrido_at: string; actor: string; datos: Record<string, unknown> | null }>) {
+      const lista = porSobre.get(e.sobre_id) ?? [];
+      const d = e.datos ?? {};
+      let detalle: string | null = null;
+      if (e.tipo === "anulado" && typeof d.motivo === "string") detalle = d.motivo;
+      if ((e.tipo === "enlace_enviado" || e.tipo === "reenviado" || e.tipo === "recordatorio") && d.correo_ok === false) {
+        detalle = "El correo no salió";
+      }
+      if (e.tipo === "copia_enviada_firmante" && d.ok === false) detalle = "La copia no salió";
+      if (e.tipo === "copia_enviada_empresa" && d.sin_destinatario === true) detalle = "La empresa no tiene correo configurado";
+      if (e.tipo === "ubicacion_no_disponible" && typeof d.motivo === "string") detalle = d.motivo;
+      lista.push({ tipo: e.tipo, ocurrido_at: e.ocurrido_at, actor: e.actor, detalle });
+      porSobre.set(e.sobre_id, lista);
+    }
+    const ahora = new Date();
+    const verEvidencias = veTodos(session);
+    return filas.map((f) => {
+      const geo =
+        f.geo_estado === "obtenida" && f.geo_lat != null && f.geo_lng != null
+          ? `${Number(f.geo_lat).toFixed(5)}, ${Number(f.geo_lng).toFixed(5)} (±${f.geo_precision_m ?? "?"} m)`
+          : f.geo_estado
+            ? `No disponible: ${f.geo_motivo ?? f.geo_estado}`
+            : "—";
+      return {
+        id: f.id,
+        codigo: f.codigo,
+        estado: estadoEfectivo(f, ahora),
+        signer_email: f.signer_email,
+        signer_name: f.signer_name,
+        sent_at: f.sent_at,
+        expires_at: f.expires_at,
+        signed_at: f.signed_at,
+        cancelled_at: f.cancelled_at,
+        cancellation_reason: f.cancellation_reason,
+        documento_final_sha256: f.documento_final_sha256,
+        documento_presentado_sha256: f.documento_presentado_sha256,
+        cadena_sha256: f.cadena_sha256,
+        tiene_final: !!f.documento_final_id,
+        puede_gestionar: veTodos(session) || f.sent_by_user_id === session.user_id,
+        evidencias: f.signed_at
+          ? verEvidencias
+            ? {
+                ip: f.signer_ip,
+                zona_ip: [f.ip_ciudad, f.ip_pais].filter(Boolean).join(", ") || null,
+                geo,
+                dispositivo: f.dispositivo
+                  ? [f.dispositivo.tipo, f.dispositivo.sistema, f.dispositivo.navegador].filter(Boolean).join(" · ")
+                  : null,
+              }
+            : { ip: "Registrada", zona_ip: null, geo: f.geo_estado === "obtenida" ? "Registrada" : geo, dispositivo: "Registrado" }
+          : null,
+        eventos: porSobre.get(f.id) ?? [],
+      };
+    });
+  } catch {
+    return [];
   }
 }

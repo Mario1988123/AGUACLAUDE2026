@@ -204,6 +204,19 @@ export async function GET(req: NextRequest) {
     tracker.error("aviso-atascadas", e);
   }
 
+  // Firma a distancia (fases 1 y 2, 2026-12-05): caducados, recordatorios a
+  // los días 2 y 5 (de 10 a 19 h) y sellado pendiente de los firmados.
+  let firmaRemota: Record<string, unknown> | null = null;
+  try {
+    const { madridParts } = await import("@/shared/lib/format-date");
+    const { tareasFirmaRemota } = await import("@/modules/firma-remota/cron-servidor");
+    const r = await tareasFirmaRemota(admin, EN, madridParts(new Date()).hour);
+    firmaRemota = { caducados: r.caducados, recordatorios: r.recordatorios, sellados: r.sellados };
+    for (const err of r.errores) tracker.error("firma-remota", new Error(err));
+  } catch (e) {
+    tracker.error("firma-remota", e);
+  }
+
   // Vigilante de crons (superauditoría 2026-12-03, I6): compara cron_runs con
   // los horarios de vercel.json y avisa al superadmin de los que no se han
   // ejecutado, se quedaron sin terminar o terminaron con errores.
@@ -219,6 +232,7 @@ export async function GET(req: NextRequest) {
 
   const stats = {
     vigilante,
+    firma_remota: firmaRemota,
     resumen_diario: resumenDiario,
     aviso_atascadas: avisoAtascadas,
     avisos_pruebas: avisosPruebas,

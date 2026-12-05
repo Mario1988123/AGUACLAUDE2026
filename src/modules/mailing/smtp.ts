@@ -86,6 +86,10 @@ export interface SendEmailParams {
   /** Textos que se envían pero NO se guardan en email_outbox (p. ej. una
    *  contraseña). En el registro quedan como «••••». */
   ocultarEnRegistro?: string[];
+  /** No reescribir enlaces ni poner píxel (camino SMTP). Obligatorio cuando
+   *  `ocultarEnRegistro` tapa un enlace: el clic rastreado comprueba el
+   *  destino contra el HTML guardado y, tapado, daría 404 (firma a distancia). */
+  sinRastreo?: boolean;
 }
 
 /** Sustituye en `texto` cada valor secreto por «••••». */
@@ -462,7 +466,7 @@ export async function sendViaSmtp(params: SendEmailParams): Promise<SendResult |
     // webhook). Inyecta píxel de apertura + reescribe enlaces para que pasen
     // por /api/track/click/[outbox_id] antes de redirigir al destino real.
     const { wrapWithTracking } = await import("./tracking");
-    const trackedHtml = params.html
+    const trackedHtml = params.html && !params.sinRastreo
       ? wrapWithTracking(params.html, outboxId)
       : params.html;
 
