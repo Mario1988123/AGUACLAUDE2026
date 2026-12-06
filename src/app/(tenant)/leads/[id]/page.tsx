@@ -158,6 +158,11 @@ export default async function LeadDetailPage({
     }
   }
 
+  // Lead BLOQUEADO (alta a distancia rechazada): se ocultan las acciones que
+  // el servidor rechaza (contactar, estado, convertir, editar, prueba,
+  // propuesta, IBAN, asistente). Desbloquear/Borrar solo admin y director (aviso).
+  const bloqueado = !!(lead as { bloqueado_at?: string | null }).bloqueado_at;
+
   return (
     <div className="space-y-5">
       {/* Header: BackButton arriba, nombre + badge + meta debajo (orden lógico móvil) */}
@@ -212,7 +217,7 @@ export default async function LeadDetailPage({
       </div>
 
       {/* Asistente AS (fase 11): solo con «Visión apps = AS» y en táctil. */}
-      {asistente && (
+      {asistente && !bloqueado && (
         <AccesoAsistente
           href={hrefAsistenteLead(lead)}
           {...(isConverted
@@ -227,20 +232,27 @@ export default async function LeadDetailPage({
       )}
 
       {/* Seguimiento (decisión 2026-05-20) — solo si el lead NO está convertido */}
-      {!isConverted && (
+      {!isConverted && !bloqueado && (
         <LeadFollowupCard leadId={lead.id} lastContactAt={lastContactAt} />
       )}
 
       {/* Toolbar de acciones agrupada arriba */}
       <div className="flex flex-wrap items-center gap-2 rounded-2xl border bg-card/50 p-3">
-        <LeadContactButtons
-          leadId={lead.id}
-          phone={lead.phone_primary}
-          email={lead.email}
-          recipientName={displayName}
-          commercialName={session.full_name}
-        />
-        {!isConverted && (
+        {bloqueado ? (
+          <span className="text-xs text-muted-foreground">Lead bloqueado: acciones desactivadas.</span>
+        ) : (
+          <LeadContactButtons
+            leadId={lead.id}
+            phone={lead.phone_primary}
+            email={lead.email}
+            recipientName={displayName}
+            commercialName={session.full_name}
+          />
+        )}
+        {!isConverted && bloqueado && canReassign && (
+          <ReassignLeadButton leadId={lead.id} currentUserId={lead.assigned_user_id} team={team} />
+        )}
+        {!isConverted && !bloqueado && (
           <>
             <span className="hidden sm:inline-block h-8 w-px bg-border mx-1" aria-hidden />
             <Link
@@ -304,7 +316,7 @@ export default async function LeadDetailPage({
         <CardHeader>
           <div className="flex items-center justify-between gap-2">
             <CardTitle>Datos</CardTitle>
-            {!isConverted && (
+            {!isConverted && !bloqueado && (
               <EditLeadButton
                 leadId={lead.id}
                 initial={{
@@ -373,6 +385,7 @@ export default async function LeadDetailPage({
           enmascarado={ibanLead.enmascarado}
           disponible={ibanLead.disponible}
           esAdmin={canReassign}
+          bloqueado={bloqueado}
         />
       )}
 
@@ -394,7 +407,7 @@ export default async function LeadDetailPage({
         <CardHeader>
           <div className="flex items-center justify-between gap-2">
             <CardTitle>Propuestas ({proposals.length})</CardTitle>
-            {!isConverted && (
+            {!isConverted && !bloqueado && (
               <Button asChild size="sm">
                 <Link href={`/propuestas/nueva?lead_id=${lead.id}` as never}>
                   <Plus className="h-4 w-4" /> Nueva propuesta

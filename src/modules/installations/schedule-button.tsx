@@ -72,6 +72,10 @@ export function ScheduleInstallationButton({
   const [date, setDate] = useState(defaultDate);
   const [time, setTime] = useState(defaultTime);
   const [installerId, setInstallerId] = useState(currentInstallerId ?? "");
+  // Firma a distancia sin solicitud expresa (plazo de desistimiento): el
+  // servidor rechaza y aquí se pide la confirmación expresa (solo admin/director).
+  const [avisoPlazo, setAvisoPlazo] = useState<string | null>(null);
+  const [pedidoExpresamente, setPedidoExpresamente] = useState(false);
 
   // Cargar contexto al abrir o cambiar instalador
   useEffect(() => {
@@ -115,11 +119,15 @@ export function ScheduleInstallationButton({
         id: installationId,
         scheduled_at: iso,
         installer_user_id: installerId,
+        ...(avisoPlazo && pedidoExpresamente ? { confirmar_solicitud_expresa: true } : {}),
       });
       if (!r.ok) {
+        if (r.error.includes("plazo de desistimiento")) setAvisoPlazo(r.error);
         notify.error("No se pudo agendar", r.error);
         return;
       }
+      setAvisoPlazo(null);
+      setPedidoExpresamente(false);
       notify.success(
         currentScheduledAt ? "Instalación reagendada" : "Instalación agendada",
       );
@@ -210,6 +218,22 @@ export function ScheduleInstallationButton({
                 />
               )}
             </div>
+            {avisoPlazo && (
+              <div className="shrink-0 space-y-1 border-t bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+                <p>{avisoPlazo}</p>
+                {avisoPlazo.includes("confírmalo") && (
+                  <label className="flex min-h-11 items-center gap-2 font-semibold">
+                    <input
+                      type="checkbox"
+                      className="h-5 w-5"
+                      checked={pedidoExpresamente}
+                      onChange={(e) => setPedidoExpresamente(e.target.checked)}
+                    />
+                    El cliente lo ha pedido expresamente
+                  </label>
+                )}
+              </div>
+            )}
             <div className="flex shrink-0 justify-end gap-2 border-t bg-muted/20 p-3">
               <Button
                 variant="outline"

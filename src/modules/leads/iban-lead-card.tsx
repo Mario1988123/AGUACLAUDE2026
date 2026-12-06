@@ -22,11 +22,14 @@ export function IbanLeadCard({
   enmascarado,
   disponible,
   esAdmin,
+  bloqueado = false,
 }: {
   leadId: string;
   enmascarado: string | null;
   disponible: boolean;
   esAdmin: boolean;
+  /** Lead bloqueado: el servidor rechaza añadir o cambiar el IBAN. */
+  bloqueado?: boolean;
 }) {
   const router = useRouter();
   const ask = useConfirm();
@@ -122,10 +125,12 @@ export function IbanLeadCard({
                   {completo ? "Ocultar" : "Ver entero"}
                 </Button>
               )}
-              <Button type="button" variant="outline" className="min-h-11" onClick={() => setEditando(true)} disabled={pending}>
-                <Pencil className="mr-1.5 h-4 w-4" />
-                {enmascarado ? "Cambiar" : "Añadir IBAN"}
-              </Button>
+              {!bloqueado && (
+                <Button type="button" variant="outline" className="min-h-11" onClick={() => setEditando(true)} disabled={pending}>
+                  <Pencil className="mr-1.5 h-4 w-4" />
+                  {enmascarado ? "Cambiar" : "Añadir IBAN"}
+                </Button>
+              )}
               {esAdmin && enmascarado && (
                 <Button type="button" variant="outline" className="min-h-11 text-destructive" onClick={quitar} disabled={pending}>
                   <Trash2 className="mr-1.5 h-4 w-4" />

@@ -133,4 +133,5 @@ export const TIPO_EVENTO_LABEL: Record<string, string> = {
   conforme: "Conformidad con las condiciones de la prueba",
   datos_corregidos: "Datos corregidos por la empresa tras la firma",
   prueba_creada: "Prueba gratuita creada",
+  instalacion_anticipada_confirmada: "Instalación antes de 14 días confirmada por la oficina (lo pidió el cliente)",
 };

@@ -405,6 +405,17 @@ export interface SobreVista {
     dispositivo: string | null;
   } | null;
   eventos: EventoSobreVista[];
+  /** Sello de tiempo RFC 3161 del documento final (null = sin fila: sin firmar o migración sin aplicar). */
+  sello: { estado: "pendiente" | "sellado" | "fallido"; sellado_at: string | null; intentos: number } | null;
+  /** Casilla de solicitud expresa de inicio en el plazo de desistimiento (null = no consta). */
+  solicitud_expresa: boolean | null;
+}
+
+/** Última casilla de solicitud expresa registrada (null si no consta). */
+function solicitudExpresaDeEventos(eventos: EventoSobreVista[]): boolean | null {
+  let r: boolean | null = null;
+  for (const e of eventos) if (e.tipo === "solicitud_expresa") r = e.detalle === "Solicitada";
+  return r;
 }
 
 /** Sobres del contrato para la tarjeta de la ficha (scope por rol). */
@@ -476,8 +487,30 @@ export async function listarSobresDeContrato(contractId: string): Promise<SobreV
       if (e.tipo === "copia_enviada_firmante" && d.ok === false) detalle = "La copia no salió";
       if (e.tipo === "copia_enviada_empresa" && d.sin_destinatario === true) detalle = "La empresa no tiene correo configurado";
       if (e.tipo === "ubicacion_no_disponible" && typeof d.motivo === "string") detalle = d.motivo;
+      if (e.tipo === "solicitud_expresa") detalle = d.solicitada === true ? "Solicitada" : "No solicitada";
+      if (e.tipo === "instalacion_anticipada_confirmada" && typeof d.motivo === "string") detalle = d.motivo;
       lista.push({ tipo: e.tipo, ocurrido_at: e.ocurrido_at, actor: e.actor, detalle });
       porSobre.set(e.sobre_id, lista);
+    }
+    // Sello de tiempo: el último por sobre (tabla solo servidor; si no existe, null).
+    const selloPorSobre = new Map<string, SobreVista["sello"]>();
+    try {
+      const { data: sellos } = await admin
+        .from("firma_sellos_tiempo")
+        .select("sobre_id, estado, sellado_at, intentos, creado_at")
+        .eq("company_id", session.company_id)
+        .in(
+          "sobre_id",
+          filas.map((f) => f.id),
+        )
+        .order("creado_at", { ascending: true })
+        .limit(200);
+      for (const s of (sellos ?? []) as Array<{ sobre_id: string; estado: string; sellado_at: string | null; intentos: number | null }>) {
+        if (s.estado !== "pendiente" && s.estado !== "sellado" && s.estado !== "fallido") continue;
+        selloPorSobre.set(s.sobre_id, { estado: s.estado, sellado_at: s.sellado_at, intentos: s.intentos ?? 0 });
+      }
+    } catch {
+      /* sin la migración del sello: no se pinta */
     }
     const ahora = new Date();
     const verEvidencias = veTodos(session);
@@ -517,6 +550,8 @@ export async function listarSobresDeContrato(contractId: string): Promise<SobreV
             : { ip: "Registrada", zona_ip: null, geo: f.geo_estado === "obtenida" ? "Registrada" : geo, dispositivo: "Registrado" }
           : null,
         eventos: porSobre.get(f.id) ?? [],
+        sello: selloPorSobre.get(f.id) ?? null,
+        solicitud_expresa: solicitudExpresaDeEventos(porSobre.get(f.id) ?? []),
       };
     });
   } catch {

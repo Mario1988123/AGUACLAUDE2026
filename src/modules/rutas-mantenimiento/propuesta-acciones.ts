@@ -6,6 +6,7 @@
 // (o superadmin), cliente admin filtrando SIEMPRE por company_id de la sesión,
 // y los ids que llegan del navegador se vuelven a leer en servidor.
 
+import { reinicioAvisosCliente } from "@/modules/maintenance/aviso-cliente-fecha";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { createAdminClient } from "@/shared/lib/supabase/admin";
@@ -521,7 +522,12 @@ export async function aplicarPropuestaAction(): Promise<
             : horaEnPuntoMadrid(f.fecha!, HORA_FRANJA[f.franja ?? "manana"]).toISOString();
         let q = admin
           .from("maintenance_jobs")
-          .update({ scheduled_at: nuevoAt, technician_user_id: f.technician_user_id })
+          .update({
+            scheduled_at: nuevoAt,
+            technician_user_id: f.technician_user_id,
+            // Cambia de día: el cliente recibirá el aviso con la fecha nueva.
+            ...reinicioAvisosCliente(f.scheduled_at_previo, nuevoAt),
+          })
           .eq("company_id", companyId)
           .eq("id", f.maintenance_job_id)
           .eq("status", f.status_previo)
@@ -667,7 +673,11 @@ export async function deshacerPropuestaAction(input: { propuestaId: string }): P
     await enParalelo(deshacibles, CONCURRENCIA, async (f) => {
       let q = admin
         .from("maintenance_jobs")
-        .update({ scheduled_at: f.scheduled_at_previo, technician_user_id: f.technician_previo })
+        .update({
+          scheduled_at: f.scheduled_at_previo,
+          technician_user_id: f.technician_previo,
+          ...reinicioAvisosCliente(f.scheduled_at_aplicado, f.scheduled_at_previo),
+        })
         .eq("company_id", companyId)
         .eq("id", f.maintenance_job_id)
         .eq("status", f.status_previo)

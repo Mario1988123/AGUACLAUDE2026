@@ -1,5 +1,6 @@
 "use server";
 
+import { reinicioAvisosCliente } from "./aviso-cliente-fecha";
 import { anadirNotas, autorDeSesion } from "@/shared/lib/notas-historial";
 import { revalidatePath } from "next/cache";
 import { after } from "next/server";
@@ -326,6 +327,8 @@ export async function rescheduleMaintenanceProposalAction(input: {
         scheduled_at: newIso,
         customer_called_at: nowIso,
         customer_called_by: session.user_id,
+        // Cambia de día: el cliente recibirá el aviso con la fecha nueva.
+        ...reinicioAvisosCliente(j.scheduled_at, newIso),
       })
       .eq("id", input.id)
       .eq("company_id", session.company_id); // defensa en profundidad

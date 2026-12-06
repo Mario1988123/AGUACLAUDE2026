@@ -1,5 +1,6 @@
 "use server";
 
+import { reinicioAvisosCliente } from "@/modules/maintenance/aviso-cliente-fecha";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/shared/lib/supabase/server";
 import { createAdminClient } from "@/shared/lib/supabase/admin";
@@ -1613,6 +1614,26 @@ async function rescheduleAgendaEventInternal(
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const admin = createAdminClient() as any;
+  // Cita de una instalación de un contrato firmado a distancia sin solicitud
+  // expresa: no se mueve dentro de los 14 días del desistimiento.
+  {
+    const { data: suj } = await admin
+      .from("agenda_events")
+      .select("subject_type, subject_id")
+      .eq("id", eventId)
+      .eq("company_id", session.company_id)
+      .maybeSingle();
+    const sj = suj as { subject_type: string | null; subject_id: string | null } | null;
+    if (sj?.subject_type === "installation" && sj.subject_id) {
+      const { exigirInstalacionFueraDePlazo } = await import("@/modules/firma-remota/instalacion-anticipada-servidor");
+      await exigirInstalacionFueraDePlazo(admin, {
+        companyId: session.company_id,
+        session,
+        installationId: sj.subject_id,
+        fecha: newStart,
+      });
+    }
+  }
   await admin
     .from("agenda_events")
     .update({
@@ -1872,6 +1893,15 @@ async function rescheduleInstallationFromAgenda(
   ) {
     throw new Error("La instalación ya no se puede reprogramar");
   }
+  {
+    const { exigirInstalacionFueraDePlazo } = await import("@/modules/firma-remota/instalacion-anticipada-servidor");
+    await exigirInstalacionFueraDePlazo(admin, {
+      companyId: session.company_id,
+      session,
+      installationId,
+      fecha: newStartsAtIso,
+    });
+  }
   await admin
     .from("installations")
     .update({
@@ -1902,7 +1932,7 @@ async function rescheduleMaintenanceFromAgenda(
   const admin = createAdminClient() as any;
   const { data: prev } = await admin
     .from("maintenance_jobs")
-    .select("status, company_id")
+    .select("status, company_id, scheduled_at")
     .eq("id", maintenanceId)
     .maybeSingle();
   if (!prev) throw new Error("Mantenimiento no encontrado");
@@ -1917,6 +1947,11 @@ async function rescheduleMaintenanceFromAgenda(
     .update({
       scheduled_at: new Date(newStartsAtIso).toISOString(),
       status: "scheduled",
+      // Cambia de día: el cliente recibirá el aviso con la fecha nueva.
+      ...reinicioAvisosCliente(
+        (prev as { scheduled_at: string | null }).scheduled_at,
+        new Date(newStartsAtIso).toISOString(),
+      ),
     })
     .eq("id", maintenanceId);
   {

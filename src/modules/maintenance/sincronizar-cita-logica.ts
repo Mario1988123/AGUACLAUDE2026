@@ -9,6 +9,8 @@
  * reasignar en un sitio dejaba el otro con la fecha o el técnico viejos.
  */
 
+import { reinicioAvisosCliente } from "./aviso-cliente-fecha";
+
 export interface CambioCita {
   /** Nuevo instante (ISO con zona). `undefined` = no cambia. */
   scheduledAt?: string;
@@ -34,6 +36,8 @@ export function parcheVisita(
   const p: Record<string, unknown> = {};
   if (c.scheduledAt !== undefined && !mismoInstante(visita.scheduled_at, c.scheduledAt)) {
     p.scheduled_at = new Date(c.scheduledAt).toISOString();
+    // Cambia de día: el cliente tiene que recibir el aviso con la fecha nueva.
+    Object.assign(p, reinicioAvisosCliente(visita.scheduled_at, p.scheduled_at as string));
   }
   if (c.technicianId !== undefined && (visita.technician_user_id ?? null) !== c.technicianId) {
     p.technician_user_id = c.technicianId;

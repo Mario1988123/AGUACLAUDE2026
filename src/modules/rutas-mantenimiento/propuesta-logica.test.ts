@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import type { Parada, VisitaRuta, ZonaServicio } from "./logica";
 import {
   DESPLAZAMIENTO_SIN_COORDENADAS_MIN,
+  MINUTOS_INSTALACION_POR_DEFECTO,
   PARAMETROS_POR_DEFECTO,
+  calcularOcupadoMin,
   centroidesPorCp,
   clasificarParaAplicar,
   clasificarParaDeshacer,
@@ -19,6 +21,7 @@ import {
   textoPorQue,
   ventanaParada,
   type EntradaPlan,
+  type EventoOcupacion,
   type FilaPropuesta,
   type ParadaPlan,
   type ParametrosRuta,
@@ -402,5 +405,84 @@ describe("revisar, aplicar y deshacer", () => {
         fechaFija: false,
       }),
     ).toBe("vence el 14-09 · adelantada 6 días · a 2,1 km de la anterior");
+  });
+});
+
+describe("calcularOcupadoMin · instalaciones restan tiempo (Mario 2026-12-05)", () => {
+  const claveDia = (iso: string) => iso.slice(0, 10);
+  const jornadaDe = () => 480;
+  const base = { mantenimientos: [], claveDia, jornadaDe };
+  const inst = (id: string, tec: string, at: string, free_trial_id: string | null = null) => ({
+    id,
+    installer_user_id: tec,
+    scheduled_at: at,
+    free_trial_id,
+  });
+  const ev = (o: Partial<EventoOcupacion>): EventoOcupacion => ({
+    assigned_user_id: "A",
+    starts_at: "2027-03-03T09:00:00Z",
+    ends_at: null,
+    all_day: false,
+    status: "scheduled",
+    subject_type: null,
+    subject_id: null,
+    ...o,
+  });
+
+  it("una instalación SIN cita de agenda resta la duración por defecto", () => {
+    const r = calcularOcupadoMin({ ...base, eventos: [], instalaciones: [inst("i1", "A", "2027-03-03T09:00:00Z")] });
+    expect(r).toEqual({ "A|2027-03-03": MINUTOS_INSTALACION_POR_DEFECTO });
+    expect(MINUTOS_INSTALACION_POR_DEFECTO).toBe(120);
+  });
+
+  it("con cita enlazada cuenta la duración de la cita y NO se suma dos veces", () => {
+    const r = calcularOcupadoMin({
+      ...base,
+      eventos: [ev({ subject_type: "installation", subject_id: "i1", ends_at: "2027-03-03T12:00:00Z" })],
+      instalaciones: [inst("i1", "A", "2027-03-03T09:00:00Z")],
+    });
+    expect(r).toEqual({ "A|2027-03-03": 180 });
+  });
+
+  it("instalación de prueba gratuita con la cita colgada de la prueba tampoco se duplica", () => {
+    const r = calcularOcupadoMin({
+      ...base,
+      eventos: [ev({ subject_type: "free_trial", subject_id: "ft1", ends_at: "2027-03-03T11:00:00Z" })],
+      instalaciones: [inst("i2", "A", "2027-03-03T09:00:00Z", "ft1")],
+    });
+    expect(r).toEqual({ "A|2027-03-03": 120 });
+  });
+
+  it("si la cita está cancelada, la instalación sigue restando con la duración por defecto", () => {
+    const r = calcularOcupadoMin({
+      ...base,
+      eventos: [ev({ subject_type: "installation", subject_id: "i1", status: "cancelled", ends_at: "2027-03-03T10:00:00Z" })],
+      instalaciones: [inst("i1", "A", "2027-03-03T09:00:00Z")],
+    });
+    expect(r).toEqual({ "A|2027-03-03": MINUTOS_INSTALACION_POR_DEFECTO });
+  });
+
+  it("suma con mantenimientos y otras citas, por técnico y día", () => {
+    const r = calcularOcupadoMin({
+      mantenimientos: [{ technician_user_id: "A", scheduled_at: "2027-03-03T08:00:00Z" }],
+      claveDia,
+      jornadaDe,
+      eventos: [ev({ ends_at: "2027-03-03T09:30:00Z" }), ev({ subject_type: "maintenance", ends_at: "2027-03-03T13:00:00Z" })],
+      instalaciones: [inst("i1", "A", "2027-03-03T15:00:00Z"), inst("i3", "B", "2027-03-04T09:00:00Z")],
+    });
+    // 60 (mant.) + 30 (cita) + 120 (instalación); la cita de mantenimiento no cuenta.
+    expect(r).toEqual({ "A|2027-03-03": 210, "B|2027-03-04": 120 });
+  });
+
+  it("y el planificador mete menos visitas ese día (dos instalaciones sin cita = 240 min)", () => {
+    const ocupadoMin = calcularOcupadoMin({
+      ...base,
+      eventos: [],
+      instalaciones: [inst("i1", "A", "2027-03-03T09:00:00Z"), inst("i2", "A", "2027-03-03T12:00:00Z")],
+    });
+    const paradas = Array.from({ length: 12 }, (_, i) => parada(`p${String(i).padStart(2, "0")}`, MIERCOLES));
+    const r = planificarRutas(entrada(paradas, [tecnico("A")], { ocupadoMin }));
+    // Igual que «lo que el técnico ya tiene ese día resta jornada» con 240 min.
+    expect(porDia(r)["A|2027-03-03"]).toBe(6);
   });
 });

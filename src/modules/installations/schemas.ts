@@ -7,6 +7,8 @@ export const installationCreateFromContractSchema = z.object({
   source_warehouse_id: z.string().uuid().optional(),
   /** Dirección elegida en «Generar instalación». Sin ella, la por defecto. */
   address_id: z.string().uuid().optional(),
+  /** Admin/director confirma que el cliente pidió instalar en el plazo de desistimiento. */
+  confirmar_solicitud_expresa: z.boolean().optional(),
 });
 
 export const installationUpdateSchema = z.object({
@@ -14,6 +16,8 @@ export const installationUpdateSchema = z.object({
   scheduled_at: z.string().optional(),
   installer_user_id: z.string().uuid().optional(),
   preferred_time_slot: z.string().optional(),
+  /** Admin/director confirma que el cliente pidió instalar en el plazo de desistimiento. */
+  confirmar_solicitud_expresa: z.boolean().optional(),
 });
 
 // Nota: usamos `.nullish()` (acepta null y undefined) porque el wizard

@@ -124,6 +124,19 @@ export async function startInstallationAction(input: {
           error: "El cliente tiene que firmar el contrato antes de empezar la instalación.",
         };
       }
+      // Firma a distancia sin solicitud expresa: no se instala dentro de los
+      // 14 días del desistimiento sin la confirmación de admin/director.
+      try {
+        const { exigirInstalacionFueraDePlazo } = await import("@/modules/firma-remota/instalacion-anticipada-servidor");
+        await exigirInstalacionFueraDePlazo(admin, {
+          companyId: session.company_id,
+          session,
+          contractId: i.contract_id,
+          fecha: new Date(),
+        });
+      } catch (e) {
+        return { ok: false, error: e instanceof Error ? e.message : String(e) };
+      }
     }
 
     // Bloqueo de fecha (decisión usuario 2026-05-19, actualizada):

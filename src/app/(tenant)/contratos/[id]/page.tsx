@@ -482,6 +482,13 @@ export default async function ContractDetailPage({
             {contract.has_provisional_data && (
               <Badge variant="warning">Datos provisionales</Badge>
             )}
+            {/* Alta a distancia: hasta que la oficina la confirma (sin la migración no viene). */}
+            {(contract as { confirmacion_estado?: string | null }).confirmacion_estado === "pendiente" && (
+              <Badge variant="warning">Pendiente de confirmación</Badge>
+            )}
+            {(contract as { confirmacion_estado?: string | null }).confirmacion_estado === "rechazado" && (
+              <Badge variant="destructive">Alta rechazada</Badge>
+            )}
           </div>
           <p className="mt-1 text-sm text-muted-foreground">
             Plan: {PLAN_TYPE_LABEL[contract.plan_type]}

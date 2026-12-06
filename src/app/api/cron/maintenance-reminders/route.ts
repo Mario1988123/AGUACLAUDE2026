@@ -19,6 +19,10 @@ import {
 } from "@/modules/maintenance/avisos-visitas";
 import { inicioDiaMadridUtc } from "@/modules/scheduling/fechas-madrid";
 import {
+  ESTADOS_AVISO_CONFIRMACION,
+  ventanaAvisoConfirmacion,
+} from "@/modules/maintenance/aviso-cliente-fecha";
+import {
   MOTIVO_SIN_EMPRESAS,
   empresasEnServicio,
   idsParaFiltro,
@@ -37,9 +41,14 @@ export const maxDuration = 300;
  * Cron diario que busca mantenimientos y envía dos tipos de recordatorios
  * por email al cliente:
  *
- *  1. **14 días antes** — para jobs `scheduled` con scheduled_at ∈ [13d, 15d].
- *     Plantilla `maintenance_confirm_request`. Permite al cliente confirmar,
- *     elegir otra fecha o posponer (vía deep-link público /m/[token]).
+ *  1. **14 días antes** — para jobs `scheduled` y `preprogrammed` («Por
+ *     confirmar», como los deja la ruta) con técnico y scheduled_at entre
+ *     pasado mañana y ahora + 15 d, sin aviso enviado (Mario 2026-12-05: antes
+ *     solo `scheduled` y solo [13 d, 15 d], así que una visita movida a menos
+ *     de 13 días o «Por confirmar» nunca lo recibía; al cambiar de día se
+ *     vacía `customer_reminder_sent_at`). Plantilla `maintenance_confirm_request`.
+ *     Permite al cliente confirmar (pasa a `scheduled`), elegir otra fecha o
+ *     posponer (vía deep-link público /m/[token]).
  *
  *  2. **Víspera** — para jobs `scheduled` cuyo día natural de Madrid es
  *     MAÑANA. Plantilla `maintenance_day_before`. Permite reconfirmar o
@@ -92,22 +101,25 @@ export async function GET(req: NextRequest) {
 
   // === 1) Recordatorio "confirma tu próxima visita" (14 días antes) ===
   try {
-    const from = new Date(Date.now() + 13 * 86400_000);
-    const to = new Date(Date.now() + 15 * 86400_000);
-    const { data: jobs } = await admin
+    const { desde, hasta } = ventanaAvisoConfirmacion(new Date());
+    const { data: jobs, error: errJobs } = await admin
       .from("maintenance_jobs")
-      .select("id, company_id, customer_id, scheduled_at, technician_user_id, address_id, customer_equipment_id")
-      .eq("status", "scheduled")
+      .select("id, company_id, customer_id, status, scheduled_at, technician_user_id, address_id, customer_equipment_id")
+      .in("status", ESTADOS_AVISO_CONFIRMACION as unknown as string[])
       .is("customer_reminder_sent_at", null)
-      .gte("scheduled_at", from.toISOString())
-      .lte("scheduled_at", to.toISOString())
+      .gte("scheduled_at", desde)
+      .lte("scheduled_at", hasta)
       .in("company_id", EN)
-      .limit(200);
+      // Las más próximas primero: si hay más que el tope, mañana salen las demás.
+      .order("scheduled_at", { ascending: true })
+      .limit(500);
+    if (errJobs) throw new Error(errJobs.message);
     // Una sola petición por cliente, dirección y día (Mario, 04-12-2026).
     const candidatas: Array<{
       id: string;
       company_id: string;
       customer_id: string;
+      status?: string;
       scheduled_at: string;
       technician_user_id: string | null;
       address_id: string | null;
@@ -116,7 +128,9 @@ export async function GET(req: NextRequest) {
     for (const j of (jobs ?? []) as typeof candidatas) {
       if (maintenanceDisabled.has(j.company_id)) continue;
       if (destinoRecordatorio(j) === "oficina_sin_tecnico") {
-        sinTecnico.push(j);
+        // [decide] «Por confirmar» sin técnico: ni al cliente ni aviso nuevo a
+        // la oficina (aún se está montando la ruta); solo las confirmadas.
+        if (j.status === "scheduled") sinTecnico.push(j);
         continue;
       }
       candidatas.push(j);

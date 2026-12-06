@@ -25,7 +25,17 @@ describe("parcheVisita", () => {
   it("mueve la fecha y cambia el técnico", () => {
     expect(
       parcheVisita(visita, { scheduledAt: "2026-11-30T10:30:00Z", technicianId: "tec-b" }),
-    ).toEqual({ scheduled_at: "2026-11-30T10:30:00.000Z", technician_user_id: "tec-b" });
+    ).toEqual({
+      scheduled_at: "2026-11-30T10:30:00.000Z",
+      technician_user_id: "tec-b",
+      customer_reminder_sent_at: null,
+      customer_day_before_sent_at: null,
+    });
+  });
+  it("mover la hora el mismo día no reinicia los avisos al cliente", () => {
+    expect(parcheVisita(visita, { scheduledAt: "2026-11-27T15:00:00Z" })).toEqual({
+      scheduled_at: "2026-11-27T15:00:00.000Z",
+    });
   });
   it("no toca lo que ya coincide (mismo instante con otro formato)", () => {
     expect(

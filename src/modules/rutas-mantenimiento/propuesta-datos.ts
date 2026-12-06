@@ -11,8 +11,8 @@ import { claveDiaMadrid, inicioDiaMadridUtc } from "@/modules/scheduling/fechas-
 import { cargarVisitasCandidatas, enTramos, nombreCliente } from "./datos";
 import { agruparEnParadas } from "./logica";
 import {
-  MINUTOS_TRABAJO_OCUPADO,
   PARAMETROS_POR_DEFECTO,
+  calcularOcupadoMin,
   centroidesPorCp,
   diaSemana,
   jornadaPorDia,
@@ -21,6 +21,8 @@ import {
   planificarRutas,
   sumarDias,
   ventanaParada,
+  type EventoOcupacion,
+  type InstalacionOcupacion,
   type ParadaPlan,
   type ParametrosRuta,
   type Punto,
@@ -238,9 +240,10 @@ export async function calcularPropuesta(companyId: string, entrada: EntradaCalcu
     .map((h) => h.holiday_date);
 
   // Lo que los técnicos ya tienen: mantenimientos que NO entran en la
-  // propuesta y eventos de agenda que no son de mantenimiento.
+  // propuesta, eventos de agenda que no son de mantenimiento e instalaciones
+  // programadas (con o sin cita de agenda, sin contarlas dos veces).
   const candidatas = new Set(visitas.map((v) => v.id));
-  const ocupadoMin: Record<string, number> = {};
+  let ocupadoMin: Record<string, number> = {};
   if (tecIds.length > 0) {
     const ocupadas = await fetchAllRows<{ id: string; technician_user_id: string; scheduled_at: string }>(
       (from, to) =>
@@ -256,24 +259,11 @@ export async function calcularPropuesta(companyId: string, entrada: EntradaCalcu
           .range(from, to),
       { label: "rutas-mant:ocupadas" },
     );
-    for (const j of ocupadas) {
-      if (candidatas.has(j.id)) continue;
-      const k = `${j.technician_user_id}|${claveDiaMadrid(j.scheduled_at)}`;
-      ocupadoMin[k] = (ocupadoMin[k] ?? 0) + MINUTOS_TRABAJO_OCUPADO;
-    }
-    const eventos = await fetchAllRows<{
-      id: string;
-      assigned_user_id: string;
-      starts_at: string;
-      ends_at: string | null;
-      all_day: boolean | null;
-      status: string | null;
-      subject_type: string | null;
-    }>(
+    const eventos = await fetchAllRows<EventoOcupacion & { id: string }>(
       (from, to) =>
         admin
           .from("agenda_events")
-          .select("id, assigned_user_id, starts_at, ends_at, all_day, status, subject_type")
+          .select("id, assigned_user_id, starts_at, ends_at, all_day, status, subject_type, subject_id")
           .eq("company_id", companyId)
           .in("assigned_user_id", tecIds)
           .is("deleted_at", null)
@@ -283,20 +273,29 @@ export async function calcularPropuesta(companyId: string, entrada: EntradaCalcu
           .range(from, to),
       { label: "rutas-mant:agenda" },
     );
+    const instalaciones = await fetchAllRows<InstalacionOcupacion>(
+      (from, to) =>
+        admin
+          .from("installations")
+          .select("id, installer_user_id, scheduled_at, free_trial_id")
+          .eq("company_id", companyId)
+          .in("installer_user_id", tecIds)
+          .in("status", ["scheduled", "in_progress", "paused"])
+          .is("deleted_at", null)
+          .gte("scheduled_at", inicioDiaMadridUtc(primerDia))
+          .lt("scheduled_at", inicioDiaMadridUtc(finExclusivo))
+          .order("id")
+          .range(from, to),
+      { label: "rutas-mant:instalaciones" },
+    );
     const jornadaDe = new Map(tecnicos.map((t) => [t.id, t.jornadaPorDia]));
-    for (const ev of eventos) {
-      if (ev.subject_type === "maintenance") continue;
-      if (ev.status === "cancelled" || ev.status === "no_show" || ev.status === "completed") continue;
-      const dia = claveDiaMadrid(ev.starts_at);
-      let min = MINUTOS_TRABAJO_OCUPADO;
-      if (ev.all_day) min = jornadaDe.get(ev.assigned_user_id)?.[diaSemana(dia)] ?? params.jornadaMin;
-      else if (ev.ends_at) {
-        const d = Math.round((new Date(ev.ends_at).getTime() - new Date(ev.starts_at).getTime()) / 60000);
-        if (Number.isFinite(d) && d > 0) min = d;
-      }
-      const k = `${ev.assigned_user_id}|${dia}`;
-      ocupadoMin[k] = (ocupadoMin[k] ?? 0) + min;
-    }
+    ocupadoMin = calcularOcupadoMin({
+      mantenimientos: ocupadas.filter((j) => !candidatas.has(j.id)),
+      eventos,
+      instalaciones,
+      claveDia: claveDiaMadrid,
+      jornadaDe: (tec, dia) => jornadaDe.get(tec)?.[diaSemana(dia)] ?? params.jornadaMin,
+    });
   }
 
   const resultado = planificarRutas({

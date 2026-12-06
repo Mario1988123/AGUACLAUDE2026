@@ -697,6 +697,18 @@ export async function createInstallationFromContract(input: unknown) {
   if (!["signed", "active"].includes(c.status)) {
     throw new Error("El contrato debe estar firmado o activo");
   }
+  // Firma a distancia sin solicitud expresa: no se programa dentro de los 14
+  // días del desistimiento sin la confirmación de admin/director.
+  if (parsed.scheduled_at) {
+    const { exigirInstalacionFueraDePlazo } = await import("@/modules/firma-remota/instalacion-anticipada-servidor");
+    await exigirInstalacionFueraDePlazo(admin, {
+      companyId: session.company_id,
+      session,
+      contractId: c.id,
+      fecha: parsed.scheduled_at,
+      confirmar: parsed.confirmar_solicitud_expresa === true,
+    });
+  }
 
   // Varias direcciones (Mario 2026-12-02): en un contrato «una instalación
   // por dirección», una instalación por dirección y SOLO para las líneas que
@@ -1018,6 +1030,18 @@ export async function updateInstallationAction(input: unknown) {
   // Admin client: la policy installations_update por scope puede bloquear.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const admin = createAdminClient() as any;
+  // Firma a distancia sin solicitud expresa: no se programa dentro de los 14
+  // días del desistimiento sin la confirmación de admin/director.
+  if (parsed.scheduled_at) {
+    const { exigirInstalacionFueraDePlazo } = await import("@/modules/firma-remota/instalacion-anticipada-servidor");
+    await exigirInstalacionFueraDePlazo(admin, {
+      companyId: session.company_id,
+      session,
+      installationId: parsed.id,
+      fecha: parsed.scheduled_at,
+      confirmar: parsed.confirmar_solicitud_expresa === true,
+    });
+  }
   const update: Record<string, unknown> = {};
   if (parsed.scheduled_at !== undefined) update.scheduled_at = parsed.scheduled_at || null;
   if (parsed.installer_user_id !== undefined) {
@@ -1653,6 +1677,18 @@ export async function completeInstallation(input: unknown) {
     throw new Error(
       "Esta instalación es de una prueba gratuita: márcala como instalada desde la ficha de la prueba.",
     );
+  }
+  // Firma a distancia sin solicitud expresa: no se cierra dentro de los 14
+  // días del desistimiento sin la confirmación previa de admin/director (el
+  // técnico no puede saltárselo: aquí nunca se confirma).
+  if ((inst as { kind: string }).kind === "normal" && (inst as { contract_id: string | null }).contract_id) {
+    const { exigirInstalacionFueraDePlazo } = await import("@/modules/firma-remota/instalacion-anticipada-servidor");
+    await exigirInstalacionFueraDePlazo(admin, {
+      companyId: session.company_id,
+      session,
+      contractId: (inst as { contract_id: string }).contract_id,
+      fecha: now,
+    });
   }
   // Cobro al cerrar (respuestas 1 y 2 de Mario, 2026-12-02), validado
   // también aquí y no solo en el navegador: una instalación normal no se

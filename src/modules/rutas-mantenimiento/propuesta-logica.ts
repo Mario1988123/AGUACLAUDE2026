@@ -69,6 +69,77 @@ export const DESPLAZAMIENTO_SIN_COORDENADAS_MIN = {
 /** [decide] Trabajo ya puesto del técnico sin duración conocida (visita + llegar). */
 export const MINUTOS_TRABAJO_OCUPADO = 60;
 
+/**
+ * [decide] Instalación programada sin cita de agenda (no hay configuración de
+ * duración de instalación en la empresa): dos horas, las mismas que pone la
+ * cita que se crea al programar una instalación.
+ */
+export const MINUTOS_INSTALACION_POR_DEFECTO = 120;
+
+export interface EventoOcupacion {
+  assigned_user_id: string;
+  starts_at: string;
+  ends_at: string | null;
+  all_day: boolean | null;
+  status: string | null;
+  subject_type: string | null;
+  subject_id: string | null;
+}
+
+export interface InstalacionOcupacion {
+  id: string;
+  installer_user_id: string;
+  scheduled_at: string;
+  free_trial_id: string | null;
+}
+
+/**
+ * Minutos ya ocupados por técnico y día («tecnico|AAAA-MM-DD»):
+ *  - mantenimientos que no entran en la propuesta (MINUTOS_TRABAJO_OCUPADO);
+ *  - citas de agenda que no son de mantenimiento, con su duración;
+ *  - instalaciones programadas del técnico ese día SIEMPRE (Mario 2026-12-05:
+ *    «pierde tiempo en la instalación»), salvo que ya cuente una cita de
+ *    agenda enlazada a ella (subject installation = id, o free_trial = su
+ *    prueba): así no se cuentan dos veces. Sin cita: duración por defecto.
+ */
+export function calcularOcupadoMin(a: {
+  mantenimientos: { technician_user_id: string; scheduled_at: string }[];
+  eventos: EventoOcupacion[];
+  instalaciones: InstalacionOcupacion[];
+  claveDia: (instante: string) => string;
+  jornadaDe: (tecnicoId: string, dia: string) => number;
+  minutosInstalacion?: number;
+}): Record<string, number> {
+  const ocupado: Record<string, number> = {};
+  const sumar = (k: string, min: number) => {
+    ocupado[k] = (ocupado[k] ?? 0) + min;
+  };
+  for (const j of a.mantenimientos) sumar(`${j.technician_user_id}|${a.claveDia(j.scheduled_at)}`, MINUTOS_TRABAJO_OCUPADO);
+  const cubiertas = new Set<string>();
+  for (const ev of a.eventos) {
+    if (ev.subject_type === "maintenance") continue;
+    if (ev.status === "cancelled" || ev.status === "no_show" || ev.status === "completed") continue;
+    const dia = a.claveDia(ev.starts_at);
+    let min = MINUTOS_TRABAJO_OCUPADO;
+    if (ev.all_day) min = a.jornadaDe(ev.assigned_user_id, dia);
+    else if (ev.ends_at) {
+      const d = Math.round((new Date(ev.ends_at).getTime() - new Date(ev.starts_at).getTime()) / 60000);
+      if (Number.isFinite(d) && d > 0) min = d;
+    }
+    sumar(`${ev.assigned_user_id}|${dia}`, min);
+    if (ev.subject_id && (ev.subject_type === "installation" || ev.subject_type === "free_trial")) {
+      cubiertas.add(`${ev.subject_type}:${ev.subject_id}`);
+    }
+  }
+  const minInst = a.minutosInstalacion ?? MINUTOS_INSTALACION_POR_DEFECTO;
+  for (const i of a.instalaciones) {
+    if (cubiertas.has(`installation:${i.id}`)) continue;
+    if (i.free_trial_id && cubiertas.has(`free_trial:${i.free_trial_id}`)) continue;
+    sumar(`${i.installer_user_id}|${a.claveDia(i.scheduled_at)}`, minInst);
+  }
+  return ocupado;
+}
+
 /** Hora de cada franja al aplicar: la misma que la reprogramación pública (/m/[token]). */
 export const HORA_FRANJA = { manana: 10, tarde: 16 } as const;
 
