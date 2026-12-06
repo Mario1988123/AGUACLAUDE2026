@@ -15,7 +15,6 @@ export type EstadoEmpresa = "trial" | "active" | "suspended" | "cancelled";
 /** Empresas que no se pueden borrar nunca. Van también fijas en la función SQL
  *  `borrar_empresa_definitiva` y en el trigger de `companies`. */
 export const EMPRESAS_PROTEGIDAS: readonly string[] = [
-  "1d5d958b-9ce4-4bd9-8db9-0a4884765e0f", // aquaroo
   "f02d586c-0dc6-49e4-83e5-e0f6e688237c", // INFINITY AQUA
 ];
 
