@@ -180,7 +180,15 @@ export function BuscadorProducto({
           {cargando ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <X className="h-4 w-4" aria-hidden />}
         </button>
       </div>
-      <div className="absolute inset-x-0 top-full z-30 mt-1 max-h-72 overflow-y-auto rounded-md border bg-popover text-popover-foreground shadow-lg">
+      <div
+        // Safari (Mac, iPhone y la app iOS) no da el foco a un botón al
+        // pulsarlo: el input se desenfocaba con relatedTarget nulo, el onBlur
+        // cerraba la lista en el mousedown y el clic en el resultado se perdía
+        // («queremos marcar Essential y no se marca», Infinity 2026-12-10).
+        // Sin mousedown por defecto el foco se queda en el input y el clic llega.
+        onMouseDown={(e) => e.preventDefault()}
+        className="absolute inset-x-0 top-full z-30 mt-1 max-h-72 overflow-y-auto rounded-md border bg-popover text-popover-foreground shadow-lg"
+      >
         {q.length < MIN_CARACTERES ? (
           <p className="px-3 py-2.5 text-sm text-muted-foreground">
             Escribe al menos {MIN_CARACTERES} letras del nombre, la referencia o el código de barras.
