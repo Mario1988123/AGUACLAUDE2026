@@ -16,6 +16,10 @@ import {
 import { textoOfertaComplemento } from "@/shared/lib/packs/complemento";
 import { AddressForm } from "@/modules/addresses/address-form";
 import { BuscadorProducto } from "@/modules/products/buscador-producto";
+import {
+  PuntosClienteDialog,
+  type SugerenciaPuntos,
+} from "@/modules/points/puntos-cliente-dialog";
 
 interface ExtraLine {
   product_id: string;
@@ -32,13 +36,25 @@ interface AddressOption {
 interface Props {
   customerId: string;
   addresses?: AddressOption[];
+  /**
+   * Admin o director comercial: tras dar de alta una venta, alquiler o
+   * renting sin contrato se le ofrece asignar los puntos (Mario 2026-12-10).
+   */
+  puedeAsignarPuntos?: boolean;
 }
+
+const ETIQUETA_PLAN: Record<"cash" | "rental" | "renting", string> = {
+  cash: "Venta",
+  rental: "Alquiler",
+  renting: "Renting",
+};
 
 type Source = "own" | "external";
 
 export function AddEquipmentButton({
   customerId,
   addresses = [],
+  puedeAsignarPuntos = false,
 }: Props) {
   const [open, setOpen] = useState(false);
   const [newAddress, setNewAddress] = useState(false);
@@ -69,6 +85,8 @@ export function AddEquipmentButton({
   const [opcionesComplemento, setOpcionesComplemento] = useState<{ id: string; name: string }[]>([]);
   const [tipoPrincipal, setTipoPrincipal] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
+  // Aviso de puntos tras el alta (vive fuera de close(), que limpia el form).
+  const [avisoPuntos, setAvisoPuntos] = useState<SugerenciaPuntos | null>(null);
   const router = useRouter();
 
   // Al cambiar el equipo principal (catálogo), cargamos sus extras compatibles.
@@ -197,6 +215,17 @@ export function AddEquipmentButton({
       acquisition_started_at: fechaInicio || null,
     };
 
+    // Venta, alquiler o renting sin contrato: nadie suma puntos por ella.
+    const sugerencia: SugerenciaPuntos | null =
+      puedeAsignarPuntos && plan
+        ? {
+            equipos: 1 + validExtras.length + validComplementos.length,
+            motivo: `${ETIQUETA_PLAN[plan]} sin contrato: ${
+              source === "own" ? producto?.nombre ?? "equipo" : `${brand} ${model}`.trim()
+            }`.slice(0, 300),
+          }
+        : null;
+
     startTransition(async () => {
       // Con extras => alta como PACK (principal + extras enlazados). Sin extras =>
       // alta de equipo suelto de siempre.
@@ -234,6 +263,7 @@ export function AddEquipmentButton({
         notify.success(`Pack añadido (principal + ${partes.join(" + ")})`);
         close();
         router.refresh();
+        if (sugerencia) setAvisoPuntos(sugerencia);
         return;
       }
 
@@ -248,6 +278,7 @@ export function AddEquipmentButton({
       }
       close();
       router.refresh();
+      if (sugerencia) setAvisoPuntos(sugerencia);
     });
   }
 
@@ -617,6 +648,17 @@ export function AddEquipmentButton({
             )}
           </div>
         </div>
+      )}
+
+      {avisoPuntos && (
+        <PuntosClienteDialog
+          customerId={customerId}
+          open
+          onOpenChange={(o) => {
+            if (!o) setAvisoPuntos(null);
+          }}
+          sugerencia={avisoPuntos}
+        />
       )}
     </>
   );

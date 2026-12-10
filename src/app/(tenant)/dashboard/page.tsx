@@ -192,21 +192,26 @@ async function renderDashboard({
             ]),
           "assigned_user_id",
         ),
-        // Clientes — scope por created_by (comercial que captó).
+        // Clientes — scope por el DUEÑO (assigned_user_id), no por quien lo
+        // tecleó: cuando la oficina convierte el lead de un comercial, el
+        // cliente es del comercial (regla del 2026-11-13) y antes no le
+        // contaba en «Mis clientes» (caso Stephan Johnsen, 2026-12-09).
         applyScope(
           supabase
             .from("customers")
             .select("id", { count: "exact", head: true })
             .is("deleted_at", null),
-          "created_by",
+          "assigned_user_id",
         ),
-        // Contratos — scope por created_by (el comercial que lo firmó).
+        // Contratos — scope por el VENDEDOR (assigned_user_id), no por quien
+        // lo creó: la oficina puede crear el contrato de la venta de otro.
+        // Las ventas de Oficina (vendedor nulo) solo salen sin filtro.
         applyScope(
           supabase
             .from("contracts")
             .select("id", { count: "exact", head: true })
             .gte("created_at", monthStart),
-          "created_by",
+          "assigned_user_id",
         ),
         // Instalaciones — scope por installer_user_id (el técnico asignado).
         applyScope(

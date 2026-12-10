@@ -11,6 +11,8 @@ import { CustomerMandatesPanel } from "@/modules/gocardless/customer-mandates-pa
 import { listCustomerEquipment } from "@/modules/customers/equipment-actions";
 import { CustomerEquipmentList } from "@/modules/customers/equipment-list";
 import { AddEquipmentButton } from "@/modules/customers/add-equipment-button";
+import { PuntosClienteButton } from "@/modules/points/puntos-cliente-dialog";
+import { esGestorComisiones } from "@/modules/points/visibilidad";
 import { UninstallEquipmentButton } from "@/modules/customers/uninstall-button";
 import { RetiradaManualButton } from "@/modules/customers/retirada-manual-button";
 import { CreateMaintenanceButton } from "@/modules/customers/create-maintenance-button";
@@ -767,8 +769,10 @@ export default async function CustomerDetailPage({
                       />
                     </>
                   )}
+                {esGestorComisiones(session) && <PuntosClienteButton customerId={id} />}
                 <AddEquipmentButton
                   customerId={id}
+                  puedeAsignarPuntos={esGestorComisiones(session)}
                   addresses={addresses.map((a) => ({
                     id: a.id,
                     label:

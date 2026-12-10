@@ -297,6 +297,12 @@ export async function getPointsBreakdownSafeAction(
         label = maintenanceLabel.get(r.subject_id) ?? null;
       else if (r.subject_type === "incident" && r.subject_id)
         label = incidentLabel.get(r.subject_id) ?? null;
+      // Puntos a mano (2026-12-10): cliente y motivo vienen en metadata.
+      else if (r.subject_type === "customer" && r.metadata) {
+        const cli = typeof r.metadata.cliente === "string" ? r.metadata.cliente : "";
+        const mot = typeof r.metadata.motivo === "string" ? r.metadata.motivo : "";
+        label = [cli, mot].filter(Boolean).join(" · ") || null;
+      }
       return {
         id: r.id,
         awarded_at: r.awarded_at,

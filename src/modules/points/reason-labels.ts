@@ -11,6 +11,7 @@ export const REASON_LABEL: Record<string, string> = {
   maintenance_completed: "Mantenimiento completado",
   incident_resolved: "Incidencia resuelta",
   milestone_reached: "Hito de mes alcanzado",
+  manual_adjustment: "Ajuste manual",
 };
 
 export function reasonLabel(reason: string): string {
