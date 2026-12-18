@@ -24,6 +24,8 @@ export interface LineaPorDefecto {
   installation_price_cents: number | null;
   maintenance_included: boolean;
   maintenance_until_date: string | null;
+  /** Incluido sin fecha de fin (solo alquiler, 2026-12-18). Nunca por defecto. */
+  maintenance_indefinido?: boolean;
   maintenance_price_cents: number | null;
   maintenance_periodicity_months: number | null;
   deposit_cents: number | null;
@@ -72,6 +74,7 @@ export function emptyItem(
       installation_price_cents: null,
       maintenance_included: maintDef.included,
       maintenance_until_date: maintDef.untilDate,
+      maintenance_indefinido: false,
       maintenance_price_cents: null,
       maintenance_periodicity_months: 12,
       deposit_cents: null,
@@ -90,6 +93,7 @@ export function emptyItem(
     installation_price_cents: null,
     maintenance_included: maintDef.included,
     maintenance_until_date: maintDef.untilDate,
+    maintenance_indefinido: false,
     maintenance_price_cents: null,
     maintenance_periodicity_months: 12,
     deposit_cents: null,

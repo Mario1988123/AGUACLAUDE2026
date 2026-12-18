@@ -71,6 +71,7 @@ export default async function EditarPropuestaPage({
       installation_price_cents: it.installation_price_cents ?? null,
       maintenance_included: it.maintenance_included ?? false,
       maintenance_until_date: it.maintenance_until_date ?? null,
+      maintenance_indefinido: it.maintenance_indefinido === true,
       maintenance_price_cents: it.maintenance_price_cents ?? null,
       maintenance_periodicity_months: it.maintenance_periodicity_months ?? 12,
       deposit_cents: it.deposit_cents ?? null,

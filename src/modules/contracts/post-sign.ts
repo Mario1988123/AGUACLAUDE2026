@@ -268,18 +268,18 @@ export async function runPostSignSideEffects(opts: {
   }
 
   // --- Reservar stock -------------------------------------------------------
-  // Equipo de prueba gratuita ya instalado: sin reserva y se activa ya
-  // (contrato-de-prueba.ts).
-  const { equipoDePruebaYaInstalado, activarContratoDePrueba } = await import(
+  // Equipo ya instalado (prueba gratuita que se queda o equipo instalado
+  // antes del contrato): sin reserva y se activa ya (contrato-de-prueba.ts).
+  const { equipoYaInstalado, activarContratoYaInstalado } = await import(
     "./contrato-de-prueba"
   );
-  const yaInstaladoDePrueba = await equipoDePruebaYaInstalado(
+  const yaInstalado = await equipoYaInstalado(
     admin,
     companyId,
     contractId,
   ).catch(() => false);
   try {
-    if (!yaInstaladoDePrueba) {
+    if (!yaInstalado) {
       // Sin sesión (firma a distancia): núcleo server-only con la empresa
       // explícita, el mismo que usa la acción clásica (auditoría 2026-12-03, M9).
       const { reservarStockContrato } = await import(
@@ -301,8 +301,8 @@ export async function runPostSignSideEffects(opts: {
   } catch (e) {
     console.error("[post-sign] reserveStock:", e);
   }
-  if (yaInstaladoDePrueba) {
-    await activarContratoDePrueba(admin, companyId, contractId, actorUserId);
+  if (yaInstalado) {
+    await activarContratoYaInstalado(admin, companyId, contractId, actorUserId);
   }
 
   // --- Sales records (dashboard/objetivos). Puntos se otorgan al instalar. --

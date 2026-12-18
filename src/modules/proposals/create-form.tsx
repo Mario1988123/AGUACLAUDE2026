@@ -74,6 +74,8 @@ interface ItemRow {
   installation_price_cents: number | null;
   maintenance_included: boolean;
   maintenance_until_date: string | null;
+  /** Incluido sin fecha de fin: solo en alquiler (2026-12-18). */
+  maintenance_indefinido?: boolean;
   maintenance_price_cents: number | null;
   maintenance_periodicity_months: number | null;
   deposit_cents: number | null;
@@ -112,6 +114,7 @@ function sinMantenimiento(item: ItemRow): ItemRow {
     ...item,
     maintenance_included: false,
     maintenance_until_date: null,
+    maintenance_indefinido: false,
     maintenance_price_cents: null,
     maintenance_periodicity_months: null,
   };
@@ -196,15 +199,11 @@ export function ProposalCreateForm({
       notify.warning(`No hay productos con plan ${PLAN_TYPE_LABEL[planType]} configurado`);
       return;
     }
-    const first = availableProducts[0]!;
-    // Alquiler (I5): con el primer equipo, la permanencia de su tarifa.
-    const dur =
-      planType === "rental" && items.length === 0 ? duracionAlquilerAlPrimerEquipo(duration, first.plans) : duration;
-    if (dur !== duration) setDuration(dur);
-    setItems((prev) => [
-      ...prev,
-      emptyItem(first.id, planType, first.plans, dur, destinatario),
-    ]);
+    // La línea nace SIN producto (2026-12-18): antes se rellenaba sola con el
+    // primero de la lista y en alquiler acababa en la propuesta un equipo que
+    // nadie había elegido. La permanencia del alquiler (I5) se ajusta al
+    // elegir el equipo (updateItem).
+    setItems((prev) => [...prev, emptyItem("", planType, [], duration, destinatario)]);
   }
 
   function updateItem(idx: number, patch: Partial<ItemRow>) {
@@ -359,6 +358,11 @@ export function ProposalCreateForm({
     }
     if (items.length === 0) {
       notify.warning("Añade al menos un producto");
+      return;
+    }
+    const sinProducto = items.findIndex((it) => !it.product_id);
+    if (sinProducto >= 0) {
+      notify.warning(`Elige el producto de la línea ${sinProducto + 1}`, "O quítala si no la necesitas.");
       return;
     }
     for (const it of items) {
@@ -662,6 +666,8 @@ function ItemEditor({
   onRemove: () => void;
 }) {
   const product = allProducts.find((p) => p.id === item.product_id);
+  // «Indefinido» solo cuenta en alquiler (el servidor lo vuelve a filtrar).
+  const indefinido = planType === "rental" && item.maintenance_indefinido === true;
   const plan = product?.plans.find((pl) => {
     if (pl.plan_type !== planType) return false;
     if (planType === "renting" && duration) return pl.duration_months === duration;
@@ -882,7 +888,7 @@ function ItemEditor({
                 {[12, 24, 36, 48].map((m) => {
                   const isContractDuration = duration === m;
                   let isSelected = false;
-                  if (item.maintenance_until_date) {
+                  if (item.maintenance_until_date && !indefinido) {
                     const target = new Date();
                     target.setMonth(target.getMonth() + m);
                     const current = new Date(item.maintenance_until_date);
@@ -899,6 +905,7 @@ function ItemEditor({
                         d.setMonth(d.getMonth() + m);
                         onChange({
                           maintenance_until_date: d.toISOString().slice(0, 10),
+                          maintenance_indefinido: false,
                         });
                       }}
                       className={`rounded-lg border-2 px-3 py-1.5 text-xs font-bold transition ${
@@ -916,18 +923,42 @@ function ItemEditor({
                     </button>
                   );
                 })}
-                <Input
-                  type="date"
-                  value={item.maintenance_until_date ?? ""}
-                  onChange={(e) => onChange({ maintenance_until_date: e.target.value || null })}
-                  className="max-w-[180px]"
-                />
+                {/* Alquiler: «indefinido» = mientras dure el alquiler (2026-12-18). */}
+                {planType === "rental" && (
+                  <button
+                    type="button"
+                    aria-pressed={indefinido}
+                    onClick={() => onChange({ maintenance_indefinido: !indefinido })}
+                    className={`rounded-lg border-2 px-3 py-1.5 text-xs font-bold transition ${
+                      indefinido
+                        ? "border-primary bg-primary text-primary-foreground"
+                        : "border-border bg-card hover:border-primary/40"
+                    }`}
+                    title="Incluido mientras dure el alquiler, sin fecha de fin"
+                  >
+                    Indefinido
+                  </button>
+                )}
+                {!indefinido && (
+                  <Input
+                    type="date"
+                    value={item.maintenance_until_date ?? ""}
+                    onChange={(e) =>
+                      onChange({ maintenance_until_date: e.target.value || null, maintenance_indefinido: false })
+                    }
+                    className="max-w-[180px]"
+                  />
+                )}
               </div>
               <p className="text-[10px] text-muted-foreground">
-                Pulsa un botón para calcular fecha rápida o edita a mano.{" "}
-                {duration
-                  ? `★ marca la duración del contrato (${duration} meses).`
-                  : null}
+                {indefinido ? (
+                  "Incluido mientras dure el alquiler, sin fecha de fin."
+                ) : (
+                  <>
+                    Pulsa un botón para calcular fecha rápida o edita a mano.{" "}
+                    {duration ? `★ marca la duración del contrato (${duration} meses).` : null}
+                  </>
+                )}
               </p>
             </div>
             <div className="space-y-1">

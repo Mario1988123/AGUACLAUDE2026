@@ -71,7 +71,9 @@ import {
   puedeFijarFormaPago,
 } from "@/modules/contracts/forma-pago";
 import { FormaPagoContrato } from "@/modules/contracts/forma-pago-ui";
-import { esSoloTecnico } from "@/shared/lib/auth/role-scope";
+import { esOficinaMant, esSoloTecnico } from "@/shared/lib/auth/role-scope";
+import { EquipoYaInstalado } from "@/modules/contracts/equipo-ya-instalado";
+import type { EstadoYaInstalado } from "@/modules/contracts/equipo-ya-instalado-servidor";
 
 export const dynamic = "force-dynamic";
 
@@ -298,6 +300,24 @@ export default async function ContractDetailPage({
   const hasInstallation =
     (instCount ?? 0) > 0 && !(porDireccion && porDireccion.lineasSinInstalacion > 0);
   const isSignedOrActive = ["signed", "active"].includes(contract.status);
+
+  // «¿El equipo ya está instalado?» (2026-12-18): solo antes de firmar y para
+  // administración o dirección. Fail-soft: si no se puede leer, no se ofrece.
+  let estadoYaInstalado: EstadoYaInstalado = { tipo: "no_aplica" };
+  if (
+    session.company_id &&
+    esOficinaMant(session) &&
+    ["draft", "pending_signature"].includes(contract.status)
+  ) {
+    try {
+      const { createAdminClient } = await import("@/shared/lib/supabase/admin");
+      const { leerEstadoYaInstalado } = await import("@/modules/contracts/equipo-ya-instalado-servidor");
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      estadoYaInstalado = await leerEstadoYaInstalado(createAdminClient() as any, session.company_id, id);
+    } catch (e) {
+      console.error("[contrato] ya instalado:", e instanceof Error ? e.message : e);
+    }
+  }
   // Respuesta 4 (2026-12-02): «Generar instalación» pide dirección. Solo se
   // carga para quien puede generarla y si aún hace falta.
   const puedeGenerarInstalacion =
@@ -653,6 +673,12 @@ export default async function ContractDetailPage({
       </div>
 
       <TarjetaFirmaRemota contractId={contract.id} />
+
+      <EquipoYaInstalado
+        contractId={contract.id}
+        customerId={(contract as { customer_id?: string | null }).customer_id ?? null}
+        estado={estadoYaInstalado}
+      />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <Card className="lg:col-span-2">

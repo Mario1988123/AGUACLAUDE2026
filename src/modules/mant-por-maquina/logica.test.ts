@@ -4,6 +4,8 @@ import {
   columnasLineaContrato,
   condicionesDeMaquina,
   decisionAlCerrar,
+  esMesesIndefinido,
+  MESES_MANT_INDEFINIDO,
   mesesIncluidosDeLinea,
   planSerieMaquinas,
   seCobraConDecision,
@@ -93,6 +95,37 @@ describe("columnasLineaContrato", () => {
   it("mesesIncluidosDeLinea sin datos → 12", () => {
     expect(mesesIncluidosDeLinea(null, ahora, null)).toBe(12);
   });
+  it("indefinido (alquiler): 600 meses y sin fecha, aunque llegue una", () => {
+    const c = columnasLineaContrato(
+      {
+        maintenance_included: true,
+        maintenance_periodicity_months: 12,
+        maintenance_until_date: "2030-12-02",
+        maintenance_price_cents: null,
+        maintenance_indefinido: true,
+      },
+      ahora,
+      12,
+    );
+    expect(c.maintenance_months_included).toBe(MESES_MANT_INDEFINIDO);
+    expect(c.maintenance_until_date).toBeNull();
+    expect(esMesesIndefinido(c.maintenance_months_included)).toBe(true);
+  });
+  it("indefinido sin incluido no cuenta", () => {
+    const c = columnasLineaContrato(
+      {
+        maintenance_included: false,
+        maintenance_periodicity_months: 12,
+        maintenance_until_date: null,
+        maintenance_price_cents: 4500,
+        maintenance_indefinido: true,
+      },
+      ahora,
+      12,
+    );
+    expect(c.maintenance_months_included).toBeNull();
+    expect(c.maintenance_price_cents).toBe(4500);
+  });
 });
 
 describe("caminoMantenimiento (contratos existentes no cambian)", () => {
@@ -120,6 +153,9 @@ describe("condicionesDeMaquina", () => {
   });
   it("texto para la ficha", () => {
     expect(textoCondiciones(incl(12, 48))).toBe("Mantenimiento incluido · cada 12 meses · 48 meses");
+    expect(textoCondiciones(incl(12, MESES_MANT_INDEFINIDO))).toBe(
+      "Mantenimiento incluido · cada 12 meses · indefinido",
+    );
     expect(
       textoCondiciones({ incluido: false, periodicidadMeses: 12, mesesIncluidos: null, hasta: null, precioCents: 4500 }),
     ).toBe("Mantenimiento no incluido · cada 12 meses · 45,00 € por visita");

@@ -153,6 +153,7 @@ export default async function ProposalDetailPage({
         const firstMaintItem = items.find((it) => it.maintenance_included);
         const maintenancePeriodicity = firstMaintItem?.maintenance_periodicity_months;
         const maintenanceUntilDate = firstMaintItem?.maintenance_until_date;
+        const maintenanceIndefinido = firstMaintItem?.maintenance_indefinido === true;
 
         return (
           <div className={`rounded-2xl border-2 p-5 ${colors.bg} ${colors.border}`}>
@@ -211,10 +212,16 @@ export default async function ProposalDetailPage({
                       </span>
                     )}
                   </div>
-                  {maintenanceUntilDate && (
+                  {maintenanceIndefinido ? (
                     <div className={`mt-0.5 text-xs ${colors.text} opacity-80`}>
-                      Cubierto hasta {formatDateES(maintenanceUntilDate)}
+                      Cubierto mientras dure el alquiler (indefinido)
                     </div>
+                  ) : (
+                    maintenanceUntilDate && (
+                      <div className={`mt-0.5 text-xs ${colors.text} opacity-80`}>
+                        Cubierto hasta {formatDateES(maintenanceUntilDate)}
+                      </div>
+                    )
                   )}
                 </div>
               )}

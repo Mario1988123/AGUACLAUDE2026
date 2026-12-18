@@ -52,6 +52,8 @@ export interface ProposalItem {
   installation_price_cents?: number | null;
   maintenance_included?: boolean;
   maintenance_until_date?: string | null;
+  /** Incluido sin fecha de fin (alquiler, 20261218100000). */
+  maintenance_indefinido?: boolean;
   maintenance_price_cents?: number | null;
   maintenance_periodicity_months?: number | null;
   deposit_cents?: number | null;

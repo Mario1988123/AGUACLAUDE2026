@@ -825,18 +825,19 @@ export async function markContractSigned(id: string) {
   // Reservar stock en almacén principal para todos los items del contrato.
   // Fail-soft: si falla, no rompe la firma (puede ser por falta de almacén
   // o tabla aún no migrada).
-  // Si el equipo es el de una prueba gratuita YA instalado, ni se reserva
-  // stock ni se espera a otra instalación: se activa ya (contrato-de-prueba.ts).
-  const { equipoDePruebaYaInstalado, activarContratoDePrueba } = await import(
+  // Si el equipo YA está instalado (prueba gratuita que se queda o equipo
+  // instalado antes del contrato), ni se reserva stock ni se espera a otra
+  // instalación: se activa ya (contrato-de-prueba.ts).
+  const { equipoYaInstalado, activarContratoYaInstalado } = await import(
     "./contrato-de-prueba"
   );
-  const yaInstaladoDePrueba = await equipoDePruebaYaInstalado(
+  const yaInstalado = await equipoYaInstalado(
     admin,
     session.company_id!,
     id,
   ).catch(() => false);
   try {
-    if (!yaInstaladoDePrueba) {
+    if (!yaInstalado) {
       const { reserveStockForContractAction } = await import(
         "@/modules/warehouses/reservation-actions"
       );
@@ -848,8 +849,8 @@ export async function markContractSigned(id: string) {
   } catch (e) {
     console.error("[markContractSigned] reserveStock falló:", e);
   }
-  if (yaInstaladoDePrueba) {
-    await activarContratoDePrueba(admin, session.company_id!, id, session.user_id);
+  if (yaInstalado) {
+    await activarContratoYaInstalado(admin, session.company_id!, id, session.user_id);
   }
 
   // === Sales record + puntos ==============================================
@@ -1317,6 +1318,19 @@ export async function cancelContractAction(
           .eq("company_id", session.company_id);
         installs = installs.filter((i) => i.kind !== "free_trial");
       }
+    }
+    // «Equipo ya instalado» sin firmar (2026-12-18): no bloquea. Se deshace:
+    // los equipos vuelven a la ficha del cliente sin contrato.
+    const esYaInstalado = (i: { kind: string; status: string }) =>
+      i.kind === "normal" && i.status === "completed";
+    if (!c.signed_at && installs.some(esYaInstalado)) {
+      const { deshacerEquipoYaInstalado } = await import("./equipo-ya-instalado-servidor");
+      await deshacerEquipoYaInstalado(admin, {
+        companyId: session.company_id,
+        contractId: id,
+        actorUserId: session.user_id,
+      });
+      installs = installs.filter((i) => !esYaInstalado(i));
     }
     const blockedByInstall = installs.some((i) =>
       ["in_progress", "completed"].includes(i.status),

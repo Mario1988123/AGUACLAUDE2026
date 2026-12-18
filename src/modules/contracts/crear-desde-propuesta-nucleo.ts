@@ -15,7 +15,7 @@ import { leerOrigenPack, relinkCopiedItems } from "@/shared/lib/packs/link-items
 import { copiarDireccionesAlContrato } from "@/modules/proposals/direccion-lineas";
 import { columnaLineaPago } from "./instalaciones-por-direccion";
 import { esPackRole, lineaQueLlevaMantenimiento } from "@/shared/lib/packs/complemento";
-import { columnasLineaContrato } from "@/modules/mant-por-maquina/logica";
+import { columnasLineaContrato, MESES_MANT_INDEFINIDO } from "@/modules/mant-por-maquina/logica";
 import { siguienteReferencia } from "@/modules/scheduling/referencias";
 
 export interface ContextoCrearContrato {
@@ -337,13 +337,17 @@ export async function crearContratoDesdePropuestaNucleo(
   // entonces las líneas del contrato tampoco llevan condiciones por máquina.
   let propuestaSinMant = false;
   {
-    const r = await supabase
+    const COLS_PI =
+      "product_id, product_name_snapshot, quantity, unit_price_cash_cents, display_order, installation_included, installation_price_cents, maintenance_included, maintenance_until_date, maintenance_price_cents, maintenance_periodicity_months, deposit_cents, charge_first_payment_now";
+    // maintenance_indefinido (20261218100000) primero; sin la migración, sin él.
+    let r = await supabase
       .from("proposal_items")
-      .select(
-        "product_id, product_name_snapshot, quantity, unit_price_cash_cents, display_order, installation_included, installation_price_cents, maintenance_included, maintenance_until_date, maintenance_price_cents, maintenance_periodicity_months, deposit_cents, charge_first_payment_now",
-      )
+      .select(`${COLS_PI}, maintenance_indefinido`)
       .eq("proposal_id", p.id)
       .order("display_order");
+    if (r.error && /maintenance_indefinido/i.test((r.error as { message?: string }).message ?? "")) {
+      r = await supabase.from("proposal_items").select(COLS_PI).eq("proposal_id", p.id).order("display_order");
+    }
     const itemsErr = r.error as { message?: string } | null;
     if (itemsErr && /column .* does not exist|installation_included|maintenance_included|deposit_cents|charge_first_payment_now/i.test(itemsErr.message ?? "")) {
       const r2 = await supabase
@@ -380,6 +384,8 @@ export async function crearContratoDesdePropuestaNucleo(
     installation_price_cents: number | null;
     maintenance_included: boolean;
     maintenance_until_date: string | null;
+    /** Incluido sin fecha de fin (alquiler). Ausente sin la migración. */
+    maintenance_indefinido?: boolean | null;
     maintenance_price_cents: number | null;
     maintenance_periodicity_months: number | null;
     deposit_cents: number | null;
@@ -499,7 +505,10 @@ export async function crearContratoDesdePropuestaNucleo(
     );
     if (itemWithMaint) {
       let monthsIncluded: number | null = null;
-      if (itemWithMaint.maintenance_until_date) {
+      if (itemWithMaint.maintenance_indefinido === true) {
+        // «Indefinido» (alquiler): el tope de meses, sin fecha de fin.
+        monthsIncluded = MESES_MANT_INDEFINIDO;
+      } else if (itemWithMaint.maintenance_until_date) {
         const until = new Date(itemWithMaint.maintenance_until_date);
         const now = new Date();
         monthsIncluded = Math.max(

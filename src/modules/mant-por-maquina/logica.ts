@@ -37,9 +37,23 @@ export interface LineaPropuestaMant {
   maintenance_periodicity_months: number | null;
   maintenance_until_date: string | null;
   maintenance_price_cents: number | null;
+  /** Incluido sin fecha de fin (alquiler, 2026-12-18). */
+  maintenance_indefinido?: boolean | null;
 }
 
 const DIA_MS = 86_400_000;
+
+/**
+ * Mantenimiento incluido «indefinido» (alquiler, 2026-12-18): en el contrato
+ * y en la máquina se guarda como estos meses incluidos y sin fecha. Es el
+ * tope que ya aplicaba `mesesIncluidosDeLinea`, así que ningún cálculo cambia.
+ */
+export const MESES_MANT_INDEFINIDO = 600;
+
+/** ¿Estos meses incluidos son «indefinido»? */
+export function esMesesIndefinido(meses: number | null | undefined): boolean {
+  return typeof meses === "number" && meses >= MESES_MANT_INDEFINIDO;
+}
 
 function periodicidadValida(p: unknown): number | null {
   return typeof p === "number" && Number.isInteger(p) && p >= 1 && p <= 120 ? p : null;
@@ -58,10 +72,13 @@ export function mesesIncluidosDeLinea(
   if (hasta) {
     const t = new Date(hasta).getTime();
     if (!isNaN(t)) {
-      return Math.min(600, Math.max(1, Math.round((t - ahora.getTime()) / (DIA_MS * 30.44))));
+      return Math.min(
+        MESES_MANT_INDEFINIDO,
+        Math.max(1, Math.round((t - ahora.getTime()) / (DIA_MS * 30.44))),
+      );
     }
   }
-  return duracionMeses && duracionMeses > 0 ? Math.min(600, duracionMeses) : 12;
+  return duracionMeses && duracionMeses > 0 ? Math.min(MESES_MANT_INDEFINIDO, duracionMeses) : 12;
 }
 
 /**
@@ -81,14 +98,17 @@ export function columnasLineaContrato(
   maintenance_price_cents: number | null;
 } {
   const incluido = it.maintenance_included === true;
+  const indefinido = incluido && it.maintenance_indefinido === true;
   const periodicidad = periodicidadValida(it.maintenance_periodicity_months);
   return {
     maintenance_included: incluido,
     maintenance_periodicity_months: periodicidad ?? (incluido ? 12 : null),
-    maintenance_months_included: incluido
-      ? mesesIncluidosDeLinea(it.maintenance_until_date, ahora, duracionMeses)
-      : null,
-    maintenance_until_date: incluido ? (it.maintenance_until_date ?? null) : null,
+    maintenance_months_included: !incluido
+      ? null
+      : indefinido
+        ? MESES_MANT_INDEFINIDO
+        : mesesIncluidosDeLinea(it.maintenance_until_date, ahora, duracionMeses),
+    maintenance_until_date: incluido && !indefinido ? (it.maintenance_until_date ?? null) : null,
     maintenance_price_cents:
       !incluido && typeof it.maintenance_price_cents === "number" && it.maintenance_price_cents >= 0
         ? it.maintenance_price_cents
@@ -181,8 +201,9 @@ export function textoCondiciones(c: CondicionesMant | null): string | null {
   const cada = c.periodicidadMeses ? `cada ${c.periodicidadMeses} meses` : null;
   if (c.incluido) {
     const partes = ["Mantenimiento incluido", cada];
-    if (c.mesesIncluidos) partes.push(`${c.mesesIncluidos} meses`);
-    if (c.hasta) partes.push(`hasta ${fechaCorta(c.hasta)}`);
+    if (esMesesIndefinido(c.mesesIncluidos)) partes.push("indefinido");
+    else if (c.mesesIncluidos) partes.push(`${c.mesesIncluidos} meses`);
+    if (c.hasta && !esMesesIndefinido(c.mesesIncluidos)) partes.push(`hasta ${fechaCorta(c.hasta)}`);
     return partes.filter(Boolean).join(" · ");
   }
   const precio =

@@ -55,6 +55,8 @@ const proposalItemSchema = z.object({
   installation_price_cents: zOptionalInt(0),
   maintenance_included: zBoolean().default(false),
   maintenance_until_date: z.string().nullable().default(null),
+  /** Incluido sin fecha de fin; solo se guarda en alquiler (2026-12-18). */
+  maintenance_indefinido: zBoolean().default(false),
   maintenance_price_cents: zOptionalInt(0),
   maintenance_periodicity_months: zOptionalInt(0),
   deposit_cents: zOptionalInt(0),

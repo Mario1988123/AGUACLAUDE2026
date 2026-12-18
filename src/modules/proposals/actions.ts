@@ -346,13 +346,21 @@ export async function getProposalItems(proposalId: string): Promise<ProposalItem
   // (migración 20260503340000 no aplicada) caemos al select básico.
   const fullSelect =
     "id, proposal_id, product_id, product_name_snapshot, quantity, unit_price_cash_cents, notes, parent_item_id, installation_included, installation_price_cents, maintenance_included, maintenance_until_date, maintenance_price_cents, maintenance_periodicity_months, deposit_cents, charge_first_payment_now";
-  // pack_role (migración 20261127100000) primero; si no existe, sin él.
+  // pack_role (migración 20261127100000) y maintenance_indefinido
+  // (20261218100000) primero; si no existen, sin ellos.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let r: any = await supabase
     .from("proposal_items")
-    .select(`${fullSelect}, pack_role`)
+    .select(`${fullSelect}, pack_role, maintenance_indefinido`)
     .eq("proposal_id", proposalId)
     .order("display_order");
+  if (r.error && /maintenance_indefinido/i.test((r.error as { message?: string }).message ?? "")) {
+    r = await supabase
+      .from("proposal_items")
+      .select(`${fullSelect}, pack_role`)
+      .eq("proposal_id", proposalId)
+      .order("display_order");
+  }
   if (r.error && /pack_role/i.test((r.error as { message?: string }).message ?? "")) {
     r = await supabase
       .from("proposal_items")
@@ -390,6 +398,14 @@ export async function getProposalItems(proposalId: string): Promise<ProposalItem
  * líneas de un tipo sin mantenimiento propio (Horeca). Fail-soft: si no se
  * puede leer el catálogo, solo normaliza el pack.
  */
+/** Mantenimiento «indefinido»: solo en alquiler y con el mantenimiento incluido. */
+function esIndefinidoLinea(
+  it: { maintenance_included: boolean; maintenance_indefinido?: boolean | null },
+  isRental: boolean,
+): boolean {
+  return isRental && it.maintenance_included && it.maintenance_indefinido === true;
+}
+
 async function prepararLineasPropuesta<
   T extends {
     product_id: string;
@@ -604,7 +620,11 @@ async function crearPropuesta(input: unknown): Promise<string> {
     installation_included: it.installation_included,
     installation_price_cents: it.installation_included ? null : it.installation_price_cents,
     maintenance_included: it.maintenance_included,
-    maintenance_until_date: it.maintenance_included ? it.maintenance_until_date : null,
+    // «Indefinido» solo en alquiler y con el mantenimiento incluido; entonces
+    // no hay fecha de fin (2026-12-18).
+    maintenance_indefinido: esIndefinidoLinea(it, isRental),
+    maintenance_until_date:
+      it.maintenance_included && !esIndefinidoLinea(it, isRental) ? it.maintenance_until_date : null,
     maintenance_price_cents: it.maintenance_included ? null : it.maintenance_price_cents,
     // La periodicidad se guarda también con el mantenimiento incluido: el
     // formulario la pide y el contrato la necesita (antes se perdía y el
@@ -943,7 +963,11 @@ async function actualizarPropuesta(proposalId: string, input: unknown): Promise<
     installation_included: it.installation_included,
     installation_price_cents: it.installation_included ? null : it.installation_price_cents,
     maintenance_included: it.maintenance_included,
-    maintenance_until_date: it.maintenance_included ? it.maintenance_until_date : null,
+    // «Indefinido» solo en alquiler y con el mantenimiento incluido; entonces
+    // no hay fecha de fin (2026-12-18).
+    maintenance_indefinido: esIndefinidoLinea(it, isRental),
+    maintenance_until_date:
+      it.maintenance_included && !esIndefinidoLinea(it, isRental) ? it.maintenance_until_date : null,
     maintenance_price_cents: it.maintenance_included ? null : it.maintenance_price_cents,
     // La periodicidad se guarda también con el mantenimiento incluido: el
     // formulario la pide y el contrato la necesita (antes se perdía y el
