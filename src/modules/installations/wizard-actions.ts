@@ -8,6 +8,7 @@ import { completeInstallation } from "./actions";
 import { assertInstallationAssignee, loadOwnedInstallation } from "./ownership";
 import { assertTrabajoAsignado, esNivel12 } from "@/shared/lib/auth/role-scope";
 import { puedeCambiarPeriodicidad } from "./periodicidad-permiso";
+import { MESES_MANT_INDEFINIDO } from "@/modules/mant-por-maquina/logica";
 
 /** Distancia en metros (Haversine) entre dos coordenadas. */
 function haversineMeters(
@@ -924,7 +925,8 @@ export async function updateContractMaintenanceScheduleAction(input: {
     if (
       !Number.isFinite(input.months_included) ||
       input.months_included < 1 ||
-      input.months_included > 240
+      // 600 = «indefinido» (alquiler): lo pactó el comercial, se acepta tal cual.
+      (input.months_included > 240 && input.months_included !== MESES_MANT_INDEFINIDO)
     ) {
       return {
         ok: false,

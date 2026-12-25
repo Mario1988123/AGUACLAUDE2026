@@ -871,6 +871,7 @@ function ItemEditor({
                 onChange({
                   maintenance_included: true,
                   maintenance_until_date: d.toISOString().slice(0, 10),
+                  maintenance_indefinido: planType === "rental",
                 });
               } else {
                 onChange({ maintenance_included: enabling });

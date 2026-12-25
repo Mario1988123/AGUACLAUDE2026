@@ -164,6 +164,10 @@ describe("líneas", () => {
     expect(resto).toEqual(emptyItem("p1", "rental", P1.plans, 48, PARTICULAR));
     expect(resto.maintenance_included).toBe(true);
     expect(resto.maintenance_until_date).toBe("2030-12-01");
+    // En alquiler sale ya «indefinido» (Mario, 2026-12-25); en contado y renting, no.
+    expect(resto.maintenance_indefinido).toBe(true);
+    expect(emptyItem("p1", "renting", P1.plans, 36, PARTICULAR).maintenance_indefinido).toBe(false);
+    expect(emptyItem("p1", "cash", P1.plans, null, PARTICULAR).maintenance_indefinido).toBe(false);
     l = anadirModelo(l, P1, "rental", 48, PARTICULAR);
     expect(l).toHaveLength(1);
     expect(l[0]!.quantity).toBe(2);
@@ -300,6 +304,9 @@ describe("propuesta guardada", () => {
       nombre: "Ósmosis Basic",
     });
     expect(l[1]).toMatchObject({ parent_index: 0, pack_role: "extra" });
+    // Reabrir la propuesta no pierde el «indefinido».
+    expect(l[0]!.maintenance_indefinido).toBe(false);
+    expect(lineasDesdeItems([item({ maintenance_indefinido: true })])[0]!.maintenance_indefinido).toBe(true);
   });
 
   it("estado desde la propuesta y motivos de solo lectura", () => {

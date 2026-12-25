@@ -24,7 +24,7 @@ export interface LineaPorDefecto {
   installation_price_cents: number | null;
   maintenance_included: boolean;
   maintenance_until_date: string | null;
-  /** Incluido sin fecha de fin (solo alquiler, 2026-12-18). Nunca por defecto. */
+  /** Incluido sin fecha de fin (solo alquiler, 2026-12-18). En alquiler sale ya marcado (2026-12-25). */
   maintenance_indefinido?: boolean;
   maintenance_price_cents: number | null;
   maintenance_periodicity_months: number | null;
@@ -47,13 +47,15 @@ export function planCoincide(
  * Para alquiler: el mantenimiento se incluye por defecto (cláusula
  * habitual del contrato). El comercial puede desmarcarlo si el cliente no
  * lo quiere. Para cash/renting queda opcional como antes.
+ * Mario, 2026-12-25: en alquiler sale ya como «indefinido» (mientras dure).
+ * La fecha se deja calculada por si se desmarca; el servidor la ignora si no.
  */
 export function rentalDefaultMaintenance(plan: PlanPropuesta, duration: number | null) {
-  if (plan !== "rental") return { included: false, untilDate: null as string | null };
+  if (plan !== "rental") return { included: false, untilDate: null as string | null, indefinido: false };
   const months = duration && duration > 0 ? duration : 12;
   const d = new Date();
   d.setMonth(d.getMonth() + months);
-  return { included: true, untilDate: d.toISOString().slice(0, 10) };
+  return { included: true, untilDate: d.toISOString().slice(0, 10), indefinido: true };
 }
 
 export function emptyItem(
@@ -74,7 +76,7 @@ export function emptyItem(
       installation_price_cents: null,
       maintenance_included: maintDef.included,
       maintenance_until_date: maintDef.untilDate,
-      maintenance_indefinido: false,
+      maintenance_indefinido: maintDef.indefinido,
       maintenance_price_cents: null,
       maintenance_periodicity_months: 12,
       deposit_cents: null,
@@ -93,7 +95,7 @@ export function emptyItem(
     installation_price_cents: null,
     maintenance_included: maintDef.included,
     maintenance_until_date: maintDef.untilDate,
-    maintenance_indefinido: false,
+    maintenance_indefinido: maintDef.indefinido,
     maintenance_price_cents: null,
     maintenance_periodicity_months: 12,
     deposit_cents: null,

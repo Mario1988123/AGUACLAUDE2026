@@ -230,7 +230,7 @@ export function anadirModelo(
  * Añade un modelo al estado del paso. En alquiler, con el PRIMER equipo la
  * duración pasa a la permanencia de su tarifa si seguía en la de por defecto
  * (I5: la tarifa dice 12 y salía 48). La línea se calcula ya con esa duración
- * (el mantenimiento incluido llega hasta el final de la permanencia).
+ * (el mantenimiento incluido es indefinido: dura lo que dure el alquiler).
  */
 export function anadirModeloAlEstado(
   e: EstadoTarifas,
@@ -422,6 +422,7 @@ export function lineasDesdeItems(
     installation_price_cents: number | null;
     maintenance_included: boolean | null;
     maintenance_until_date: string | null;
+    maintenance_indefinido?: boolean | null;
     maintenance_price_cents: number | null;
     maintenance_periodicity_months: number | null;
     deposit_cents: number | null;
@@ -445,6 +446,7 @@ export function lineasDesdeItems(
       installation_price_cents: it.installation_price_cents ?? null,
       maintenance_included: it.maintenance_included ?? false,
       maintenance_until_date: it.maintenance_until_date ?? null,
+      maintenance_indefinido: it.maintenance_indefinido === true,
       maintenance_price_cents: it.maintenance_price_cents ?? null,
       maintenance_periodicity_months: it.maintenance_periodicity_months ?? 12,
       deposit_cents: it.deposit_cents ?? null,

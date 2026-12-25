@@ -97,6 +97,8 @@ describe("cierre: mantenimiento de siempre y frase de la firma", () => {
     expect(errorMantenimiento({ periodicidad: 6, meses: "24" })).toBeNull();
     expect(errorMantenimiento({ periodicidad: 6, meses: "" })).not.toBeNull();
     expect(errorMantenimiento({ periodicidad: 6, meses: "300" })).not.toBeNull();
+    // 600 = «indefinido» (alquiler): no puede frenar el cierre del técnico.
+    expect(errorMantenimiento({ periodicidad: 6, meses: "600" })).toBeNull();
     expect(errorMantenimiento({ periodicidad: 12, meses: "6" })).not.toBeNull();
   });
   it("frase de conformidad", () => {

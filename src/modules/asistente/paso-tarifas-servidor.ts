@@ -75,7 +75,7 @@ export async function leerPropuestaPaso2(
   const { data: items, error: errItems } = await db
     .from("proposal_items")
     .select(
-      "id, product_id, product_name_snapshot, quantity, unit_price_cash_cents, installation_included, installation_price_cents, maintenance_included, maintenance_until_date, maintenance_price_cents, maintenance_periodicity_months, deposit_cents, charge_first_payment_now, parent_item_id, pack_role, display_order",
+      "id, product_id, product_name_snapshot, quantity, unit_price_cash_cents, installation_included, installation_price_cents, maintenance_included, maintenance_until_date, maintenance_indefinido, maintenance_price_cents, maintenance_periodicity_months, deposit_cents, charge_first_payment_now, parent_item_id, pack_role, display_order",
     )
     .eq("proposal_id", proposalId)
     .order("display_order", { ascending: true });

@@ -50,6 +50,7 @@ import { cobroGestionado, cobrosPendientesAlCerrar } from "./cobros-gestionados"
 import { DialogoSinCobrar } from "./dialogo-sin-cobrar";
 import { OrigenStockCierre } from "./origen-stock-cierre";
 import { SelectorAlcanceCobro } from "./alcance-cobro-ui";
+import { esMesesIndefinido } from "@/modules/mant-por-maquina/logica";
 import { pagosDelAlcance, type AlcanceCobro } from "@/modules/contracts/instalaciones-por-direccion";
 import { firmaParaInstalar, TEXTO_FIRMADO_FALTAN_DATOS } from "@/modules/contracts/firma-para-instalar";
 import { MaintenancePlanPicker } from "@/modules/maintenance-plans/plan-picker";
@@ -1664,6 +1665,12 @@ export function InstallationWizard(props: Props) {
                   </div>
                   <div className="space-y-1">
                     <Label>Meses cubiertos en total</Label>
+                    {esMesesIndefinido(contractMaintenanceMonthsIncluded) ? (
+                      <p className="text-sm font-semibold">
+                        Indefinido: incluido mientras dure el alquiler.
+                      </p>
+                    ) : (
+                    <>
                     <Input
                       type="number"
                       min={mantPeriodicity}
@@ -1685,6 +1692,8 @@ export function InstallationWizard(props: Props) {
                       </strong>{" "}
                       mantenimientos programados.
                     </p>
+                    </>
+                    )}
                   </div>
                   <div className="rounded-xl border-2 border-blue-200 bg-blue-50 p-3 text-xs text-blue-900">
                     El primer mantenimiento se agendará dentro de{" "}

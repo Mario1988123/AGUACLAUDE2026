@@ -8,6 +8,7 @@ import { CLASE_CAMPO, Campo } from "@/modules/asistente/campos";
 import { eurosCierre } from "@/modules/installations/cobros-gestionados";
 import type { MantParte } from "./datos-servidor";
 import { PERIODICIDADES, type MantElegido } from "./cierre";
+import { esMesesIndefinido } from "@/modules/mant-por-maquina/logica";
 
 
 /**
@@ -86,24 +87,37 @@ export function PasoCierre({
               </select>
             </Campo>
             <Campo id="mant-meses" etiqueta="Meses cubiertos en total" error={errorMant}>
-              <input
-                id="mant-meses"
-                inputMode="numeric"
-                pattern="[0-9]*"
-                value={mant.meses}
-                onChange={(e) => onMant({ ...mant, meses: e.target.value.replace(/[^0-9]/g, "") })}
-                aria-invalid={errorMant ? true : undefined}
-                className={cn(CLASE_CAMPO, "tabular-nums")}
-              />
+              {esMesesIndefinido(mantenimiento.meses) ? (
+                <input
+                  id="mant-meses"
+                  value="Indefinido"
+                  readOnly
+                  className={cn(CLASE_CAMPO, "bg-muted")}
+                />
+              ) : (
+                <input
+                  id="mant-meses"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  value={mant.meses}
+                  onChange={(e) => onMant({ ...mant, meses: e.target.value.replace(/[^0-9]/g, "") })}
+                  aria-invalid={errorMant ? true : undefined}
+                  className={cn(CLASE_CAMPO, "tabular-nums")}
+                />
+              )}
             </Campo>
           </div>
           {!errorMant && (
             <p className="mt-3 flex items-center gap-2 text-sm text-foreground">
               <CalendarClock aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground" />
-              <span>
-                Se generarán <span className="font-semibold tabular-nums">{Math.floor(Number(mant.meses) / mant.periodicidad)}</span>{" "}
-                mantenimientos programados.
-              </span>
+              {esMesesIndefinido(mantenimiento.meses) ? (
+                <span>Incluido mientras dure el alquiler, sin fecha de fin.</span>
+              ) : (
+                <span>
+                  Se generarán <span className="font-semibold tabular-nums">{Math.floor(Number(mant.meses) / mant.periodicidad)}</span>{" "}
+                  mantenimientos programados.
+                </span>
+              )}
             </p>
           )}
         </TarjetaAsistente>
